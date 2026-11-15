@@ -31,3 +31,5 @@ docs/*.local.md
 aibot/qq_system.py
 apk_src_v2/src/com/botagent/QqNotifyService.java
 private/
+
+aibot/qq_system_ai.py

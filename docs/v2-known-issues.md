@@ -2,7 +2,8 @@
 
 > 记录时间：2026-11-13
 > 分支：`v2-embedded-runtime`
-> 状态：**仅记录，不在实机运行**。当前线上跑的是 v1.1（Termux + NapCat），v2 的 BotService 已 `pm disable`。
+> 状态：**代码已按本清单修完（2026-11-13），但未在实机验证**。当前线上跑的是 v1.1（Termux + NapCat），
+> v2 的 BotService 仍 `pm disable`。下面是「问题 → 修法 → 涉及文件」的对照。
 
 这份清单是这几天在真机（Mi 6 / Android 11 / Magisk）上折腾 v2 时踩到的全部问题，按「能不能修、值不值得修」分组。给后来的人（也包括我自己）少走弯路。
 
@@ -145,3 +146,45 @@ v2 的机器人：BotService 已 disable，不会自启
 开机自启：/data/adb/service.d/99_botagent_boot.sh
 备份：/sdcard/bot_backup_20261113_0257.tar.gz
 ```
+
+
+---
+
+## F. 修复进度（2026-11-13）
+
+| 编号 | 问题 | 修法 | 涉及文件 | 状态 |
+|---|---|---|---|---|
+| A1 | 容器里 QQ 启动即崩 | 补 `dbus-run-session` 包装、独立 `HOME/XDG_*`、`--disable-features=Vulkan`；保留全套 GPU 关闭参数 | `apk_src_v2/src/com/botagent/Extension.java` | 已改，未实机验证 |
+| A2 | 容器里没有 `/sdcard` | proot 增加 `-b /storage/emulated/0:/sdcard` | `apk_src_v2/src/com/botagent/MainActivity.java` | 已改 |
+| A2b | procfs 路径两种写法 | proot 同时绑 `/data/data/...` 与 `/data/user/0/...` | 同上 | 已改 |
+| A2c | proot 退出后残留 | 加 `--kill-on-exit` | 同上 | 已改 |
+| A3 | App 读不到 `/sdcard`（FUSE） | 图库副本进 `files/gallery`；新增 `tools/sync_gallery.py` 增量同步 | `tools/sync_gallery.py`、`aibot/agent.py` | 已有 |
+| A4 | 迁移丢第三方依赖 | 新增 `aibot/requirements.txt` + `tools/sync_deps.py`（从 Termux site-packages 同步并自检导入） | `aibot/requirements.txt`、`tools/sync_deps.py` | 已加 |
+| B1 | 轮换删得比抓得多 | `rotate_gallery(n_safe=s, n_r18=r)` 按实际抓到数删 | `aibot/prefetch.py` | 已修 |
+| B2 | 每日配额太小 | `DAILY_R18=300 / DAILY_SAFE=150`，批量 `35/15` | `aibot/prefetch.py` | 已修 |
+| B3 | JM 兜底静默返回 0 | 新增 `_grab_jm_by_search()`（关键词搜索 + `download_album`） | `aibot/prefetch.py` | 已修 |
+| B4 | 控制台模式开关写错文件 | `MODE_FILE/CFG_PATH` 按「实际在跑的机器人」解析 | `aibot/webui.py` | 已修 |
+| B5 | `r18` 被映射成 `normal` | 映射表补 `r18` | `aibot/webui.py` | 已修 |
+| B6 | 群聊首次点输入框失败 | 打开会话多等 + 点输入框重试 + 打字前等键盘（`_ime_shown/_wait_ime`） | `aibot/qq_system.py` | 已修 |
+| B7 | 发完停在聊天页 → 收不到通知 | 发送成功后按 HOME 回主屏 | `aibot/qq_system.py` | 已修 |
+| B8 | 无障碍设置了但没绑定 | 启动时 `settings put` toggle 一次 | `apk_src_v2/.../MainActivity.java` | 待确认 |
+| B9 | 系统通道读错通知文件 | 队列/状态指向 `com.botagent/files/aibot/` 真身 | `aibot/qq_system.py` | 已修 |
+| B10 | 历史通知重放刷屏 | 超过 180 秒的通知直接跳过 | `aibot/qq_system.py` | 已修 |
+| B11 | 模型点聊天标题/头像 | 快照过滤 `y<260`；提示词禁止点顶部 | `aibot/qq_system_ai.py` | 已修 |
+| B12 | 模型看不见输入框 | 输入框按控件类型识别，标记 `[输入框]`，新增 `focus_input` 动作 | `aibot/qq_system_ai.py` | 已修 |
+| B13 | 模型在桌面时无从下手 | `run_goal()` 先 `_launch_qq()` 再截图 | `aibot/qq_system_ai.py` | 已修 |
+| C1~C4 | 结构性（易被踢/风控/签名/双容器） | 属方案取舍，不做代码修改；抗掉线见 `docs/stability.md` | — | 记录 |
+
+### 构建自检
+
+```
+javac（JDK21 + android-34 android.jar）→ 通过
+python -m py_compile（agent/prefetch/qq_system/qq_system_ai/webui）→ 通过
+```
+
+### 仍未验证的部分
+
+- A1 的 Vulkan/dbus 改动只在 v1.1 的容器里验证过（`launcher.sh` 等价改动，实测不再 SIGTRAP），
+  v2 自己的启动脚本尚未在真机跑过。
+- A2 的 `/sdcard` 绑定需要重建容器（会丢登录态、要重新扫码），尚未执行。
+- B8 的无障碍 toggle 需要在真机确认 `settings get secure enabled_accessibility_services` 生效。

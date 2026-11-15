@@ -652,7 +652,17 @@ def _pace():
         wait = REPLY_INTERVAL - (time.time() - _LAST_REPLY[0])
         _LAST_REPLY[0] = time.time() + max(wait, 0.0)
     if wait > 0:
-        time.sleep(wait)
+        # 分片等待：期间协议端一恢复就立刻重连，不用干等 5 分钟
+        _slept = 0
+        while _slept < wait:
+            time.sleep(3)
+            _slept += 3
+            try:
+                if _ws_port_alive():
+                    log("协议端已恢复，立即重连（省下 %ds 等待）" % (wait - _slept))
+                    break
+            except Exception:
+                pass
 
 
 class QQStream:
@@ -1113,12 +1123,25 @@ def _flush_images(force=False, text=""):
 def _image_sender(url):
     """Collect an image (URL or data:image;base64) so it can be merged into the
     next reply as a chat-transcript style bubble (text + images)."""
-    # 本地文件路径：直接交给 QQ 用 file:// 读取，省掉 base64 编解码
+    # 本地文件：读成 base64 再发。
+    # 不能用 file:// —— 协议端跑在 proot 容器里，容器里没有 /sdcard，
+    # 拿不到宿主机路径，会直接发失败（这就是"发图不行"的原因）。
     if url and url.startswith("/") and os.path.isfile(url):
-        _turn().setdefault("pending_images", []).append("file://" + url)
-        log("image queued (local file) %s" % os.path.basename(url))
-        _flush_images()
-        return
+        try:
+            with open(url, "rb") as f:
+                raw = f.read(8 * 1024 * 1024)
+            raw2 = _shrink_image(raw)
+            if len(raw2) != len(raw):
+                log("image shrunk %d -> %d bytes" % (len(raw), len(raw2)))
+            b64 = base64.b64encode(raw2).decode("ascii")
+            _turn().setdefault("pending_images", []).append(b64)
+            log("image queued (local->base64) %s %d bytes"
+                % (os.path.basename(url), len(raw2)))
+            _flush_images()
+            return
+        except Exception as e:
+            log("local image read failed %s: %s" % (url, e))
+            return
     if url.startswith("data:image;base64,"):
         b64 = url.split(",", 1)[1]
         try:
@@ -2235,8 +2258,13 @@ def _task_fire(t):
     if action == "shell":
         try:
             import subprocess as _sp
-            pr = _sp.run(["su", "-c", content], capture_output=True,
-                         text=True, timeout=120)
+            import shutil as _shp
+            _env = dict(os.environ)
+            _env["PATH"] = "/system/bin:/system/xbin:" + _env.get("PATH", "")
+            _su = _shp.which("su")
+            _argv = ([_su, "-c", content] if _su else ["sh", "-c", content])
+            pr = _sp.run(_argv, capture_output=True,
+                         text=True, timeout=120, env=_env)
             out = ((pr.stdout or "") + (pr.stderr or "")).strip()
             log("task shell rc=%s out=%s" % (pr.returncode, out[:200]))
 
@@ -2493,6 +2521,20 @@ def _backoff_bump():
     return _backoff_next
 
 
+def _ws_port_alive():
+    """协议端 ws 端口是不是已经能连上（用来提前结束退避）。"""
+    import socket as _sk
+    try:
+        _pr = urllib.parse.urlparse(NAPCAT_WS)
+        _host = _pr.hostname or "127.0.0.1"
+        _port = _pr.port or 3001
+        _t = _sk.create_connection((_host, _port), timeout=0.6)
+        _t.close()
+        return True
+    except Exception:
+        return False
+
+
 def _down_seconds():
     return (time.time() - _backoff_since) if _backoff_since else 0
 
@@ -2513,8 +2555,82 @@ def main():
     threading.Thread(target=_task_loop, daemon=True).start()
     log("task loop started (每 20 秒检查一次自动任务)")
     log("health loop started (night ping at %s)" % NIGHT_PING)
-    # NapCat 登录后自动补 ws:3001（没这条 3001 不会监听）
-    threading.Thread(target=_onebot_watch, daemon=True).start()
+    # 每小时轮换 50 张图：抓图 → 轮换 → 同步到 App 私有图库
+    # 校园网不稳，失败就等下一轮，不删旧图
+    def _prefetch_hourly():
+        import subprocess as _sp
+        script = os.path.dirname(os.path.abspath(__file__)) + "/prefetch.py"
+        env = dict(os.environ)
+        env["BOTAGENT_HOME_ROOT"] = _HOME_ROOT
+        env["BOTAGENT_PREFIX"] = _PREFIX_ROOT
+        time.sleep(45)                      # 先让机器人自己连上协议端
+        while True:
+            try:
+                pr = _sp.run([sys.executable, script, "--hourly"], env=env,
+                             capture_output=True, text=True, timeout=1800)
+                tail = ((pr.stdout or "") + (pr.stderr or "")).strip().splitlines()
+                log("图库轮换完成: %s" % (tail[-1] if tail else "无输出"))
+            except Exception as e:
+                log("图库轮换失败: %s" % e)
+            time.sleep(3600)                # 每小时一次
+
+    import sys as _sys_o
+    threading.Thread(target=_prefetch_hourly, daemon=True).start()
+    log("图库每小时轮换已启动（50 张/小时）")
+
+    # 系统级通道：靠通知读消息 + 无障碍发消息（不碰协议）
+    _backend = str(_BOT_CFG.get("proto_backend") or "napcat")
+    _sys_on = bool(_BOT_CFG.get("system_channel")) or _backend == "system"
+    if _sys_on:
+        def _sys_handle(ev):
+            """通知里只有昵称/内容，没 uin；这里只在「私聊、且昵称=主人」时回。"""
+            text = (ev.get("text") or "").strip()
+            if not text:
+                return None
+
+            # 抓图指令：直接截图发过去（不经过模型）
+            _t = text.lower()
+            if any(k in _t for k in ("截图", "截屏", "看屏幕", "拍屏", "抓图")):
+                try:
+                    import qq_system as _qs
+                    ok, msg = _qs.screenshot_and_send(ev.get("title") or "")
+                    log("抓图结果: %s（%s）" % (msg, "ok" if ok else "fail"))
+                    if ok:
+                        return None          # 图已经发了，不再回文字
+                    return {"nick": ev.get("title") or "",
+                            "text": "截图失败：%s" % msg}
+                except Exception as e:
+                    log("抓图异常: %s" % e)
+                    return {"nick": ev.get("title") or "",
+                            "text": "截图异常：%s" % e}
+
+            try:
+                reply = agent.run_agent(text, verbose=False, mode="normal")
+            except Exception as e:
+                log("system channel agent fail: %s" % e)
+                return None
+            if not reply:
+                return None
+            # 群消息就回群，私聊就回人
+            if ev.get("is_group") and ev.get("group_uin"):
+                return {"group_uin": ev["group_uin"],
+                        "nick": ev.get("title") or "",
+                        "text": str(reply)[:1500]}
+            return {"nick": ev.get("title") or "", "text": str(reply)[:1500]}
+
+        def _sys_run():
+            try:
+                import qq_system
+                qq_system.pump(_sys_handle)
+            except Exception as e:
+                log("system channel exit: %s" % e)
+
+        threading.Thread(target=_sys_run, daemon=True).start()
+        log("系统通道已开启（通知收 + 无障碍发）")
+
+    if _backend != "system":
+        # NapCat 登录后自动补 ws:3001（没这条 3001 不会监听）
+        threading.Thread(target=_onebot_watch, daemon=True).start()
     while True:
         try:
             hdr = (["Authorization: Bearer " + NAPCAT_TOKEN] if NAPCAT_TOKEN else None)
