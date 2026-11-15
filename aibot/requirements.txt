@@ -1,0 +1,18 @@
+# 内置运行时里 jmcomic 全家桶依赖（从 Termux 同步过来的清单）
+# 版本以 Termux 上 python3.14 的 site-packages 为准；编译型扩展必须与 CPython 版本一致。
+
+# --- JM 客户端 ---
+jmcomic==2.7.10
+commonx              # jmcomic 的底层模块（import common）
+curl_cffi            # HTTP / TLS 指纹伪装
+cffi
+pycryptodome         # import Crypto
+pyyaml
+
+# --- 其他 ---
+pillow               # import PIL
+certifi              # CA 证书（配合 SSL_CERT_FILE）
+websocket-client     # OneBot v11 ws
+requests
+beautifulsoup4
+lxml

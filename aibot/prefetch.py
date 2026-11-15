@@ -39,9 +39,11 @@ LOG = os.path.join(AIBOT, "prefetch.log")
 
 MAX_AGE = 7 * 86400      # 7 天才过期（原来 24 小时会把图库天天清空）
 ROTATE_STATE = os.path.join(CACHE, "rotate_state.json")
-ROTATE_HOURS = 24        # 每 24 小时自动换一批新图
-ROTATE_R18 = 40          # 每次换掉的旧 r18 张数
-ROTATE_SAFE = 12         # 每次换掉的旧 safe 张数
+ROTATE_HOURS = 1         # 每小时轮换一次（校园网不稳，小步快跑）
+ROTATE_R18 = 35          # 每次换掉的旧 r18 张数
+ROTATE_SAFE = 15         # 每次换掉的旧 safe 张数
+                          # 合计 50 张/小时
+APP_GALLERY = _HOME_ROOT + "/gallery"   # 内置运行时能读的私有副本
 MAX_TOTAL = 500            # 图库总上限
 R18_MAX = 400              # r18 池容量（最大的池）
 SAFE_MAX = 100             # safe 池容量（配角，够用就行）
@@ -49,10 +51,10 @@ MAX_BYTES = 3 * 1024 * 1024
 MIN_BYTES = 40 * 1024
 WINDOW = (3, 7)
 # 每天总量上限 150 张：r18 100 + safe 50；分 4 批（3~7 点每小时一批）
-DAILY_R18 = 100
-DAILY_SAFE = 50
-BATCH_R18 = 25             # 每批最多抓多少 r18
-BATCH_SAFE = 13            # 每批最多抓多少 safe
+DAILY_R18 = 300           # 每小时 50 张轮换，日配额要够，否则中午就打满
+DAILY_SAFE = 150
+BATCH_R18 = 35             # 每批最多抓多少 r18
+BATCH_SAFE = 15            # 每批最多抓多少 safe
 DAILY_FILE = os.path.join(CACHE, "daily.json")
 
 SAFE_QUERIES = [
@@ -550,12 +552,98 @@ def _grab_jm_photos(need, stamp):
     return got
 
 
+def _grab_jm_by_search(need, stamp):
+    """JM 兜底的兜底：tag 搜到的相册都"已见"时，改用关键词搜索拿新相册，
+    再用 jmcomic 的 download_album 直接下载（这条路径实测稳定）。
+
+    返回实际落盘张数。
+    """
+    if need <= 0:
+        return 0
+    try:
+        import jmcomic
+        import shutil
+        import tempfile
+        import agent
+    except Exception as e:
+        log("jm search 兜底不可用: %s" % e)
+        return 0
+
+    got = 0
+    tmp = os.path.join(AIBOT, "jm_search_dl")
+    os.makedirs(tmp, exist_ok=True)
+
+    for q in ("cosplay 写真", "コスプレ", "写真集", "レイヤー"):
+        if got >= need:
+            break
+        try:
+            out = str(agent.t_jm_search(q))
+        except Exception as e:
+            log("jm search(%s) fail: %s" % (q, e))
+            continue
+        ids = []
+        for line in out.splitlines():
+            m = re.search(r"id=(\d+)", line)
+            if m:
+                ids.append(m.group(1))
+        log("jm search(%s) -> %d 个候选" % (q, len(ids)))
+        for aid in ids:
+            if got >= need:
+                break
+            try:
+                opt = jmcomic.JmOption.default()
+                opt.dir_rule.base_dir = tmp
+                opt.download_album(aid)
+            except Exception as e:
+                log("jm 下载失败 %s: %s" % (aid, str(e)[:60]))
+                continue
+            files = []
+            for root, _dirs, fs in os.walk(tmp):
+                for f in fs:
+                    if f.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+                        files.append(os.path.join(root, f))
+            files.sort()
+            _hashes, _albums = _load_seen()
+            for p in files:
+                if got >= need:
+                    break
+                try:
+                    data = open(p, "rb").read(MAX_BYTES + 1)
+                    if not (MIN_BYTES <= len(data) <= MAX_BYTES):
+                        continue
+                    if not _is_photo(data):
+                        continue
+                    h = _md5(data)
+                    if h in _hashes:
+                        continue
+                    ext = os.path.splitext(p)[1] or ".jpg"
+                    name = "s_%s_%s_%03d%s" % (stamp, aid[-6:], got + 1, ext)
+                    with open(os.path.join(R18_DIR, name), "wb") as f:
+                        f.write(data)
+                    _mark_seen("img", h)
+                    got += 1
+                    log("cos(JM搜索) +1 %s %d bytes" % (aid, len(data)))
+                except Exception as e:
+                    log("jm 拷贝跳过: %s" % str(e)[:50])
+            # 清掉下载目录，避免重复占用
+            try:
+                shutil.rmtree(tmp, ignore_errors=True)
+                os.makedirs(tmp, exist_ok=True)
+            except Exception:
+                pass
+    return got
+
+
 def grab_r18_photos(need, stamp):
     """写真优先 E站，不通就用 JM tag 兜底。"""
     got = _grab_eh_photos(need, stamp)
     if got < need:
         log("写真: E站只拿到 %d/%d，改用 JM tag 兜底" % (got, need))
-        got += _grab_jm_photos(need - got, stamp)
+        add = _grab_jm_photos(need - got, stamp)
+        got += add
+        if add == 0:
+            log("JM tag 没拿到新相册，改用关键词搜索兜底")
+            got += _grab_jm_by_search(need - got, stamp)
     return got
 
 
@@ -640,10 +728,13 @@ def grab_r18_manga(need, stamp):
     return got
 
 
-BAD_TAGS = ("yaoi", "bara", "otokonoko", "furry", "kemono", "male only",
-            "males only", "gay", "shotacon", "futanari", "trap",
-            "男同", "耽美", "男娘", "偽娘", "伪娘", "福瑞", "獸人", "兽人", "guro", "gore", "ryona", "dismember", "分尸", "肢解", "グロ", "リョナ", "肉片", 
-            "ホモ", "ゲイ", "やおい", "男の娘", "オトコノコ", "おとこのこ", "女装男子", "futa", "おなべ", "男娼", "ケモノ", "獣人", "ふたなり")
+BAD_TAGS = (
+    "yaoi", "bara", "otokonoko", "furry", "kemono", "male only", "males only", "gay",
+    "shotacon", "futanari", "trap", "男同", "耽美", "男娘", "偽娘", "伪娘", "福瑞", "獸人", "兽人", "guro",
+    "gore", "ryona", "dismember", "分尸", "肢解", "グロ", "リョナ", "肉片", "ホモ", "ゲイ", "やおい", "男の娘",
+    "オトコノコ", "おとこのこ", "女装男子", "futa", "おなべ", "男娼", "ケモノ", "獣人", "ふたなり", "扶她", "ふたなりっ娘",
+    "hermaphrodite",
+)
 
 
 def _is_bad(text):
@@ -817,8 +908,13 @@ def _rotate_save(st):
         log("rotate state write fail: %s" % e)
 
 
-def rotate_gallery(force=False):
-    """把最旧的一批图删掉，给新图腾位置。返回删掉的数量。"""
+def rotate_gallery(force=False, n_safe=None, n_r18=None):
+    """把最旧的一批图删掉，给新图腾位置。
+
+    n_safe / n_r18 给了就按实际抓到的张数删（抓到几张删几张），
+    没给就按配置的固定配额——但这是保底，正常路径都应该传实际数量，
+    否则网络不好时会"删得多、抓得少"，图库越轮越少。
+    """
     cfg = _rotate_cfg()
     st = _rotate_state()
     now = time.time()
@@ -830,8 +926,10 @@ def rotate_gallery(force=False):
         if now - last < cfg["hours"] * 3600:
             return 0
 
-    n_r18 = cfg["count"] if cfg["count"] else ROTATE_R18
-    n_safe = max(0, int(n_r18 * ROTATE_SAFE / max(1, ROTATE_R18)))
+    if n_r18 is None:
+        n_r18 = cfg["count"] if cfg["count"] else ROTATE_R18
+    if n_safe is None:
+        n_safe = max(0, int(n_r18 * ROTATE_SAFE / max(1, ROTATE_R18)))
     removed = 0
     detail = {}
     for d, n in ((R18_DIR, n_r18), (SAFE_DIR, n_safe)):
@@ -866,6 +964,55 @@ def rotate_gallery(force=False):
     log("=== 图库换新：删掉旧图 %s，累计 %d 张 ===" % (detail, st["total"]))
     return removed
 
+
+
+def sync_to_app():
+    """把相册里的图库同步一份到 App 私有目录（内置运行时没有存储权限）。"""
+    import shutil
+    total = 0
+    for sub in ("safe", "r18"):
+        src = os.path.join(CACHE, sub)
+        dst = os.path.join(APP_GALLERY, sub)
+        if not os.path.isdir(src):
+            continue
+        try:
+            os.makedirs(dst, exist_ok=True)
+        except Exception:
+            continue
+        try:
+            src_names = set(os.listdir(src))
+        except Exception:
+            continue
+        # 拷新增的
+        for fn in src_names:
+            sp = os.path.join(src, fn)
+            dp = os.path.join(dst, fn)
+            try:
+                if os.path.isfile(sp) and not os.path.exists(dp):
+                    shutil.copy2(sp, dp)
+                    total += 1
+            except Exception:
+                pass
+        # 删已经不在源里的（保持轮换同步）
+        try:
+            for fn in os.listdir(dst):
+                if fn not in src_names:
+                    try:
+                        os.remove(os.path.join(dst, fn))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+    for meta in ("index.json",):
+        try:
+            sp = os.path.join(CACHE, meta)
+            if os.path.isfile(sp):
+                shutil.copy2(sp, os.path.join(APP_GALLERY, meta))
+        except Exception:
+            pass
+    if total:
+        log("同步到 App 私有图库：新增 %d 张 -> %s" % (total, APP_GALLERY))
+    return total
 
 
 def clean():
@@ -926,7 +1073,16 @@ def main():
         media_scan(R18_DIR)
         return
 
+    if "--sync" in sys.argv:
+        n = sync_to_app()
+        log("sync done: %d" % n)
+        return
+
     force = "--now" in sys.argv
+    hourly = "--hourly" in sys.argv
+    if hourly:
+        force = True
+        os.environ["PF_ANYTIME"] = "1"
 
     if "--rotate" in sys.argv:
         n = rotate_gallery(force=True)
@@ -934,7 +1090,8 @@ def main():
         clean()
         return
 
-    rotate_gallery()
+    # 注意：这里不再先删旧图。校园网不稳，先抓成功再轮换，
+    # 否则"删了没抓到"会让图库越用越少。
     # 机器忙就先不抓，别和 bot/NapCat 抢内存和 CPU
     try:
         load1 = float(open("/proc/loadavg").read().split()[0])
@@ -990,6 +1147,16 @@ def main():
     media_scan(R18_DIR)
     log("=== 完成：本次 safe %d + r18 %d；今日累计 safe %d/%d、r18 %d/%d；缓存共 %d 张 ==="
         % (s, r, daily["safe"], DAILY_SAFE, daily["r18"], DAILY_R18, len(entries)))
+
+    # 抓到了才轮换；一张都没抓到就留着旧的
+    if (s + r) > 0:
+        # 抓到几张删几张：网络差的时候图库不会越轮越少
+        rotate_gallery(force=hourly, n_safe=s, n_r18=r)
+    # 同步一份到 App 私有目录（内置运行时只能读那里）
+    try:
+        sync_to_app()
+    except Exception as e:
+        log("sync 失败: %s" % e)
 
 
 if __name__ == "__main__":

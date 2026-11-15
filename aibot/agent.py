@@ -1485,8 +1485,11 @@ def t_web_search(query, count=5):
 EH_UA = "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Chrome/120 Mobile"
 EH_DIR = _HOME_ROOT + "/eh"
 AIBOT_DIR = _HOME_ROOT + "/aibot"
-# 闲时预取的图库（prefetch.py 维护，24 小时自动清理）
-IMG_CACHE = "/sdcard/Pictures/大肥鱼图库"   # 与 prefetch.py 一致
+# 闲时预取的图库（prefetch.py 维护）
+# 优先用 App 私有目录里的副本：内置运行时没有存储权限，读 /sdcard 会被拒。
+_APP_GALLERY = AIBOT_DIR + "/../gallery"
+IMG_CACHE = (_APP_GALLERY if os.path.isdir(_APP_GALLERY)
+             else "/sdcard/Pictures/大肥鱼图库")
 
 
 def _img_cache_pool(allow_r18=None):
@@ -1996,6 +1999,10 @@ def t_jm_preview_stream(album_id, page=1, want=5, random_chapter=True):
         return "(jm preview error: %s)" % e
 
 
+# 随机抓图时跳过漫画开头和结尾（通常是封面/版权/作者的话）
+SKIP_EDGE = 2
+
+
 def t_jm_download(album_id, page=1, count=10, random_pick=False):
     _g = _r18_tool_guard("t_jm_download")
     if _g:
@@ -2077,7 +2084,10 @@ def t_jm_download(album_id, page=1, count=10, random_pick=False):
         limit = min(n, 120)
         if random_pick or str(random_pick).lower() in ("1", "true", "yes"):
             import random as _random
-            pick = sorted(_random.sample(imgs, min(limit, len(imgs))))
+            pool = imgs
+            if len(imgs) > SKIP_EDGE * 2 + 1:
+                pool = imgs[SKIP_EDGE:len(imgs) - SKIP_EDGE]
+            pick = sorted(_random.sample(pool, min(limit, len(pool))))
             return ("JM_DOWNLOADED (%d found, random %d):\n" % (len(imgs), len(pick))
                     + "\n".join(pick))
         note = ""
@@ -2283,7 +2293,10 @@ def t_random_local_image(count=5):
     pool = _img_cache_pool()
     if not pool:
         return "(本地图库还空着，先用 web_search 或 eh_safe_search)"
+    # COUNT RULE：用户说"来张图"一律 5 张（模型常只填 1，这里兜底）
     n = max(1, min(int(count), 8))
+    if n <= 2:
+        n = 5
     picks = _r.sample(pool, min(n, len(pool)))
     sent = 0
     for p in picks:

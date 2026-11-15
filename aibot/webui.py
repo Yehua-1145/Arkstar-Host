@@ -201,7 +201,12 @@ def _load_token():
 
 TOKEN = _load_token()
 PORT = int(_os_paths.environ.get("BOTAGENT_PORT") or 8080)
-MODE_FILE = _HOME_ROOT + "/aibot/mode.txt"
+# 现在实际在跑的是 Termux 里的旧机器人，控制台的「抓图模式」「深度抓图」
+# 必须写到那份配置上，否则开关看起来是假的。
+OLD_AIBOT = "/data/data/com.termux/files/home/aibot"
+_live_aibot = OLD_AIBOT if os.path.isdir(OLD_AIBOT) else (_HOME_ROOT + "/aibot")
+MODE_FILE = _live_aibot + "/mode.txt"
+CFG_PATH = _live_aibot + "/config.json"
 # 二维码从哪里找（按顺序尝试）。第一个是 AstrBot 自带的 NapCat，
 # 后面几个是我们内置容器里的（Xvfb 截图 / NapCat 自己落的图）
 QR_CANDIDATES = [
@@ -1217,8 +1222,8 @@ def _feedback_send(text):
 
 
 # ================= 控制台后端（配置 / 模型 / 日志 / 操作） =================
-CFG_PATH = _HOME_ROOT + "/aibot/config.json"
-GALLERY_DIR = "/sdcard/Pictures/大肥鱼图库"
+# CFG_PATH 见文件开头
+GALLERY_DIR = "/sdcard/Pictures/大肥鱼图库"   # 旧机器人也读这里
 
 
 def _cfg_read():
@@ -1585,6 +1590,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except Exception:
                 out["proot"] = 0
             out["bot"] = _st["bot"]
+            # 系统通道（通知收 + 无障碍发）状态
+            try:
+                with open(_HOME_ROOT + "/aibot/qq_sys_status.json",
+                          "r", encoding="utf-8") as _sf:
+                    _ss = _json.load(_sf)
+                out["sys"] = {
+                    "enabled": bool(_ss.get("enabled")),
+                    "recv": int(_ss.get("recv_count") or 0),
+                    "send": int(_ss.get("send_count") or 0),
+                    "last_recv_ts": int(_ss.get("last_recv_ts") or 0),
+                    "last_recv_from": _ss.get("last_recv_from") or "",
+                    "last_recv_text": _ss.get("last_recv_text") or "",
+                    "last_send_ok": _ss.get("last_send_ok"),
+                    "last_error": _ss.get("last_error") or "",
+                }
+            except Exception:
+                out["sys"] = {"enabled": False}
             # 保留上面按端口算出来的 proot，_fast_status 的那个经常是 0
             if not out.get("proot"):
                 out["proot"] = _st.get("proot") or 0
@@ -1792,7 +1814,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/settings":
             cfg = _cfg_read()
+            _mode_val = "normal"
+            try:
+                with open(MODE_FILE, "r", encoding="utf-8") as _mf:
+                    _m = _mf.read().strip().lower()
+                _mode_val = "normal" if _m == "normal" else "r18"
+            except Exception:
+                pass
             self._json({
+                "mode": _mode_val,
                 "r18_prefetch": bool(cfg.get("r18_prefetch")),
                 "r18_allowed_uids": list(cfg.get("r18_allowed_uids") or []),
                 "r18_allowed_groups": list(cfg.get("r18_allowed_groups") or []),
@@ -2016,6 +2046,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": "解析失败: %s" % e})
                 return
             cfg = _cfg_read()
+            if "mode" in body:
+                _mv = str(body.get("mode") or "").strip().lower()
+                if _mv in ("normal", "r18", "j", "e", "auto"):
+                    try:
+                        with open(MODE_FILE, "w", encoding="utf-8") as _mf:
+                            _mf.write("r18" if _mv in ("r18", "j", "e", "auto") else "normal")
+                    except Exception as e:
+                        self._json({"ok": False, "error": str(e)})
+                        return
             if "r18_prefetch" in body:
                 cfg["r18_prefetch"] = bool(body["r18_prefetch"])
                 # 关闭时立刻把模式降回 normal，避免界面显示 r18 但其实不可用
