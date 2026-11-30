@@ -65,6 +65,19 @@ public class MainActivity extends Activity {
         web.setBackgroundColor(0xFF0D1117);
         web.setWebViewClient(new PageClient(this));
         web.addJavascriptInterface(new Bridge(this), "Android");
+        // 写一个 VERSION 文件，供 /api/update_check 比较版本
+        try {
+            String vn = getPackageManager()
+                    .getPackageInfo(getPackageName(), 0).versionName;
+            java.io.File vf = new java.io.File(new java.io.File(getFilesDir(), "aibot"),
+                    "VERSION");
+            vf.getParentFile().mkdirs();
+            java.io.FileWriter vw = new java.io.FileWriter(vf);
+            vw.write(vn);
+            vw.close();
+        } catch (Throwable ignored) {
+        }
+
         // onCreate 里自启服务
         try {
             String t = readSmall(configFile());
@@ -2146,11 +2159,17 @@ class RootNapcatTask implements Runnable {
                     + " PROOT_LOADER=" + rt + "/usr/libexec/proot/loader"
                     + " PROOT_NO_SECCOMP=1"
                     + " LD_LIBRARY_PATH=" + rt + "/usr/lib"
-                    + " " + rt + "/usr/bin/proot --link2symlink"
+                    + " " + rt + "/usr/bin/proot --kill-on-exit --link2symlink"
                     + " -r " + files + "/ubuntu -w / -0"
                     + " -b /dev -b /proc -b /sys"
                     + " -b " + files + "/ubuntu/dev/shm:/dev/shm"
-                    + " /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root"
+                    // 容器里要能读到相册图库，否则图片发送会 ENOENT
+                    + " -b /storage/emulated/0:/sdcard"
+                    // procfs 里同一路径可能是 /data/data 或 /data/user/0，两种都绑上
+                    + " -b " + files + ":" + files
+                    + " -b " + files.replace("/data/data/", "/data/user/0/") + ":"
+                    + files.replace("/data/data/", "/data/user/0/")
+                    + " /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TMPDIR=/tmp"
                     + " /bin/sh /tmp/run-napcat-run.sh";
 
             String shell = su + " -c " + q(cmd);

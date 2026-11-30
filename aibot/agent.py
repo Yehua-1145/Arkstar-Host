@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # PhoneAgent - DeepSeek with full control over the Android phone
 # ---- 路径根（内置运行时用环境变量指过来，Termux 下保持默认）----
+import os
 import os as _os_paths
 _HOME_ROOT = _os_paths.environ.get("BOTAGENT_HOME_ROOT") or "/data/data/com.termux/files/home"
 _PREFIX_ROOT = _os_paths.environ.get("BOTAGENT_PREFIX") or "/data/data/com.termux/files/usr"
 
 import base64
+import shlex
 import http.client
 import json
 import os
@@ -2306,6 +2308,31 @@ def t_random_local_image(count=5):
         except Exception:
             pass
     return "LOCAL_IMAGES: 已发 %d 张（本地安全图库）" % sent
+
+
+def t_qq_send_ui(to, title, text):
+    """用手机 QQ 自己把消息发出去（UI + ADBKeyboard，中文可用）。
+
+    - to    : QQ 号或会话名（仅用于日志/匹配）
+    - title : 会话标题，必须与当前打开的会话标题一致，否则不发（防发错群）
+    - text  : 内容；过长会自动拆成多条，并带随机停顿，像人手动发的
+
+    走的是 root 调 /data/local/tmp/send_qq.py。
+    """
+    import subprocess as _sp
+    script = "/data/local/tmp/send_qq.py"
+    pybin = "/data/data/com.termux/files/usr/bin/python3"
+    if not os.path.isfile(script):
+        return "(没有找到 %s，先部署发送脚本)" % script
+    cmd = "%s %s --to %s --title %s --text %s" % (
+        pybin, script, shlex.quote(str(to)), shlex.quote(str(title)),
+        shlex.quote(str(text)))
+    try:
+        pr = _sp.run(["su", "-c", cmd], capture_output=True, text=True, timeout=120)
+        out = ((pr.stdout or "") + (pr.stderr or "")).strip()
+        return out[-600:] or "(没有输出)"
+    except Exception as e:
+        return "(发送失败: %s)" % e
 
 
 def t_send_image(url):

@@ -120,7 +120,7 @@ public class Extension {
             // GPU 子进程一启动就 FATAL，导致 NapCat 永远走不到登录）。
             return "--disable-dev-shm-usage --disable-gpu "
                     + "--disable-gpu-compositing --disable-software-rasterizer "
-                    + "--in-process-gpu";
+                    + "--in-process-gpu --disable-features=Vulkan";
         }
         return "";
     }
@@ -317,7 +317,19 @@ public class Extension {
             + "echo $now > $THROT\n"
             + "echo '== runner v2 ==' >> $LOG\n"
             + "echo '== QQ 前台运行（proot 常驻）==' >> $LOG\n"
-            + "DISPLAY=:99 ./qq --no-sandbox @@QQFLAGS@@ >> $LOG 2>&1\n"
+            // 参考 astrbot-for-android：独立 HOME/XDG、dbus 包装、关 Vulkan
+            + "export HOME=/root/qq-home\n"
+            + "export XDG_CONFIG_HOME=$HOME/.config XDG_DATA_HOME=$HOME/.local/share\n"
+            + "export XDG_CACHE_HOME=$HOME/.cache XDG_RUNTIME_DIR=/root/qq-runtime\n"
+            + "mkdir -p $XDG_CONFIG_HOME $XDG_DATA_HOME $XDG_CACHE_HOME $XDG_RUNTIME_DIR\n"
+            + "chmod 700 $XDG_RUNTIME_DIR 2>/dev/null\n"
+            + "if command -v dbus-run-session >/dev/null 2>&1; then\n"
+            + "  DISPLAY=:99 dbus-run-session -- ./qq --no-sandbox @@QQFLAGS@@ "
+            + "--disable-features=Vulkan >> $LOG 2>&1\n"
+            + "else\n"
+            + "  DISPLAY=:99 ./qq --no-sandbox @@QQFLAGS@@ "
+            + "--disable-features=Vulkan >> $LOG 2>&1\n"
+            + "fi\n"
             + "echo '== QQ 已退出 ==' >> $LOG\n";
 
     static final String NAPCAT_START = "set -e\n"

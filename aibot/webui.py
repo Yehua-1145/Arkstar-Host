@@ -9,6 +9,7 @@ _PREFIX_ROOT = _os_paths.environ.get("BOTAGENT_PREFIX") or "/data/data/com.termu
 
 import http.server
 import json
+import shlex
 import os
 import re
 import socketserver
@@ -23,7 +24,7 @@ DEFAULT_PERSONA = """你叫「蓝色大肥鱼」，是主人的私人 AI 助手�
 回答简短直接，别端着，也别反复道歉。
 不懂就说不懂，不编造。"""
 
-VERSION = "1.1"
+VERSION = "1.1.1"
 APP_DIR = _HOME_ROOT + "/aibot"
 
 
@@ -1226,20 +1227,59 @@ def _feedback_send(text):
 GALLERY_DIR = "/sdcard/Pictures/大肥鱼图库"   # 旧机器人也读这里
 
 
+def _live_cfg_paths():
+    """所有可能正在跑机器人的 aibot 目录（Termux 版 + App 内置版）。
+
+    哪个在跑就写哪个；两个都在就都写，保证控制台开关对"当下运行的那个"生效。
+    """
+    dirs = []
+    for d in ("/data/data/com.termux/files/home/aibot",
+              "/data/user/0/com.botagent/files/aibot",
+              "/data/data/com.botagent/files/aibot"):
+        if os.path.isdir(d):
+            dirs.append(os.path.join(d, "config.json"))
+    if not dirs:
+        dirs.append(CFG_PATH)
+    return dirs
+
+
 def _cfg_read():
-    try:
-        with open(CFG_PATH, encoding="utf-8") as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+    """优先读正在运行的那份（用 r18_prefetch 判断），读不到再用默认路径。"""
+    cands = _live_cfg_paths()
+    best = None
+    for p in cands:
+        try:
+            with open(p, encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                if best is None:
+                    best = d
+                # 谁显式打开过深度抓图，就以谁为准
+                if d.get("r18_prefetch"):
+                    return d
+        except Exception:
+            continue
+    return best or {}
 
 
 def _cfg_write(d):
-    tmp = CFG_PATH + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(d, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, CFG_PATH)
+    """写到所有存在的配置里，避免"开关只对一半机器人生效"。"""
+    ok = 0
+    for p in _live_cfg_paths():
+        try:
+            tmp = p + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(d, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, p)
+            try:
+                os.chmod(p, 0o600)
+            except Exception:
+                pass
+            ok += 1
+        except Exception:
+            continue
+    if not ok:
+        raise RuntimeError("没有可写的配置文件")
 
 
 def _mask(k):
@@ -1890,7 +1930,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception:
             pass
 
-    def do_POST(self):
+def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
         if not (path == "/api" or path.startswith("/api/")):
             self.send_response(404)
@@ -1899,6 +1939,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self._authorized():
             self.send_response(401)
             self.end_headers()
+            return
+        if path == "/api/qq_send" and self.command == "POST":
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception:
+                body = {}
+            to = str(body.get("to") or "").strip()
+            title = str(body.get("title") or "").strip()
+            text = str(body.get("text") or "").strip()
+            if not to or not text:
+                self._json({"ok": False, "err": "need to/text"})
+                return
+            try:
+                out = _qq_send_via_ui(to, title, text)
+                self._json({"ok": True, "out": out[-800:]})
+            except Exception as e:
+                self._json({"ok": False, "err": str(e)[:200]})
             return
         if path == "/api/hot" and self.command == "POST":
             n = int(self.headers.get("Content-Length") or 0)
@@ -4021,3 +4079,14 @@ if __name__ == "__main__":
     srv = ThreadedHTTPServer(("127.0.0.1", PORT), Handler)
     srv.daemon_threads = True
     srv.serve_forever()
+
+
+def _qq_send_via_ui(to, title, text):
+    """用手机 QQ 自己发消息（UI + ADBKeyboard，中文可用，带标题校验防发错群）。"""
+    import subprocess as _sp
+    script = "/data/local/tmp/send_qq.py"
+    pybin = "/data/data/com.termux/files/usr/bin/python3"
+    cmd = "%s %s --to %s --title %s --text %s" % (
+        pybin, script, shlex.quote(to), shlex.quote(title), shlex.quote(text))
+    pr = _sp.run(["su", "-c", cmd], capture_output=True, text=True, timeout=120)
+    return ((pr.stdout or "") + (pr.stderr or "")).strip()

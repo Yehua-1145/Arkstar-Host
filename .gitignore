@@ -33,3 +33,23 @@ apk_src_v2/src/com/botagent/QqNotifyService.java
 private/
 
 aibot/qq_system_ai.py
+
+# ==== 构建产物 / 大二进制（不进仓库）====
+deploy/pc/build/
+deploy/pc/dist/
+deploy/pc-v2/build/
+deploy/pc-v2/dist/
+deploy/pc-lite/Botagent.apk
+*.zip
+*.exe
+*.pkg
+*.pyz
+*.traineddata
+apk_src_v2/napcat_assets/
+apk_src_v2/assets/libshim/
+apk_src_v2/aibot_assets/
+
+# ==== UI 自动化发送脚本（灰色地带，仅本地）====
+tools/send_qq.py
+docs/xposed-*.md
+xposed_send/

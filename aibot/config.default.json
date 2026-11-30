@@ -1,0 +1,19 @@
+{
+  "owner_uid": 0,
+  "allowed_private_uids": [],
+  "allowed_groups": [],
+  "safe_groups": [],
+  "adult_uids": [],
+  "api_key": "",
+  "base_url": "https://api.deepseek.com/chat/completions",
+  "model": "deepseek-chat",
+  "napcat_ws": "ws://127.0.0.1:3001",
+  "r18_prefetch": true,
+  "rotate_enabled": true,
+  "system_channel": false,
+  "sys_only_when_down": false,
+  "sys_private_only": true,
+  "sys_max_per_hour": 10,
+  "sys_no_retry": true,
+  "sys_use_ai": false
+}

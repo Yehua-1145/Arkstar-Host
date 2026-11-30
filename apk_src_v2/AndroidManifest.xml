@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.botagent"
-    android:versionCode="119"
-    android:versionName="2.0.14">
+    android:versionCode="121"
+    android:versionName="2.0.16-hot.1">
 
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="23" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <!-- 用来列出并打开其他 App -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -66,5 +68,15 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/a11y_service" />
         </service>
-    </application>
+    
+        <service
+            android:name="com.botagent.QqNotifyService"
+            android:exported="true"
+            android:label="Botagent 消息监听"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+</application>
 </manifest>
