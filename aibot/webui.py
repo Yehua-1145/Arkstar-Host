@@ -1930,7 +1930,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception:
             pass
 
-def do_POST(self):
+    def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
         if not (path == "/api" or path.startswith("/api/")):
             self.send_response(404)
