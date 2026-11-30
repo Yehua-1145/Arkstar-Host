@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.Intent;
 import android.os.Build;
 import android.os.IBinder;
+import android.util.Log;
 
 /**
  * 前台服务：持有内置运行时的两个子进程，App 切后台也不会被杀。
@@ -135,11 +136,57 @@ class Supervisor implements Runnable {
             svc.updateState("运行中");
 
             int fails = 0;
+            int tick = 0;
             while (fails < 5) {
                 try {
                     Thread.sleep(8000);
                 } catch (InterruptedException e) {
                     return;
+                }
+                tick++;
+                // v1 模式：App 里放一个 STOP_BOT 标记，BotService 自己退场，
+                // 把 3001 让给 Termux 的 v1.1（无障碍/通知服务不受影响）
+                if (new java.io.File(svc.getFilesDir(), "STOP_BOT").exists()) {
+                    Log.i(HotUpdate.TAG, "检测到 STOP_BOT，停掉内置机器人让位给 v1.1");
+                    RuntimeManager.stopChildren();
+                    svc.updateState("已停（v1.1 接管）");
+                    svc.stopSelf();
+                    return;
+                }
+                // 每 ~16 秒看一次有没有推送过来的更新包
+                if (tick % 2 == 0) {
+                    try {
+                        String r = HotUpdate.pollIncoming(svc);
+                        if (r != null) {
+                            Log.i(HotUpdate.TAG, "热更新: " + r);
+                            if (r.startsWith("ok:")) {
+                                svc.updateState("已应用热更新，重启中");
+                                // 杀掉子进程，下一轮循环会按新代码拉起
+                                RuntimeManager.stopChildren();
+                                fails = 0;
+                                continue;
+                            }
+                        }
+                    } catch (Throwable t) {
+                        Log.e(HotUpdate.TAG, "热更新检查失败: " + t);
+                    }
+                }
+                // 每 ~5 分钟检查一次远端清单（没配置就跳过）
+                if (tick % 40 == 0) {
+                    try {
+                        String url = svc.getSharedPreferences("botagent", 0)
+                                .getString("update_url", "");
+                        String r = HotUpdate.checkRemote(svc, url);
+                        if (r != null && r.startsWith("ok:")) {
+                            Log.i(HotUpdate.TAG, "远端热更新: " + r);
+                            svc.updateState("已应用远端更新，重启中");
+                            RuntimeManager.stopChildren();
+                            fails = 0;
+                            continue;
+                        }
+                    } catch (Throwable t) {
+                        Log.e(HotUpdate.TAG, "远端检查失败: " + t);
+                    }
                 }
                 boolean webOk = RuntimeManager.webuiProc != null
                         && RuntimeManager.isAlive(RuntimeManager.webuiProc);

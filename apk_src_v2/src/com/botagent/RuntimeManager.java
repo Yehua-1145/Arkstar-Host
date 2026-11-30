@@ -148,6 +148,8 @@ public class RuntimeManager implements Runnable {
             File aibot = new File(ctx.getFilesDir(), "aibot");
             copyAibot(aibot);
             log("程序文件就绪");
+            ensureNativeLibs(rt);
+            ensureConfig(aibot);
 
             String out = runPython(rt, "-c", "print('PY_OK')", 60);
             log("python 自检: " + oneLine(out));
@@ -167,6 +169,127 @@ public class RuntimeManager implements Runnable {
             log("出错: " + t);
             done("启动失败：" + t);
             return false;
+        }
+    }
+
+    /**
+     * 首次运行兜底：config.json / mode.txt / perms.json 缺了就补一份可用的默认值。
+     * 不做这一步的话，别人装完 APK 会发现"能连上但不会说话"（没有 API Key）。
+     */
+    void ensureConfig(File aibot) {
+        try {
+            File cfg = new File(aibot, "config.json");
+            if (!cfg.exists() || cfg.length() == 0) {
+                java.io.InputStream in = null;
+                try {
+                    in = ctx.getAssets().open("aibot/config.default.json");
+                    java.io.FileOutputStream out = new java.io.FileOutputStream(cfg);
+                    byte[] b = new byte[8192];
+                    int r;
+                    while ((r = in.read(b)) > 0) {
+                        out.write(b, 0, r);
+                    }
+                    out.close();
+                    log("已生成默认 config.json（需要在控制台填 API Key）");
+                } catch (Throwable t) {
+                    log("默认配置模板缺失，跳过: " + t);
+                } finally {
+                    try { if (in != null) in.close(); } catch (Throwable ignored) {}
+                }
+            }
+            File mode = new File(aibot, "mode.txt");
+            if (!mode.exists()) {
+                java.io.FileWriter w = new java.io.FileWriter(mode);
+                w.write("normal");
+                w.close();
+            }
+            File perms = new File(aibot, "perms.json");
+            if (!perms.exists()) {
+                java.io.FileWriter w = new java.io.FileWriter(perms);
+                w.write("{\"adult_uids\": [], \"adult_groups\": []}");
+                w.close();
+            }
+        } catch (Throwable t) {
+            log("配置兜底失败: " + t);
+        }
+    }
+
+    /**
+     * 补齐 PIL 等组件需要的原生库，并修正权限。
+     *
+     * 背景：rt 里的 PIL 依赖 libtiff/libjpeg/libwebp/libpng/lcms2/openjp2/imagequant/xcb/Xau/Xdmcp，
+     * 官方运行时包不一定带全；缺一个就会 `dlopen failed: library "libXxx.so" not found`。
+     * 这些 .so 随 APK 的 assets/libshim 分发，启动时缺什么补什么。
+     */
+    void ensureNativeLibs(File rt) {
+        try {
+            File libDir = new File(rt, "usr/lib");
+            if (!libDir.isDirectory() && !libDir.mkdirs()) {
+                log("建不了 lib 目录: " + libDir);
+                return;
+            }
+            String[] names = ctx.getAssets().list("libshim");
+            if (names == null || names.length == 0) {
+                log("assets/libshim 为空，跳过原生库补齐");
+                return;
+            }
+            int copied = 0;
+            for (String name : names) {
+                File dst = new File(libDir, name);
+                if (dst.exists() && dst.length() > 0) {
+                    continue;
+                }
+                java.io.InputStream in = null;
+                java.io.FileOutputStream out = null;
+                try {
+                    in = ctx.getAssets().open("libshim/" + name);
+                    out = new java.io.FileOutputStream(dst);
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                    }
+                    copied++;
+                } catch (Throwable t) {
+                    log("补库失败 " + name + ": " + t);
+                } finally {
+                    try { if (out != null) out.close(); } catch (Throwable ignored) {}
+                    try { if (in != null) in.close(); } catch (Throwable ignored) {}
+                }
+            }
+            // 补完统一放开读+执行（应用自己拥有的文件，chmod 直接用 File API）
+            File[] all = libDir.listFiles();
+            int fixed = 0;
+            if (all != null) {
+                for (File f : all) {
+                    if (f.isFile() && f.getName().endsWith(".so") && !f.canExecute()) {
+                        if (f.setReadable(true, false) & f.setExecutable(true, false)) {
+                            fixed++;
+                        }
+                    }
+                }
+            }
+            log("原生库齐备（新补 " + copied + " 个，修权限 " + fixed + " 个）");
+        } catch (Throwable t) {
+            log("原生库自检异常: " + t);
+        }
+    }
+
+    /** 热更新后要把子进程停掉，让 Supervisor 用新代码重新拉起。 */
+    static void stopChildren() {
+        try {
+            if (botProc != null) {
+                botProc.destroy();
+                botProc = null;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (webuiProc != null) {
+                webuiProc.destroy();
+                webuiProc = null;
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -312,32 +435,66 @@ public class RuntimeManager implements Runnable {
 
     /** 把 assets/aibot/ 下的程序复制到 files/aibot（写死文件名，getAssets().list 不可靠）。 */
     private static final String[] AIBOT_FILES = {
-            "agent.py", "config.py", "console.py", "prefetch.py", "qq_bot.py", "webui.py"
+            "agent.py", "config.py", "console.py", "prefetch.py", "qq_bot.py",
+            "webui.py", "qq_system.py"
     };
     private static final String[] AIBOT_ASSETS = {"bili_avatar.png", "welcome.gif"};
 
     private void copyAibot(File aibot) throws Exception {
+        // 版本标记：APK 升级后强制重写程序文件（否则老 .py 会一直留着）
+        String ver = "0";
+        try {
+            ver = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+        }
+        File verFile = new File(aibot, ".asset_version");
+        String old = "";
+        try {
+            byte[] vb = new byte[(int) Math.min(verFile.length(), 64)];
+            java.io.FileInputStream _vi = new java.io.FileInputStream(verFile);
+            int _vn = _vi.read(vb);
+            _vi.close();
+            old = new String(vb, 0, Math.max(_vn, 0), "UTF-8");
+        } catch (Exception ignored) {
+        }
+        boolean force = !ver.equals(old.trim());
+
         aibot.mkdirs();
         File imgDir = new File(aibot, "assets");
         imgDir.mkdirs();
         int ok = 0;
         for (String n : AIBOT_FILES) {
-            if (copyAsset("aibot/" + n, new File(aibot, n))) {
+            if (copyAsset("aibot/" + n, new File(aibot, n), force)) {
                 ok++;
             }
         }
         for (String n : AIBOT_ASSETS) {
-            copyAsset("aibot/assets/" + n, new File(imgDir, n));
+            copyAsset("aibot/assets/" + n, new File(imgDir, n), force);
         }
         log("程序文件: " + ok + "/" + AIBOT_FILES.length);
+        try {
+            java.io.FileWriter vw = new java.io.FileWriter(verFile);
+            vw.write(ver);
+            vw.close();
+        } catch (Exception ignored) {
+        }
         if (ok == 0) {
             throw new RuntimeException("assets 里的程序文件读不到");
         }
     }
 
-    private boolean copyAsset(String assetPath, File dest) {
+    private boolean copyAsset(String assetPath, File dest, boolean force) {
         try {
-            InputStream in = ctx.getAssets().open(assetPath);
+            if (!force && dest.exists() && dest.length() > 0) {
+                return true;      // 不是升级，就不覆盖（保住热更新）
+            }
+            InputStream in;
+            try {
+                in = ctx.getAssets().open(assetPath);
+            } catch (java.io.FileNotFoundException missing) {
+                // 公开分发的包会剔除系统通道代码和个人素材，缺了是正常的
+                return false;
+            }
             FileOutputStream out = new FileOutputStream(dest);
             byte[] b = new byte[1 << 16];
             int r;

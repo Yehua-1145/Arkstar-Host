@@ -173,18 +173,61 @@ def _save_perms(d):
         return False
 
 
+_R18_WL_CACHE = {"ts": None, "uids": set(), "groups": set()}
+
+
+def _r18_whitelist():
+    """读「深度抓图」的共享白名单（每次配置变化自动生效）。
+
+    控制台写的是 r18_allowed_uids / r18_allowed_groups；
+    老配置里可能叫 adult_uids / adult_groups。两个都认。
+    """
+    import json as _json
+    cfg_path = os.path.join(_HOME_ROOT, "aibot", "config.json")
+    try:
+        ts = os.path.getmtime(cfg_path)
+    except Exception:
+        ts = None
+    if ts is not None and _R18_WL_CACHE["ts"] == ts:
+        return _R18_WL_CACHE["uids"], _R18_WL_CACHE["groups"]
+    uids, groups = set(), set()
+    try:
+        with open(cfg_path, encoding="utf-8") as f:
+            c = _json.load(f)
+        for k in ("r18_allowed_uids", "adult_uids"):
+            for x in (c.get(k) or []):
+                try:
+                    uids.add(int(x))
+                except Exception:
+                    pass
+        for k in ("r18_allowed_groups", "adult_groups"):
+            for x in (c.get(k) or []):
+                try:
+                    groups.add(int(x))
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    _R18_WL_CACHE["ts"] = ts
+    _R18_WL_CACHE["uids"] = uids
+    _R18_WL_CACHE["groups"] = groups
+    return uids, groups
+
+
 def _adult_uids():
     """能用成人图源的账号。深度抓图关着时恒为空集。"""
     if not _r18_master_on():
         return set()
-    return set(ADULT_UIDS) | set(_load_perms()["adult_uids"])
+    wl_uids, _ = _r18_whitelist()
+    return set(ADULT_UIDS) | wl_uids | set(_load_perms()["adult_uids"])
 
 
 def _adult_groups():
     """能用成人图源的群。深度抓图关着时恒为空集。"""
     if not _r18_master_on():
         return set()
-    return set(ADULT_GROUPS) | set(_load_perms()["adult_groups"])
+    _, wl_groups = _r18_whitelist()
+    return set(ADULT_GROUPS) | wl_groups | set(_load_perms()["adult_groups"])
 
 
 def _r18_blocked_reason(uid, gid, mtype):
