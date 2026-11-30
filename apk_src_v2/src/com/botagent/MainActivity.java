@@ -105,7 +105,16 @@ public class MainActivity extends Activity {
         root.addView(navBar, navLp);
         setContentView(root);
 
-        web.loadUrl(pageUrl("setup.html"));
+        // v1.1.1 起：由电脑插线部署完成（配置里已有 api_key）就直接进控制台，
+        // 不再先显示引导页（准备中 / 一键启动）。
+        String cfgNow = readSmall(configFile());
+        if (cfgNow.contains("\"api_key\"")) {
+            onConsole = true;
+            showNav(false);
+            web.loadUrl(pageUrl("console.html"));
+        } else {
+            web.loadUrl(pageUrl("setup.html"));
+        }
     }
 
     /** 原生底部导航：左「上一步」，中间「下一步」。 */
