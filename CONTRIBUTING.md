@@ -26,7 +26,7 @@ Android 侧    JDK 11+（推荐 21）、Android SDK build-tools 34、platform an
 ```powershell
 $env:ANDROID_SDK_ROOT = "D:\sdkshim"        # 或你的 SDK 路径
 $env:JAVA_HOME = "C:\Program Files\Java\latest\jdk-21"
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Out .\Botagent.apk
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Out .\Arkstar.apk
 ```
 
 构建细节与踩过的坑见 [BUILD.md](BUILD.md)。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# PhoneAgent - DeepSeek with full control over the Android phone
+# Arkstar - DeepSeek with full control over the Android phone
 # ---- 路径根（内置运行时用环境变量指过来，Termux 下保持默认）----
 import os
 import os as _os_paths
@@ -101,7 +101,7 @@ GEN_BUDGET = int(os.environ.get("PHONEAGENT_GEN_BUDGET") or 40)
 TOOL_WORKERS = int(os.environ.get("PHONEAGENT_TOOL_WORKERS") or 4)
 
 SYSTEM_PROMPT = (
-    "You are PhoneAgent, an AI that fully controls an Android phone (Xiaomi Mi 6, "
+    "You are Arkstar, an AI that fully controls an Android phone (Xiaomi Mi 6, "
     "LineageOS 18.1, Magisk root). You have tools: run_shell, read/write/list/find files, "
     "screenshot, install_apk, send_sms, set_volume, open_url, input_text, tap, open_app, "
     "web_search (Bing images), eh_search / eh_download (e-hentai), jm_search / jm_download (JMComic), "
@@ -192,7 +192,7 @@ def _quote(t):
 
 
 def _a11y_alive():
-    """Botagent App 里的无障碍服务在不在（只监听 127.0.0.1）。"""
+    """Arkstar App 里的无障碍服务在不在（只监听 127.0.0.1）。"""
     try:
         r = _a11y_get("/ping", timeout=3)
         return bool(r.get("ok"))
@@ -262,8 +262,8 @@ def _a11y_post(path, obj, timeout=20):
 
 
 def _a11y_ok_hint():
-    return ("无障碍服务没开。去 手机设置 → 无障碍 → 已下载的服务 → Botagent → 打开，"
-            "或者打开 Botagent App → 设置 → 让 AI 操作手机 → 打开无障碍。")
+    return ("无障碍服务没开。去 手机设置 → 无障碍 → 已下载的服务 → Arkstar → 打开，"
+            "或者打开 Arkstar App → 设置 → 让 AI 操作手机 → 打开无障碍。")
 
 
 def _fmt_nodes(nodes):
@@ -3267,7 +3267,7 @@ def main():
     if len(sys.argv) > 1:
         print(run_agent(" ".join(sys.argv[1:])))
         return
-    print("PhoneAgent ready (Ctrl-D to exit).")
+    print("Arkstar ready (Ctrl-D to exit).")
     while True:
         try:
             task = input("you> ").strip()

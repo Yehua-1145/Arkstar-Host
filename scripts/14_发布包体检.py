@@ -24,7 +24,7 @@ print("文件数: %d  大小: %.2f MB" % (len(names), os.path.getsize(ZIP) / 104
 must = [
     "Botagent-v1.0/使用说明.txt",
     "Botagent-v1.0/Windows一键部署/BotagentDeploy.exe",
-    "Botagent-v1.0/Windows一键部署/Botagent.apk",
+    "Botagent-v1.0/Windows一键部署/Arkstar.apk",
     "Botagent-v1.0/Windows一键部署/adb.exe",
     "Botagent-v1.0/Windows一键部署/aibot/webui.py",
     "Botagent-v1.0/Windows一键部署/aibot/agent.py",
@@ -88,7 +88,7 @@ z.close()
 
 size = os.path.getsize(ZIP) / 1048576
 lines = [
-    "Botagent v1.0 — 发布校验",
+    "Arkstar v1.0 — 发布校验",
     "生成时间: " + datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     "",
     "== Botagent-v1.0.zip ==",
@@ -97,10 +97,10 @@ lines = [
     "  MD5     : " + h(ZIP, "md5"),
     "",
     "== 包内 Windows一键部署/BotagentDeploy.exe ==",
-    "  SHA256  : " + h(r"C:\Users\<用户名>\Desktop\Botagent部署工具\BotagentDeploy.exe"),
+    "  SHA256  : " + h(r"C:\Users\<用户名>\Desktop\Arkstar部署工具\BotagentDeploy.exe"),
     "",
-    "== 包内 Botagent.apk ==",
-    "  SHA256  : " + h(r"C:\Users\<用户名>\Desktop\Botagent部署工具\Botagent.apk"),
+    "== 包内 Arkstar.apk ==",
+    "  SHA256  : " + h(r"C:\Users\<用户名>\Desktop\Arkstar部署工具\Arkstar.apk"),
     "",
     "== 校验方法 ==",
     "  Windows : certutil -hashfile Botagent-v1.0.zip SHA256",

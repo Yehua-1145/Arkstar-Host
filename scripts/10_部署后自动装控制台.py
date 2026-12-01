@@ -31,7 +31,7 @@ new = '''        if ok:
                    "手机浏览器打开：\\nhttp://127.0.0.1:8080/app\\n\\n"
                    "token：%s\\n（首次显示二维码，扫码登录 QQ）" % token)
             if app_ok:
-                tip += "\\n\\n手机控制台 App 也装好了，桌面上多了个 Botagent 图标。"
+                tip += "\\n\\n手机控制台 App 也装好了，桌面上多了个 Arkstar 图标。"
             else:
                 tip += "\\n\\n控制台 App 没装上：%s\\n（不影响使用，浏览器也能进）" % (app_msg or "未知原因")
             messagebox.showinfo("部署完成", tip)

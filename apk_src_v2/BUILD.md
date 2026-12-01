@@ -1,10 +1,10 @@
-# 自己构建 Botagent v2 的 APK
+# 自己构建 Arkstar v2 的 APK
 
 这个分支的 APK 比 v1.1 多了 **内置 Python 运行时**，所以构建分两步：
 
 ```
 ① 打运行时包   runtime.zip       （从 Termux 官方仓库拉 Python + 依赖）
-② 打 APK       Botagent.apk      （aapt2 + javac + d8 + zipalign + apksigner）
+② 打 APK       Arkstar.apk      （aapt2 + javac + d8 + zipalign + apksigner）
 ```
 
 全程**不需要 Gradle，也不需要 Android Studio**。
@@ -94,7 +94,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 输出：
 
 ```
-OK -> apk_src_v2\Botagent.apk (34.6 MB)
+OK -> apk_src_v2\Arkstar.apk (34.6 MB)
 ```
 
 脚本做的事：
@@ -185,10 +185,10 @@ d8 -lib android.jar ...      ← 被当成输入文件，报错
 
 ```powershell
 # 版本信息
-aapt2 dump badging Botagent.apk | Select-String "package|sdkVersion"
+aapt2 dump badging Arkstar.apk | Select-String "package|sdkVersion"
 
 # 里面有什么
-python -c "import zipfile;z=zipfile.ZipFile('Botagent.apk');print([n for n in z.namelist() if n.startswith(('assets/','lib/'))])"
+python -c "import zipfile;z=zipfile.ZipFile('Arkstar.apk');print([n for n in z.namelist() if n.startswith(('assets/','lib/'))])"
 ```
 
 应该看到：
@@ -210,12 +210,12 @@ lib/arm64-v8a/libssl.so
 ## 装到手机上测
 
 ```powershell
-adb install -r Botagent.apk
+adb install -r Arkstar.apk
 
 # 小米/红米可能报 INSTALL_FAILED_USER_RESTRICTED，换个法：
-adb push Botagent.apk /sdcard/Download/Botagent-test.apk
+adb push Arkstar.apk /sdcard/Download/Arkstar-test.apk
 adb shell am start -a android.intent.action.VIEW `
-    -d file:///sdcard/Download/Botagent-test.apk `
+    -d file:///sdcard/Download/Arkstar-test.apk `
     -t application/vnd.android.package-archive
 ```
 

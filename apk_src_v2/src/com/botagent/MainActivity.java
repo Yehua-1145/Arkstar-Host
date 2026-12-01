@@ -105,10 +105,9 @@ public class MainActivity extends Activity {
         root.addView(navBar, navLp);
         setContentView(root);
 
-        // v1.1.1 起：由电脑插线部署完成（配置里已有 api_key）就直接进控制台，
-        // 不再先显示引导页（准备中 / 一键启动）。
-        String cfgNow = readSmall(configFile());
-        if (cfgNow.contains("\"api_key\"")) {
+        // 引导只走一次：完成过（setup_done 标记）就直接进控制台，
+        // 没完成过才显示引导页。这里是"关闭引导"，不是每次启动判断配置。
+        if (isSetupDone()) {
             onConsole = true;
             showNav(false);
             web.loadUrl(pageUrl("console.html"));
@@ -422,6 +421,10 @@ public class MainActivity extends Activity {
     }
 
     void openConsole() {
+        // 第一次引导成功时落一个标记：容器就绪 + QQ 安装包已放 + 协议端在跑
+        if (!isSetupDone() && setupPrerequisitesOk()) {
+            markSetupDone();
+        }
         onConsole = true;
         showNav(false);
         // 用自己的控制台界面（不再把 webui 的网页塞进 WebView）
@@ -429,9 +432,99 @@ public class MainActivity extends Activity {
     }
 
     void backToSetup() {
+        // 引导已经完成就不允许再回去
+        if (isSetupDone()) {
+            openConsole();
+            return;
+        }
         onConsole = false;
         showNav(true);
         web.loadUrl(pageUrl("setup.html"));
+    }
+
+    // ---------- 引导完成标记 ----------
+    java.io.File setupDoneFile() {
+        return new java.io.File(getFilesDir(), "setup_done");
+    }
+
+    boolean isSetupDone() {
+        try {
+            java.io.File f = setupDoneFile();
+            return f.isFile() && f.length() > 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    void markSetupDone() {
+        try {
+            java.io.File f = setupDoneFile();
+            java.io.FileWriter w = new java.io.FileWriter(f);
+            w.write("done " + System.currentTimeMillis() + "\n");
+            w.close();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 引导是否真的装好了。
+
+        注意：QQ 安装包（payload）在安装完成后会被消费掉，所以不能只看它。
+        判定规则（任一成立即算装好）：
+          a) 协议端在跑：6099 / 3001 / 控制台端口能连上
+          b) 容器就绪，且（QQ 已安装 或 安装包还在）
+    */
+    boolean setupPrerequisitesOk() {
+        // a) 协议端已经在跑 —— 最直接的"装好了"证据
+        if (portAlive(6099) || portAlive(3001) || portAlive(RuntimeManager.port)) {
+            return true;
+        }
+        // b) 容器 OK + QQ 已就位
+        boolean ctn = false;
+        try {
+            ctn = container().ready();
+        } catch (Throwable t) {
+            ctn = false;
+        }
+        if (!ctn) {
+            return false;
+        }
+        if (qqInstalled()) {
+            return true;
+        }
+        try {
+            Extension e = qqExt();
+            return e.payload() != null;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 目标机是否已安装手机 QQ。 */
+    boolean qqInstalled() {
+        try {
+            getPackageManager().getPackageInfo("com.tencent.mobileqq", 0);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    static boolean portAlive(int p) {
+        java.net.Socket s = null;
+        try {
+            s = new java.net.Socket();
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", p), 300);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            try {
+                if (s != null) {
+                    s.close();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     void reloadPage() {

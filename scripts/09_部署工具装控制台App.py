@@ -10,7 +10,7 @@ code = '''
 
     def find_console_apk(self):
         here = base_dir()
-        for n in ("Botagent.apk", "PhoneAgent.apk", "botagent.apk"):
+        for n in ("Arkstar.apk", "Arkstar.apk", "botagent.apk"):
             p = os.path.join(here, n)
             if os.path.isfile(p):
                 return p
@@ -26,7 +26,7 @@ code = '''
     def install_console(self, serial, launch=True, log=None):
         apk = self.find_console_apk()
         if not apk:
-            return False, "没找到控制台安装包（Botagent.apk），请放到本程序同目录"
+            return False, "没找到控制台安装包（Arkstar.apk），请放到本程序同目录"
 
         if log:
             log("安装控制台 App：%s" % os.path.basename(apk))
@@ -73,7 +73,7 @@ if old_btn in s and "装控制台App" not in s:
 
 ui = '''
     def install_console(self):
-        """把手机控制台 App（Botagent.apk）装到手机上并打开。"""
+        """把手机控制台 App（Arkstar.apk）装到手机上并打开。"""
         if self.busy:
             return
         if not self.d.adb:
@@ -85,8 +85,8 @@ ui = '''
             return
         if not self.d.find_console_apk():
             messagebox.showerror("缺少安装包",
-                                 "没找到 Botagent.apk。\\n\\n"
-                                 "把 Botagent.apk 放到本程序同一目录再来点这个按钮。")
+                                 "没找到 Arkstar.apk。\\n\\n"
+                                 "把 Arkstar.apk 放到本程序同一目录再来点这个按钮。")
             return
 
         self.busy = True

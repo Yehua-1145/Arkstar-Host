@@ -36,7 +36,7 @@ code = '''
             try:
                 if log:
                     log("下载 Termux：%s" % url.split("/")[-1])
-                req = urllib.request.Request(url, headers={"User-Agent": "Botagent-Deploy"})
+                req = urllib.request.Request(url, headers={"User-Agent": "Arkstar-Deploy"})
 
                 def hook(count, block, total):
                     if progress and total > 0:

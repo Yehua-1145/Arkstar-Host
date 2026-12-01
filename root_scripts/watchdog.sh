@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# PhoneAgent watchdog - keeps NapCat, QQ bot and WebUI alive.
+# Arkstar watchdog - keeps NapCat, QQ bot and WebUI alive.
 # Runs as root. Restarts anything that died.
 #
 # 2026-10-26 加固：
@@ -31,7 +31,7 @@ log() { echo "[$(date '+%m-%d %H:%M:%S')] $1" >> $LOG; }
 
 # 手机通知栏提示（掉登录等需要人处理的事，别默默失败）
 notify() {
-    cmd notification post -S bigtext -t "PhoneAgent" phoneagent "$1" > /dev/null 2>&1
+    cmd notification post -S bigtext -t "Arkstar" phoneagent "$1" > /dev/null 2>&1
 }
 
 # 掉登录状态跟踪（避免每 30 秒重复通知）
@@ -253,7 +253,7 @@ while true; do
             fi
             if [ "$LOGOUT_COUNT" = "4" ] && [ "$LOGOUT_NOTIFIED" != "1" ]; then
                 log "NapCat alive but 3001 missing: QQ is logged out -> QR scan needed"
-                notify "QQ 掉登录了，需要扫码" "NapCat 还在跑，但 QQ 登录态失效。打开 PhoneAgent App 点「二维码」扫码即可恢复。反复重登容易被风控，建议先静置一会儿。"
+                notify "QQ 掉登录了，需要扫码" "NapCat 还在跑，但 QQ 登录态失效。打开 Arkstar App 点「二维码」扫码即可恢复。反复重登容易被风控，建议先静置一会儿。"
                 LOGOUT_NOTIFIED=1
             fi
         else

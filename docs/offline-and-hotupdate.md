@@ -14,7 +14,7 @@ SSLHandshakeException                    ← VPN 拦了 TLS
 
 ### 怎么用
 
-1. 下载 `Botagent-离线依赖包.zip`（约 205 MB）
+1. 下载 `Arkstar-离线依赖包.zip`（约 205 MB）
 2. 解压到手机根目录，得到：
 
 ```

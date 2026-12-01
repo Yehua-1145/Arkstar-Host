@@ -58,7 +58,7 @@ qq_bot.py  ──ws──>  任意 OneBot v11 实现
 
 ```
 固定主机：NapCat / Lagrange  ← 一号只在这里登录
-手机：     Botagent            ← 只连 ws，不登录 QQ
+手机：     Arkstar            ← 只连 ws，不登录 QQ
 ```
 
 这样手机重启、换网络都不影响 QQ 登录态，被踢概率最低。

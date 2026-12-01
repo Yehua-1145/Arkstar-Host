@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""PhoneAgent 本地控制台（手机离线终端，不依赖 QQ / 电脑）
+"""Arkstar 本地控制台（手机离线终端，不依赖 QQ / 电脑）
 
 用法：
     python3 console.py                 # 交互式控制台
@@ -332,7 +332,7 @@ def ask(agent, text):
 # ---------------- 横幅 ----------------
 def banner():
     print()
-    print(c("  PhoneAgent 本地控制台", C.B + C.CYN))
+    print(c("  Arkstar 本地控制台", C.B + C.CYN))
     print(c("  手机本地运行 · 不依赖 QQ · 输入「帮助」查看命令", C.GRY))
     print()
     print(status_block())

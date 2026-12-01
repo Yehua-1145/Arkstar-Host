@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# PhoneAgent watchdog - keeps NapCat, QQ bot and WebUI alive.
+# Arkstar watchdog - keeps NapCat, QQ bot and WebUI alive.
 # Runs as root. Restarts anything that died.
 
 LOG=/data/local/tmp/watchdog.log

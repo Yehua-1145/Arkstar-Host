@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-# PhoneAgent QQ entry - handles text, images and file messages
+# Arkstar QQ entry - handles text, images and file messages
 # Messages are queued and answered with a minimum interval to avoid spam-bans.
 # ---- 路径根（内置运行时用环境变量指过来，Termux 下保持默认）----
 import os as _os_paths
+import sys
 _HOME_ROOT = _os_paths.environ.get("BOTAGENT_HOME_ROOT") or "/data/data/com.termux/files/home"
 _PREFIX_ROOT = _os_paths.environ.get("BOTAGENT_PREFIX") or "/data/data/com.termux/files/usr"
 
@@ -512,7 +513,7 @@ def _send_images(ws, mtype, uid, group_id, text, images):
             header = _with_at(header)
         nodes = []
         if header:
-            nodes.append({"type": "node", "data": {"name": "PhoneAgent", "uin": bot_uin, "content": header}})
+            nodes.append({"type": "node", "data": {"name": "Arkstar", "uin": bot_uin, "content": header}})
         for item in chunk:
             # 本地文件走 file://，其它（base64/data）走 base64://
             if isinstance(item, str) and item.startswith("file://"):
@@ -522,7 +523,7 @@ def _send_images(ws, mtype, uid, group_id, text, images):
             else:
                 cq = "[CQ:image,file=base64://%s]" % item
             nodes.append({"type": "node", "data": {
-                "name": "PhoneAgent", "uin": bot_uin, "content": cq}})
+                "name": "Arkstar", "uin": bot_uin, "content": cq}})
         if mtype == "group":
             action = {"action": "send_group_forward_msg",
                       "params": {"group_id": group_id, "messages": nodes}}
@@ -625,7 +626,7 @@ def _sanitize_for(uid, text):
     try:
         if time.time() - _LAST_ERR_DM[0] > 60:
             _LAST_ERR_DM[0] = time.time()
-            _notify_android("PhoneAgent：有访客触发了报错", "已隐藏细节，原文见 qq_bot.log")
+            _notify_android("Arkstar：有访客触发了报错", "已隐藏细节，原文见 qq_bot.log")
     except Exception:
         pass
     return ERR_SAFE_REPLY
@@ -683,9 +684,9 @@ def _send_text(ws, mtype, uid, group_id, text, timeout=15):
         _DEAD_FAILS[0] = 0
     if _SEND_FAILS[0] >= 2 and (time.time() - _LAST_ALERT[0]) > 600:
         _LAST_ALERT[0] = time.time()
-        _notify_android("PhoneAgent：QQ 消息发不出去",
+        _notify_android("Arkstar：QQ 消息发不出去",
                         "连续 %d 次发送失败（%s）。多半是 QQ 掉登录或 NapCat 卡死，"
-                        "打开 PhoneAgent 看一眼。" % (_SEND_FAILS[0], str(msg)[:70]))
+                        "打开 Arkstar 看一眼。" % (_SEND_FAILS[0], str(msg)[:70]))
     return False
 
 
@@ -730,7 +731,7 @@ class QQStream:
 
     @classmethod
     def _cut_point(cls, body, target):
-        """硬切之前先往回找自然断点（逗号/括号），别把 "PhoneAgent" 劈成两半。"""
+        """硬切之前先往回找自然断点（逗号/括号），别把 "Arkstar" 劈成两半。"""
         target = min(target, len(body))
         lo = max(0, target - 24)
         for i in range(target - 1, lo - 1, -1):
@@ -2587,7 +2588,7 @@ def main():
     if other:
         log("another qq_bot already running (pid %d), exit" % other)
         return
-    log("=== PhoneAgent QQ bot starting ===")
+    log("=== Arkstar QQ bot starting ===")
     log("proto backend: %s" % (_BOT_CFG.get("proto_backend") or "napcat"))
     log("napcat ws: %s%s" % (NAPCAT_WS, "  (token set)" if NAPCAT_TOKEN else ""))
     for i in range(max(1, WORKERS)):

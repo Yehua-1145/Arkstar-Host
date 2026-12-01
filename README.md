@@ -1,18 +1,43 @@
-# 手机 Botagent
+# Arkstar
 
-[![Release](https://img.shields.io/github/v/release/Yehua-1145/phone-botagent?style=flat-square&label=release&color=2ea043)](https://github.com/Yehua-1145/phone-botagent/releases)
-[![Platform](https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/Yehua-1145/phone-botagent)
-[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-[![Build](https://img.shields.io/github/actions/workflow/status/Yehua-1145/phone-botagent/build-apk.yml?style=flat-square&label=build)](https://github.com/Yehua-1145/phone-botagent/actions)
+> 把一台闲置安卓手机，变成 24 小时在线的 QQ AI 助手。
+> 插线即装，掉线自愈，群里直接能用。
 
-**把闲置安卓手机变成会用手机的 AI 助手。**
+> **非商业授权**：源码可见，但**禁止任何商业使用**（详见 [LICENSE](LICENSE)）。
+> 它**不是** OSI 开源项目，请勿用 "open source" 宣传。
 
-不用电脑 · 不用 root · 全程本机 · 可接入 QQ
+[![Release](https://img.shields.io/github/v/release/Yehua-1145/arkstar?style=flat-square&label=release&color=2ad4c6)](https://github.com/Yehua-1145/arkstar/releases)
+[![Platform](https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/Yehua-1145/arkstar)
+[![License](https://img.shields.io/badge/license-NonCommercial-orange?style=flat-square)](LICENSE)
 
-它不止会聊天 —— 能读屏幕、点按钮、滑页面、打字。查电量、开 App、搜东西、定提醒，都是真的在操作手机。
+## 它是什么
 
-> ⚠️ **当前为实验版（v2.0.x），明确不稳定**：整条链路只在小米 6 / Android 9 上验证过。
-> 已知限制见 Release 说明。想稳的请用 [v1.1](https://github.com/Yehua-1145/phone-botagent/releases)。
+```
+一台旧安卓手机  +  Arkstar  =  一个一直在线的群助手
+```
+
+不需要买 VPS，不需要 24h 开电脑。手机自己跑：
+
+```
+协议端（Linux QQ + NapCat）  ←  收发 QQ 消息
+机器人（Python）             ←  AI、图库、任务、权限
+控制台（手机 App / 网页）     ←  随时看状态、改设置、扫码
+```
+
+## 为什么不是"又一个机器人框架"
+
+| | 一般方案 | Arkstar |
+|---|---|---|
+| 载体 | PC / VPS 常开 | **闲置安卓手机** |
+| 掉登录 | 等人工发现 | **通知通道兜底 + 自检自愈** |
+| 部署 | git clone、装依赖、配环境 | **插线 → 点一下 → 能用** |
+| 设备维护 | 手动 | **开机自启、电量保护、热更新、备份回滚** |
+
+## 三条设计原则
+
+1. **能长期在线**：开机自启、掉线重连、进程守护、低电保护
+2. **失败也不瞎**：协议端挂了还有通知通道，控制台随时能看
+3. **换台机器也能装**：一键部署包 + 引导只跑一次
 
 ---
 

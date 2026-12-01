@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# PhoneAgent WebUI + control panel
+# Arkstar WebUI + control panel
 # 关键点：聊天走 /api/stream（SSE 流式），模型吐第一个字就显示出来，
 # 不用等整段回复生成完。
 # ---- 路径根（内置运行时用环境变量指过来，Termux 下保持默认）----
@@ -11,6 +11,7 @@ import http.server
 import json
 import shlex
 import os
+import time
 import re
 import socketserver
 import subprocess
@@ -122,6 +123,78 @@ def _list_backups():
     return items
 
 
+SNAP_ITEMS = ["config.json", "perms.json", "mode.txt", "qq_sys_groups.json",
+              "task.json", "tasks.json", "qq_sys_state.json"]
+
+
+def _snapshot_make():
+    """把 aibot 里的配置类文件打成一个快照 zip（带时间戳）。"""
+    import time as _t
+    import zipfile
+    aibot = os.path.join(_HOME_ROOT, "aibot")
+    out_dir = os.path.join(_HOME_ROOT, "aibot", "backups")
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+    except Exception:
+        pass
+    name = "snap-%s.zip" % _t.strftime("%Y%m%d-%H%M%S")
+    path = os.path.join(out_dir, name)
+    got = []
+    try:
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in SNAP_ITEMS:
+                p = os.path.join(aibot, f)
+                if os.path.isfile(p):
+                    z.write(p, f)
+                    got.append(f)
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "name": name, "files": got, "size": os.path.getsize(path)}
+
+
+def _snapshot_list():
+    out = []
+    d = os.path.join(_HOME_ROOT, "aibot", "backups")
+    try:
+        for f in sorted(os.listdir(d), reverse=True)[:20]:
+            if f.endswith(".zip"):
+                p = os.path.join(d, f)
+                out.append({"name": f, "size": os.path.getsize(p),
+                            "mtime": int(os.path.getmtime(p))})
+    except Exception:
+        pass
+    return out
+
+
+def _snapshot_restore(name):
+    """从快照回滚（回滚前先自动存一份当前状态）。"""
+    import zipfile
+    if not name or "/" in name or ".." in name:
+        return {"ok": False, "error": "名字不合法"}
+    path = os.path.join(_HOME_ROOT, "aibot", "backups", name)
+    if not os.path.isfile(path):
+        return {"ok": False, "error": "找不到快照"}
+    _snapshot_make()          # 先备份当前
+    aibot = os.path.join(_HOME_ROOT, "aibot")
+    done = []
+    try:
+        with zipfile.ZipFile(path) as z:
+            for f in z.namelist():
+                if f not in SNAP_ITEMS:
+                    continue
+                z.extract(f, aibot)
+                done.append(f)
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    # 让机器人重读配置
+    try:
+        import agent
+        agent.reload_config()
+    except Exception:
+        pass
+    return {"ok": True, "restored": done, "note": "已在运行时生效；必要时重启机器人"}
+
+
 def _do_restore(path=""):
     """只恢复 config.json，恢复前把现有配置另存一份。"""
     import time as _t
@@ -222,6 +295,9 @@ QR_CANDIDATES = [
 QR_PATH = QR_CANDIDATES[0]
 
 
+_QR_PNG_CACHE = {"key": None, "data": b""}
+
+
 def _qr_path():
     """按新鲜程度挑一张最新的二维码图；都没有就返回第一个候选。"""
     try:
@@ -251,7 +327,7 @@ def _mode():
         return "normal"
 
 
-PANEL = """<!doctype html><meta charset=utf-8><title>Botagent 控制台</title>
+PANEL = """<!doctype html><meta charset=utf-8><title>Arkstar 控制台</title>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <style>
 
@@ -271,7 +347,7 @@ button.green{background:#1f9d55}
 #out{white-space:pre-wrap;background:#000;color:#3f3;padding:10px;border-radius:10px;
 min-height:90px;font-size:13px;margin-top:10px}
 </style>
-<h2>PhoneAgent 控制台</h2>
+<h2>Arkstar 控制台</h2>
 <div class=card><h3>群聊</h3><div class=row>
 <button class=green onclick="act('group_on')">开放群 994114039</button>
 <button class=gray onclick="act('group_off')">关闭群聊</button>
@@ -572,6 +648,26 @@ def _fast_status():
         except Exception:
             pass
 
+    # 1.5) 兜底：App 沙箱读不到 /proc/net/tcp（SELinux 拒绝），
+    #      直接用本机 TCP 连接探测常见端口，几毫秒出结果
+    if not ports:
+        import socket as _sk
+        for _p in (8080, 3001, 6099):
+            _s = None
+            try:
+                _s = _sk.socket()
+                _s.settimeout(0.25)
+                if _s.connect_ex(("127.0.0.1", _p)) == 0:
+                    ports.add(_p)
+            except Exception:
+                pass
+            finally:
+                try:
+                    if _s is not None:
+                        _s.close()
+                except Exception:
+                    pass
+
     # 2) 进程数：扫 /proc/*/cmdline
     bot = proot = 0
     try:
@@ -585,7 +681,8 @@ def _fast_status():
                 continue
             if "qq_bot.py" in cmd:
                 bot += 1
-            elif cmd.startswith("proot") or "/proot" in cmd[:60]:
+            elif (cmd.startswith("proot") or "/proot" in cmd[:80]
+                  or "opt/QQ" in cmd or "xvfb-run" in cmd[:120]):
                 proot += 1
     except Exception:
         pass
@@ -992,7 +1089,7 @@ def _remote_html():
 
 
 REMOTE = """<!doctype html><html lang=zh><meta charset=utf-8>
-<title>PhoneAgent 远程</title>
+<title>Arkstar 远程</title>
 <meta name=viewport content="width=device-width,initial-scale=1,maximum-scale=1">
 <style>
 *{box-sizing:border-box}
@@ -1019,7 +1116,7 @@ text-overflow:ellipsis;white-space:nowrap;max-width:62%}
 #msg{white-space:pre-wrap;font-size:13px;color:#9aa7b6;margin-top:10px;min-height:18px}
 #hint{font-size:12px;color:#8b98a8;margin-top:6px}
 </style>
-<h1>📱 PhoneAgent 远程</h1>
+<h1>📱 Arkstar 远程</h1>
 
 <div class=card>
   <div class=stat><span class=k>QQ 账号</span><span id=s-qq class="v __QQCLS__">__QQ__</span></div>
@@ -1201,7 +1298,7 @@ def _feedback_send(text):
             from email.header import Header
             port = int(smtp.get("port") or 465)
             msg = MIMEText(text, "plain", "utf-8")
-            msg["Subject"] = Header("Botagent 反馈", "utf-8")
+            msg["Subject"] = Header("Arkstar 反馈", "utf-8")
             msg["From"] = user
             msg["To"] = to
             srv = smtplib.SMTP_SSL(host, port, timeout=20)
@@ -1614,13 +1711,48 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 out["last_drop"] = st.get("last_drop") or None
             except Exception:
                 pass
+            # 在线判定优先级（端口在听 ≠ 账号登录）：
+            #   1) 机器人自己写的 qq_state.json（新鲜时最可信）
+            #   2) NapCat WebUI CheckLoginStatus
+            #   3) 3001 端口探测（最后兜底）
             _live = _qq_live()
-            if _live["online"] is not None:
-                out["online"] = _live["online"]
-            if _live["uin"]:
+            _state_authoritative = False
+            try:
+                _sts = int(out.get("ts") or 0)
+                if _sts and (time.time() - _sts) < 180:
+                    out["online"] = bool(out.get("online"))
+                    out["nap_state"] = "online" if out["online"] else "offline"
+                    _state_authoritative = True
+            except Exception:
+                pass
+
+            _nap_authoritative = _state_authoritative
+            try:
+                _ns = _napcat_status() if not _nap_authoritative else {"state": "unknown"}
+                _stt = _ns.get("state")
+                _phase = _ns.get("phase") or ""
+                if _stt == "online":
+                    out["online"] = True
+                    out["nap_state"] = "online"
+                    _nap_authoritative = True
+                elif _stt in ("offline", "logged_out", "verify"):
+                    out["online"] = False
+                    out["nap_state"] = "logged_out" if _stt == "logged_out" else "offline"
+                    _nap_authoritative = True
+                out["nap_phase"] = _phase
+                if _ns.get("uin"):
+                    out["uin"] = _ns["uin"]
+            except Exception:
+                pass
+
+            if not _nap_authoritative:
+                # NapCat 状态拿不到时才退回旧逻辑
+                if _live["online"] is not None:
+                    out["online"] = _live["online"]
+                if _live["online"] is not None:
+                    out["nap_state"] = "online" if _live["online"] else "offline"
+            if not out.get("uin") and _live["uin"]:
                 out["uin"] = _live["uin"]
-            if _live["online"] is not None:
-                out["nap_state"] = "online" if _live["online"] else "offline"
             _st = _fast_status()
             out["ports"] = _st["ports"]
             # 协议端是否在跑：6099（NapCat WebUI）或 3001（OneBot）在听就算
@@ -1806,8 +1938,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/qr.png":
             # 本机直接读 NapCat 缓存，1 位灰度 PNG 放大 4 倍再返回（无需外部服务）
+            # 加缓存：二维码没换就不重复放大/编码（MI 6 上这一步很吃 CPU，
+            # 以前控制台每次轮询都重算一遍，扫码页面就会明显卡）
             import os as _os
             p = _qr_path()
+            try:
+                st = _os.stat(p)
+                key = (p, int(st.st_mtime), int(st.st_size))
+            except Exception:
+                key = None
+            if key is not None and _QR_PNG_CACHE.get("key") == key:
+                big = _QR_PNG_CACHE.get("data") or b""
+                if big:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(big)))
+                    self.end_headers()
+                    self.wfile.write(big)
+                    return
             try:
                 raw = open(p, "rb").read()
             except Exception:
@@ -1821,6 +1970,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(body)
                 return
             big = _png_upscale(raw, 4) or raw
+            try:
+                if key is not None:
+                    _QR_PNG_CACHE["key"] = key
+                    _QR_PNG_CACHE["data"] = big
+            except Exception:
+                pass
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Cache-Control", "no-store")
@@ -1843,7 +1998,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/backups":
             if not self._guard_dangerous():
                 return
-            self._json({"backups": _list_backups(), "local": VERSION})
+            self._json({"backups": _list_backups(), "snapshots": _snapshot_list(), "local": VERSION})
             return
 
         if path == "/api/persona":
@@ -1970,6 +2125,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": "缺 url"})
                 return
             self._json(_hot_apply(url, str(body.get("sha256") or "")))
+            return
+
+        if path == "/api/hot_github" and self.command == "POST":
+            # 一键：从仓库拉最新 aibot 覆盖（不用手动准备 zip）
+            import json as _j
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = _j.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception:
+                body = {}
+            branch = str(body.get("branch") or "v2-embedded-runtime").strip()
+            url = ("https://codeload.github.com/Yehua-1145/phone-botagent/"
+                   "zip/refs/heads/%s" % branch)
+            self._json(_hot_apply(url))
+            return
+
+        if path == "/api/backup" and self.command == "POST":
+            self._json(_snapshot_make())
+            return
+
+        if path == "/api/restore" and self.command == "POST":
+            import json as _j
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = _j.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception:
+                body = {}
+            self._json(_snapshot_restore(str(body.get("name") or "")))
             return
 
         if path == "/api/task_run":
@@ -2221,7 +2404,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-PAGE = """<!doctype html><meta charset=utf-8><title>PhoneAgent</title>
+PAGE = """<!doctype html><meta charset=utf-8><title>Arkstar</title>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <style>
 body{font-family:system-ui,sans-serif;max-width:860px;margin:16px auto;padding:0 12px;background:#f5f5f5}
@@ -2229,7 +2412,7 @@ body{font-family:system-ui,sans-serif;max-width:860px;margin:16px auto;padding:0
 #in{width:100%;padding:12px;font-size:16px;margin-top:8px;border-radius:8px;border:1px solid #ccc}
 .hint{color:#666;font-size:13px;margin-top:6px}
 </style>
-<h2>PhoneAgent <a href="/panel" style="font-size:13px">控制台 &rarr;</a></h2>
+<h2>Arkstar <a href="/panel" style="font-size:13px">控制台 &rarr;</a></h2>
 <div id=log></div>
 <input id=in placeholder="告诉 AI 你想做什么" autofocus>
 <div class=hint>AI 会自己调用工具（root shell、文件、截图、安装、短信等）；回复是流式显示的</div>
@@ -2266,7 +2449,7 @@ document.getElementById('in').onkeydown=async e=>{
   const m=e.target.value.trim(); if(!m)return; e.target.value='';
   await send(m);
 };
-logln('PhoneAgent ready.');
+logln('Arkstar ready.');
 </script>"""
 
 APP2 = r"""<!doctype html>
@@ -2274,7 +2457,7 @@ APP2 = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Botagent</title>
+<title>Arkstar</title>
 <style>
 
 /* 去掉滑动时的白色边缘（回弹/光晕） */
@@ -2455,7 +2638,7 @@ nav div b{display:block;font-size:17px;font-weight:400;margin-bottom:2px}
   <img src="/assets/welcome.gif" alt="" id="spimg"
        onerror="if(this.dataset.f){this.style.display='none';document.getElementById('spalt').style.display='flex'}else{this.dataset.f=1;this.src='/assets/bili_avatar.png'}">
   <div id="spalt" class="spalt">鱼</div>
-  <div class="sptitle">欢迎使用 <b>Botagent</b></div>
+  <div class="sptitle">欢迎使用 <b>Arkstar</b></div>
 </div>
 <script>
 (function(){
@@ -2481,7 +2664,7 @@ nav div b{display:block;font-size:17px;font-weight:400;margin-bottom:2px}
 
 <header>
   <i class="dot" id="dot"></i>
-  <h1>Botagent</h1>
+  <h1>Arkstar</h1>
   <span class="mini" id="hdr"></span>
   <button id="btn-refresh" onclick="refreshNow()" title="立即刷新状态" style="flex:0 0 auto;width:32px;height:32px;min-width:32px;padding:0;margin:0 2px 0 0;border-radius:50%;font-size:17px;line-height:1;background:transparent;color:var(--fg);border:1px solid var(--line)">⟳</button>
 </header>
@@ -2589,7 +2772,7 @@ nav div b{display:block;font-size:17px;font-weight:400;margin-bottom:2px}
       <span class="avph">鱼</span>
     </div>
     <a class="bbtn" href="__BILI_URL__" target="_blank">看主页 →</a>
-    <b class="bname">Botagent</b>
+    <b class="bname">Arkstar</b>
   </div>
 
   <div class="card">
@@ -3530,9 +3713,9 @@ function openA11y(){
   const br = a11yBridge();
   if(br && typeof br.openA11y === "function"){
     br.openA11y();
-    toast("去「已下载的服务」里找到 Botagent 打开");
+    toast("去「已下载的服务」里找到 Arkstar 打开");
   }else{
-    toast("请在手机设置 → 无障碍 手动打开 Botagent");
+    toast("请在手机设置 → 无障碍 手动打开 Arkstar");
   }
 }
 
@@ -3840,7 +4023,7 @@ setInterval(()=>{
 """
 
 APP = """<!doctype html><html lang=zh><meta charset=utf-8>
-<title>PhoneAgent</title>
+<title>Arkstar</title>
 <meta name=viewport content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name=theme-color content="#0d1117">
 <style>
@@ -3886,7 +4069,7 @@ header{padding:12px 14px;background:#161b22;border-bottom:1px solid #21262d;
 </style>
 <div id=wrap>
   <header>
-    <span id=dot></span><span id=title>PhoneAgent</span>
+    <span id=dot></span><span id=title>Arkstar</span>
     <span id=stat>连接中…</span>
   </header>
   <div id=chips>
@@ -4042,7 +4225,7 @@ send.onclick=submit;
 inp.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();submit();}});
 inp.addEventListener('input',()=>{inp.style.height='44px';inp.style.height=Math.min(120,inp.scrollHeight)+'px';});
 ping(); setInterval(()=>{if(!busy)ping()},15000);
-sys('PhoneAgent 就绪');
+sys('Arkstar 就绪');
 // 深链：/app?q=你好 打开就直接问（也方便自动化测试）
 try{
   const q=new URLSearchParams(location.search).get('q');
@@ -4073,7 +4256,7 @@ if __name__ == "__main__":
         raise
     except Exception:
         pass
-    print("PhoneAgent WebUI on 127.0.0.1:%d  token=%s  (streaming)" % (PORT, TOKEN), flush=True)
+    print("Arkstar WebUI on 127.0.0.1:%d  token=%s  (streaming)" % (PORT, TOKEN), flush=True)
     print("panel: http://127.0.0.1:%d/panel" % PORT, flush=True)
     # 安全：只监听回环。控制台能下指令、能看屏幕，不能暴露到局域网。
     srv = ThreadedHTTPServer(("127.0.0.1", PORT), Handler)

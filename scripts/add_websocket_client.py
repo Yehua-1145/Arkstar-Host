@@ -46,7 +46,7 @@ def main():
     tmp = tempfile.mkdtemp()
     tgz = os.path.join(tmp, "ws.tar.gz")
     print("下载 websocket-client %s …" % VERSION, flush=True)
-    req = urllib.request.Request(URL, headers={"User-Agent": "Botagent"})
+    req = urllib.request.Request(URL, headers={"User-Agent": "Arkstar"})
     with urllib.request.urlopen(req, timeout=180) as r, open(tgz, "wb") as f:
         f.write(r.read())
 

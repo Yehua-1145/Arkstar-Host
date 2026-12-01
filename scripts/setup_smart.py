@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Botagent 智能安装引导（电脑侧，通过 adb）
+Arkstar 智能安装引导（电脑侧，通过 adb）
 
 它会先检查手机上「需要什么」，缺什么补什么，不重复装、不瞎装。
 
@@ -284,7 +284,7 @@ class Phone:
                     global OPENER
                     if OPENER is None:
                         OPENER = _build_opener()
-                    req = urllib.request.Request(url, headers={"User-Agent": "Botagent"})
+                    req = urllib.request.Request(url, headers={"User-Agent": "Arkstar"})
                     with OPENER.open(req, timeout=600) as r, open(apk, "wb") as f:
                         total = int(r.headers.get("Content-Length") or 0)
                         got = 0
@@ -398,7 +398,7 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
 
     print()
-    print(c("  Botagent 智能安装", "b"))
+    print(c("  Arkstar 智能安装", "b"))
     hr()
 
     say("找设备")
@@ -545,9 +545,9 @@ python -c "import websocket; print('DEPS_OK')"
 
     # 7 控制台 App + 无障碍
     apk = None
-    for cand in (os.path.join(here, "Botagent.apk"),
-                 r"C:\Users\Administrator\Desktop\qq机器人工程\一键部署-带无障碍\Botagent.apk",
-                 r"C:\Users\Administrator\Desktop\qq机器人工程\源码\deploy\pc\Botagent.apk"):
+    for cand in (os.path.join(here, "Arkstar.apk"),
+                 r"C:\Users\Administrator\Desktop\qq机器人工程\一键部署-带无障碍\Arkstar.apk",
+                 r"C:\Users\Administrator\Desktop\qq机器人工程\源码\deploy\pc\Arkstar.apk"):
         if os.path.isfile(cand):
             apk = cand
             break
@@ -565,7 +565,7 @@ python -c "import websocket; print('DEPS_OK')"
             info("已开启")
             st["a11y"] = True
         else:
-            warn("没开成功，手动：设置 → 无障碍 → 已下载的服务 → Botagent")
+            warn("没开成功，手动：设置 → 无障碍 → 已下载的服务 → Arkstar")
 
     # ---------------- 总结 ----------------
     hr()

@@ -1,4 +1,4 @@
-# 手机 Botagent v2（单 APK 版）
+# 手机 Arkstar v2（单 APK 版）
 
 > **把闲置手机变成会用手机的 AI 助手。**
 > 不用电脑、不用 root、全程本机。
@@ -144,7 +144,7 @@ App 内置 NapCat（34 MB，官方原包 + 许可证）
 ## 它里面装了什么
 
 ```
-Botagent.apk (52.2 MB)
+Arkstar.apk (52.2 MB)
 ├── assets/runtime.zip      Python 3.14.10 + libssl/libcrypto/sqlite3/zlib（Termux 官方包）
 ├── assets/napcat/          NapCat.Shell.zip 34 MB + 许可证
 ├── assets/aibot/*.py       AI 逻辑、工具、控制台

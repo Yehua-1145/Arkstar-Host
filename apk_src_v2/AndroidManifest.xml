@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.botagent"
-    android:versionCode="123"
-    android:versionName="2.0.18">
+    android:versionCode="127"
+    android:versionName="2.0.22">
 
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="23" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -24,7 +24,7 @@
     </queries>
 
     <application
-        android:label="Botagent"
+        android:label="Arkstar"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true"
         android:allowBackup="false"
@@ -33,7 +33,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:label="Botagent"
+            android:label="Arkstar"
             android:icon="@mipmap/ic_launcher"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout"
             android:theme="@android:style/Theme.Material.NoActionBar">
@@ -72,7 +72,7 @@
         <service
             android:name="com.botagent.QqNotifyService"
             android:exported="true"
-            android:label="Botagent 消息监听"
+            android:label="Arkstar 消息监听"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />

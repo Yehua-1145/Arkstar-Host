@@ -1,5 +1,5 @@
 """
-Botagent 一键部署工具（Windows）
+Arkstar 一键部署工具（Windows）
 
 用法：双击 exe → 插手机 → 填 3 个信息 → 点「开始部署」。
 
@@ -23,7 +23,7 @@ import subprocess
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
-APP_NAME = "Botagent 一键部署"
+APP_NAME = "Arkstar 一键部署"
 VERSION = "1.0"
 PHONE_TMP = "/sdcard/Download/botagent"
 TERMUX_HOME = "/data/data/com.termux/files/home"
@@ -177,7 +177,7 @@ class Deployer:
             try:
                 if log:
                     log("下载 Termux：%s" % url.split("/")[-1])
-                req = urllib.request.Request(url, headers={"User-Agent": "Botagent-Deploy"})
+                req = urllib.request.Request(url, headers={"User-Agent": "Arkstar-Deploy"})
 
                 def hook(count, block, total):
                     if progress and total > 0:
@@ -377,7 +377,7 @@ class Deployer:
                  timeout=20, serial=serial)
         ok = self.a11y_enabled(serial)
         if log:
-            log("无障碍服务：" + ("已开启 ✅" if ok else "没开成功，请手动到 设置→无障碍 打开 Botagent"))
+            log("无障碍服务：" + ("已开启 ✅" if ok else "没开成功，请手动到 设置→无障碍 打开 Arkstar"))
         return ok
 
     def open_a11y_settings(self, serial):
@@ -389,7 +389,7 @@ class Deployer:
 
     def find_console_apk(self):
         here = base_dir()
-        for n in ("Botagent.apk", "PhoneAgent.apk", "botagent.apk"):
+        for n in ("Arkstar.apk", "Arkstar.apk", "botagent.apk"):
             p = os.path.join(here, n)
             if os.path.isfile(p):
                 return p
@@ -405,7 +405,7 @@ class Deployer:
     def install_console(self, serial, launch=True, log=None):
         apk = self.find_console_apk()
         if not apk:
-            return False, "没找到控制台安装包（Botagent.apk），请放到本程序同目录"
+            return False, "没找到控制台安装包（Arkstar.apk），请放到本程序同目录"
 
         if log:
             log("安装控制台 App：%s" % os.path.basename(apk))
@@ -932,7 +932,7 @@ class App:
         self.txt.tag_config("warn", foreground="#f2cc60")
         self.txt.tag_config("info", foreground="#79c0ff")
 
-        self.log("Botagent 一键部署 v%s" % VERSION, "info")
+        self.log("Arkstar 一键部署 v%s" % VERSION, "info")
         self.scan()
 
     def log(self, msg, tag=None):
@@ -1132,7 +1132,7 @@ class App:
                    "手机浏览器打开：\nhttp://127.0.0.1:8080/app\n\n"
                    "token：%s\n（首次显示二维码，扫码登录 QQ）" % token)
             if app_ok:
-                tip += "\n\n手机控制台 App 也装好了，桌面上多了个 Botagent 图标。"
+                tip += "\n\n手机控制台 App 也装好了，桌面上多了个 Arkstar 图标。"
                 try:
                     self.log("开启无障碍服务（让 AI 能读界面/点屏幕，不用 root）", "info")
                     a11y_ok = self.d.enable_a11y(
@@ -1141,7 +1141,7 @@ class App:
                         tip += "\n无障碍已开启：AI 现在能读界面、点屏幕（无 root 也行）。"
                     else:
                         tip += ("\n\n无障碍没开成功，手动开一下：\n"
-                                "设置 → 无障碍 → 已下载的服务 → Botagent → 打开")
+                                "设置 → 无障碍 → 已下载的服务 → Arkstar → 打开")
                 except Exception as e:
                     self.log("无障碍开启跳过：%s" % e, "warn")
             else:
@@ -1224,7 +1224,7 @@ class App:
                                  "（容器、Python、程序目录都在里面）。"
         ans = messagebox.askyesnocancel(
             "确认卸载",
-            "要从手机上卸载 Botagent 吗？" + extra + "\n\n"
+            "要从手机上卸载 Arkstar 吗？" + extra + "\n\n"
             "选「是」：删除程序，配置备份到 /sdcard/Download/\n"
             "选「否」：连配置一起彻底删除\n"
             "选「取消」：什么都不做")
@@ -1261,7 +1261,7 @@ class App:
                     self.log("卸载完成" + ("（含配置）" if purge else "（配置已备份）"), "ok")
                     messagebox.showinfo(
                         "卸载完成",
-                        "手机上已经没有 Botagent 了。\n\n"
+                        "手机上已经没有 Arkstar 了。\n\n"
                         + ("配置也删了。" if purge
                            else "配置备份在 /sdcard/Download/botagent-config-backup.json"))
                 else:
@@ -1275,7 +1275,7 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def install_console(self):
-        """把手机控制台 App（Botagent.apk）装到手机上并打开。"""
+        """把手机控制台 App（Arkstar.apk）装到手机上并打开。"""
         if self.busy:
             return
         if not self.d.adb:
@@ -1287,8 +1287,8 @@ class App:
             return
         if not self.d.find_console_apk():
             messagebox.showerror("缺少安装包",
-                                 "没找到 Botagent.apk。\n\n"
-                                 "把 Botagent.apk 放到本程序同一目录再来点这个按钮。")
+                                 "没找到 Arkstar.apk。\n\n"
+                                 "把 Arkstar.apk 放到本程序同一目录再来点这个按钮。")
             return
 
         self.busy = True

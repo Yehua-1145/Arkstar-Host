@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# PhoneAgent 三天自动清理：删除 3 天前的图片/压缩包/截图，避免占满存储。
+# Arkstar 三天自动清理：删除 3 天前的图片/压缩包/截图，避免占满存储。
 # 用法：sh cleanup_3days.sh [天数]   （默认 3 天）
 
 DAYS=${1:-3}

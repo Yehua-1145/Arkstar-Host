@@ -373,15 +373,48 @@ def _photo_score(title):
     return s
 
 
+EH_BAN = {"until": 0}
+
+
+def _eh_banned(html):
+    """E 站封 IP 时返回的是封禁说明页，不是画廊列表。"""
+    t = (html or "")
+    return ("temporarily banned" in t) or ("excessive request rate" in t)
+
+
+def _eh_ban_mark(html):
+    """识别到封禁就记 30 分钟冷却，避免反复撞墙。"""
+    import time as _t
+    if _eh_banned(html):
+        EH_BAN["until"] = int(_t.time()) + 30 * 60
+        m = re.search(r"ban expires in ([0-9]+) hours?(?: and ([0-9]+) minutes)?", html or "")
+        left = ""
+        if m:
+            left = "（约 %s 小时 %s 分）" % (m.group(1), m.group(2) or "0")
+        log("E站封了当前出口 IP%s，30 分钟内不再请求 E站，转用 JM" % left)
+        return True
+    return False
+
+
+def _eh_cooling():
+    import time as _t
+    return int(_t.time()) < EH_BAN["until"]
+
+
 def _eh_cosplay_galleries(pages=3, limit=40):
     """E-Hentai 的 Cosplay 分类（真人写真），比禁漫可靠得多。"""
     import re as _re
     import agent
+    if _eh_cooling():
+        log("E站冷却中（IP 被封），本次跳过")
+        return []
     out, seen = [], set()
     for pg in range(pages):
         url = "https://e-hentai.org/cosplay" + ("" if pg == 0 else "?page=%d" % pg)
         try:
             html = agent._eh_get(url).decode("utf-8", "replace")
+            if _eh_ban_mark(html):
+                break
         except Exception as e:
             log("eh cosplay page %d fail: %s" % (pg, e))
             break
@@ -747,11 +780,16 @@ def _eh_image_sets(pages=3, limit=40):
     """E站 Image Set 分类（散图/图集）。"""
     import re as _re
     import agent
+    if _eh_cooling():
+        log("E站冷却中（IP 被封），本次跳过")
+        return []
     out, seen = [], set()
     for pg in range(pages):
         url = "https://e-hentai.org/?f_cats=32" + ("" if pg == 0 else "&page=%d" % pg)
         try:
             html = agent._eh_get(url).decode("utf-8", "replace")
+            if _eh_ban_mark(html):
+                break
         except Exception as e:
             log("eh image-set page %d fail: %s" % (pg, e))
             break
@@ -930,6 +968,11 @@ def rotate_gallery(force=False, n_safe=None, n_r18=None):
         n_r18 = cfg["count"] if cfg["count"] else ROTATE_R18
     if n_safe is None:
         n_safe = max(0, int(n_r18 * ROTATE_SAFE / max(1, ROTATE_R18)))
+
+    SAFE_FLOOR = 50          # 库里少于 (n + 这个数) 张就不删
+    MAX_RATIO = 0.3          # 单轮最多删 30%
+    run_start = now          # 本轮开始时的时间戳：这之后写入的文件一律不删
+
     removed = 0
     detail = {}
     for d, n in ((R18_DIR, n_r18), (SAFE_DIR, n_safe)):
@@ -941,11 +984,27 @@ def rotate_gallery(force=False, n_safe=None, n_r18=None):
                 p = os.path.join(d, fn)
                 if os.path.isfile(p):
                     try:
-                        files.append((os.stat(p).st_mtime, p))
+                        mt = os.stat(p).st_mtime
                     except Exception:
-                        pass
+                        continue
+                    # 只把"本轮之前就存在"的文件当候选
+                    if mt < run_start - 1:
+                        files.append((mt, p))
         except Exception:
             continue
+
+        total = len(files)
+        if total < n + SAFE_FLOOR:
+            log("轮换跳过 %s：只有 %d 张，不到 %d 张的删除门槛"
+                % (os.path.basename(d), total, n + SAFE_FLOOR))
+            detail[os.path.basename(d)] = 0
+            continue
+
+        n = min(n, int(total * MAX_RATIO), total - SAFE_FLOOR)
+        if n <= 0:
+            detail[os.path.basename(d)] = 0
+            continue
+
         files.sort()                     # 最旧的在前
         gone = 0
         for _, p in files[:n]:

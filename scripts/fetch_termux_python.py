@@ -34,7 +34,7 @@ SKIP = {"python-pip", "python-ensurepip-wheels", "clang", "llvm", "lld",
 
 
 def fetch(url, dst=None, timeout=180):
-    req = urllib.request.Request(url, headers={"User-Agent": "Botagent"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Arkstar"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         data = r.read()
     if dst:

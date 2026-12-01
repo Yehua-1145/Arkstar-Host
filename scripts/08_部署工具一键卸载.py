@@ -82,7 +82,7 @@ ui = '''
 
         ans = messagebox.askyesnocancel(
             "确认卸载",
-            "要从手机上卸载 Botagent 吗？\\n\\n"
+            "要从手机上卸载 Arkstar 吗？\\n\\n"
             "选「是」：删除程序，配置备份到 /sdcard/Download/\\n"
             "选「否」：连配置一起彻底删除\\n"
             "选「取消」：什么都不做")
@@ -120,7 +120,7 @@ ui = '''
                     if ok:
                         self.log("卸载完成" + ("（含配置）" if purge else "（配置已备份）"), "ok")
                         messagebox.showinfo("卸载完成",
-                                            "手机上已经没有 Botagent 了。\\n\\n"
+                                            "手机上已经没有 Arkstar 了。\\n\\n"
                                             + ("配置也删了。" if purge else
                                                "配置备份在 /sdcard/Download/botagent-config-backup.json"))
                     else:

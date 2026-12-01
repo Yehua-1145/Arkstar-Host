@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # ============================================================
-#  Botagent 卸载脚本
+#  Arkstar 卸载脚本
 #  用法：
 #    bash uninstall.sh              停止 + 删程序，保留配置到 ~/botagent-config-backup.json
 #    bash uninstall.sh --purge      全删（配置、token、备份、开机自启）

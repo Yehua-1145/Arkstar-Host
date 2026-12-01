@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # ============================================================
-#  Botagent 傻瓜式安装脚本（Termux）
+#  Arkstar 傻瓜式安装脚本（Termux）
 #  用法：  bash install.sh
 #  可选：  bash install.sh --with-napcat   顺带装 Linux QQ + NapCat
 #          bash install.sh --dir ~/mybot   指定安装目录

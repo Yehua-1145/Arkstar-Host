@@ -4,7 +4,7 @@ import shutil
 
 ROOT = r"C:\Users\<用户名>\Desktop\qq机器人工程"
 SRC = os.path.join(ROOT, "源码", "aibot")
-TOOL = r"C:\Users\<用户名>\Desktop\Botagent部署工具"
+TOOL = r"C:\Users\<用户名>\Desktop\Arkstar部署工具"
 TOOL_AIBOT = os.path.join(TOOL, "aibot")
 
 # 1) 桌面工具里的 aibot 与源码同步

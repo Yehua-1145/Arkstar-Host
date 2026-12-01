@@ -4,7 +4,7 @@ import zipfile
 
 ROOT = r"C:\Users\<用户名>\Desktop\qq机器人工程"
 SRC = os.path.join(ROOT, "源码")
-TOOL = r"C:\Users\<用户名>\Desktop\Botagent部署工具"
+TOOL = r"C:\Users\<用户名>\Desktop\Arkstar部署工具"
 STAGE = r"D:\BaiduNetdiskDownload\_probe\pkg_stage"
 OUT = os.path.join(ROOT, "Botagent-v1.0.zip")
 
@@ -17,7 +17,7 @@ os.makedirs(win)
 os.makedirs(mob)
 
 # ---------- Windows 部分 ----------
-for name in ("BotagentDeploy.exe", "Botagent.apk", "adb.exe",
+for name in ("BotagentDeploy.exe", "Arkstar.apk", "adb.exe",
              "AdbWinApi.dll", "AdbWinUsbApi.dll", "botagent.ico"):
     p = os.path.join(TOOL, name)
     if os.path.isfile(p):
@@ -43,14 +43,14 @@ for src_p, name in PERSONAL:
 for d in ("deploy",):
     shutil.copytree(os.path.join(SRC, d), os.path.join(mob, d))
 # deploy 里不要带 pc 构建产物
-for junk in ("pc/dist", "pc/build", "pc/release", "pc/Botagent.apk", "pc/BotagentDeploy.spec"):
+for junk in ("pc/dist", "pc/build", "pc/release", "pc/Arkstar.apk", "pc/BotagentDeploy.spec"):
     p = os.path.join(mob, "deploy", *junk.split("/"))
     if os.path.isdir(p):
         shutil.rmtree(p)
     elif os.path.isfile(p):
         os.remove(p)
 
-for name in ("README.md", "config.example.json", ".gitignore", "Botagent.apk"):
+for name in ("README.md", "config.example.json", ".gitignore", "Arkstar.apk"):
     p = os.path.join(SRC, name)
     if os.path.isfile(p):
         shutil.copy2(p, os.path.join(mob, name))
@@ -65,7 +65,7 @@ for dirpath, dirnames, _ in os.walk(STAGE):
             dirnames.remove(d)
 
 # ---------- 顶层说明 ----------
-readme = """Botagent v1.0
+readme = """Arkstar v1.0
 =============
 
 一套跑在安卓手机上的 QQ AI 机器人 + 手机控制台 + 电脑一键部署工具。
@@ -127,7 +127,7 @@ readme = """Botagent v1.0
 --------
   Windows一键部署/
       BotagentDeploy.exe   部署工具（单文件，免 Python）
-      Botagent.apk         手机控制台
+      Arkstar.apk         手机控制台
       adb.exe              已内置，不用另装 platform-tools
       aibot/               要部署的源码
       DEPLOY.md            更详细的部署与排错说明
@@ -135,7 +135,7 @@ readme = """Botagent v1.0
   手机端手动部署/
       aibot/               源码（含 install.sh / uninstall.sh）
       deploy/              安装脚本与文档
-      Botagent.apk         手机控制台
+      Arkstar.apk         手机控制台
       README.md            完整功能与权限说明
       config.example.json  配置模板
 

@@ -1,9 +1,9 @@
 #!/system/bin/sh
-# PhoneAgent boot script - starts NapCat + WebUI + QQ bot on boot
+# Arkstar boot script - starts NapCat + WebUI + QQ bot on boot
 # Runs as root via Magisk /data/adb/service.d/
 
 LOG=/data/local/tmp/phoneagent_boot.log
-echo "=== PhoneAgent boot $(date) ===" >> $LOG
+echo "=== Arkstar boot $(date) ===" >> $LOG
 
 # SELinux permissive (required for Termux -> NapCat socket access)
 setenforce 0
@@ -38,4 +38,4 @@ echo "webui started" >> $LOG
 run-as com.termux /data/data/com.termux/files/usr/bin/bash -c 'cd /data/data/com.termux/files/home/aibot && nohup bash run_qq.sh > qq_bot.log 2>&1 &'
 echo "qq_bot started" >> $LOG
 
-echo "=== PhoneAgent boot done ===" >> $LOG
+echo "=== Arkstar boot done ===" >> $LOG

@@ -25,7 +25,7 @@ MIRRORS = [
 
 
 def fetch(url, dst):
-    req = urllib.request.Request(url, headers={"User-Agent": "Botagent"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Arkstar"})
     with urllib.request.urlopen(req, timeout=600) as r, open(dst, "wb") as f:
         f.write(r.read())
 

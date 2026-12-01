@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Botagent v2 · 插线部署工具（Windows，带界面）
+Arkstar v2 · 插线部署工具（Windows，带界面）
 
 做的事：
   1. 找 adb（同目录 / platform-tools / PATH）
@@ -20,7 +20,7 @@ import subprocess
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
-APP_NAME = "Botagent 插线部署"
+APP_NAME = "Arkstar 插线部署"
 VERSION = "2.0"
 PKG = "com.botagent"
 
@@ -239,7 +239,7 @@ class App(tk.Tk):
 
     def autofind_apk(self):
         here = base_dir()
-        cands = [os.path.join(here, "Botagent.apk"),
+        cands = [os.path.join(here, "Arkstar.apk"),
                  os.path.join(here, "Botagent-v2.0-beta.apk")]
         for c in cands:
             if os.path.isfile(c):
