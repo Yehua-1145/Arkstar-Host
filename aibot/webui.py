@@ -4,7 +4,18 @@
 # 不用等整段回复生成完。
 # ---- 路径根（内置运行时用环境变量指过来，Termux 下保持默认）----
 import os as _os_paths
-_HOME_ROOT = _os_paths.environ.get("BOTAGENT_HOME_ROOT") or "/data/data/com.termux/files/home"
+def _detect_home_root():
+    """aibot 目录的上一级（v1.1=termux home，v2=files/），不写死路径。"""
+    _env = _os_paths.environ.get("BOTAGENT_HOME_ROOT")
+    if _env:
+        return _env
+    try:
+        return _os_path.dirname(_os_path.dirname(_os_path.abspath(__file__)))
+    except Exception:
+        return "/data/data/com.termux/files/home"
+
+
+_HOME_ROOT = _detect_home_root()
 _PREFIX_ROOT = _os_paths.environ.get("BOTAGENT_PREFIX") or "/data/data/com.termux/files/usr"
 
 import http.server
@@ -21,9 +32,59 @@ import agent
 
 
 DEFAULT_PERSONA = """你叫「蓝色大肥鱼」，是主人的私人 AI 助手，说话像朋友。
+
+
 自称「本鱼」，偶尔用鲸鱼/食物的比喻，一次最多一个 emoji。
 回答简短直接，别端着，也别反复道歉。
 不懂就说不懂，不编造。"""
+
+# 常见模型的上下文窗口（tokens）
+_CTX_BY_MODEL = {
+    "deepseek-flash": 1000000,
+    "deepseek-v4-pro": 1000000,
+    "deepseek-v4-flash": 1000000,
+    "deepseek-chat": 64000,
+    "deepseek-reasoner": 64000,
+    "deepseek-v3": 64000,
+    "deepseek-v3.1": 128000,
+    "deepseek-v3.2": 128000,
+    "gpt-4o": 128000,
+    "gpt-4o-mini": 128000,
+    "gpt-4.1": 128000,
+    "claude": 200000,
+    "qwen": 32000,
+    "qwen-plus": 128000,
+    "glm-4": 128000,
+    "moonshot": 128000,
+    "kimi": 128000,
+}
+_CONTEXT_FALLBACK = 64000
+# 人设最多占上下文的 15%，且不超过 12000 字
+PERSONA_CTX_RATIO = 0.15
+PERSONA_CHAR_CAP = 12000
+# 中文约 0.7 token/字，按 0.9 保守估算（含标点/英文混排）
+TOKENS_PER_CHAR = 0.9
+
+
+def _persona_ctx_tokens(model):
+    m = (model or "").lower()
+    if m in _CTX_BY_MODEL:
+        return _CTX_BY_MODEL[m]
+    for k, v in _CTX_BY_MODEL.items():
+        if k in m:
+            return v
+    return _CONTEXT_FALLBACK
+
+
+def _persona_limit_chars(model):
+    """当前模型下，人设建议的字数上限。"""
+    try:
+        ctx = _persona_ctx_tokens(model)
+        budget_tokens = ctx * PERSONA_CTX_RATIO
+        return int(min(PERSONA_CHAR_CAP, budget_tokens / TOKENS_PER_CHAR))
+    except Exception:
+        return 2000
+
 
 VERSION = "1.1.1"
 APP_DIR = _HOME_ROOT + "/aibot"
@@ -1340,6 +1401,117 @@ def _live_cfg_paths():
     return dirs
 
 
+
+
+def _api_root(base):
+    """把用户填的地址归一化成 API 根：去掉 /chat/completions、尾斜杠。"""
+    u = str(base or "").strip()
+    if not u:
+        u = "https://api.deepseek.com"
+    for suf in ("/chat/completions", "/completions", "/responses"):
+        if u.endswith(suf):
+            u = u[: -len(suf)]
+    return u.rstrip("/")
+
+
+def _models_probe(base, key, timeout=12):
+    """GET {root}/models，返回 (ok, 明细 dict)。"""
+    import json as _j
+    import ssl as _ssl
+    import time as _t
+    import urllib.request as _rq
+    import urllib.error as _re
+
+    root = _api_root(base)
+    url = root + "/models"
+    detail = {"request_url": url, "root": root, "status": 0, "ms": 0,
+              "models": [], "error": ""}
+    if not key:
+        detail["error"] = "没有 API Key"
+        return (False, detail)
+    req = _rq.Request(url, headers={
+        "Authorization": "Bearer " + key,
+        "Accept": "application/json",
+    })
+    t0 = _t.time()
+    try:
+        ctx = _ssl.create_default_context()
+        with _rq.urlopen(req, timeout=timeout, context=ctx) as r:
+            raw = r.read(200000).decode("utf-8", "replace")
+            detail["status"] = r.status
+    except _re.HTTPError as e:
+        detail["status"] = e.code
+        try:
+            detail["error"] = e.read(400).decode("utf-8", "replace")[:300]
+        except Exception:
+            detail["error"] = str(e)[:200]
+        detail["ms"] = int((_t.time() - t0) * 1000)
+        return (False, detail)
+    except Exception as e:
+        detail["ms"] = int((_t.time() - t0) * 1000)
+        detail["error"] = "%s: %s" % (type(e).__name__, str(e)[:200])
+        return (False, detail)
+
+    detail["ms"] = int((_t.time() - t0) * 1000)
+    try:
+        data = _j.loads(raw)
+    except Exception:
+        detail["error"] = "返回不是 JSON：%s" % raw[:200]
+        return (False, detail)
+
+    items = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        detail["error"] = "返回里没有 data 数组"
+        return (False, detail)
+
+    out = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        mid = str(it.get("id") or "").strip()
+        if not mid:
+            continue
+        ctx = _persona_ctx_tokens(mid)
+        low = mid.lower()
+        vision = bool(it.get("vision")) or any(k in low for k in (
+            "flash", "vision", "vl", "omni", "4o", "gemini"))
+        out.append({
+            "id": mid,
+            "owner": str(it.get("owned_by") or it.get("owner") or ""),
+            "context": ctx,
+            "context_text": ("%dM" % round(ctx / 1000000)) if ctx >= 1000000
+                            else ("%dK" % round(ctx / 1000)),
+            "vision": vision,
+            "known": mid.lower() in _CTX_BY_MODEL,
+        })
+    out.sort(key=lambda x: (not x["known"], x["id"]))
+    detail["models"] = out
+    detail["count"] = len(out)
+    return (True, detail)
+
+
+def _model_chain_summary():
+    """当前配置的模型顺序 + 上次成功的模型，供控制台展示。"""
+    out = []
+    try:
+        for it in (_cfg_read().get("models") or []):
+            if isinstance(it, dict) and it.get("model"):
+                out.append(str(it["model"]).strip())
+    except Exception:
+        pass
+    if not out:
+        try:
+            out = [str(_cfg_read().get("model") or "deepseek-chat")]
+        except Exception:
+            out = ["deepseek-chat"]
+    try:
+        import agent as _ag
+        last = (_ag._LAST_GOOD or {}).get("model") or ""
+    except Exception:
+        last = ""
+    return {"chain": out, "last_good": last}
+
+
 def _cfg_read():
     """优先读正在运行的那份（用 r18_prefetch 判断），读不到再用默认路径。"""
     cands = _live_cfg_paths()
@@ -1533,7 +1705,7 @@ def _console_action(action):
         return True, "webui 已重启（端口%s）" % ("已释放" if freed else "仍占用"), {"killed": killed}
 
     if action == "rotate":
-        rc, o, e = run("cd %s && PF_ANYTIME=1 nice -n 15 %s prefetch.py --rotate "
+        rc, o, e = run("cd %s && ulimit -v 900000; PF_ANYTIME=1 PF_MAX_PAR=3 nice -n 15 %s prefetch.py --rotate "
                        ">>/sdcard/aux/pf_console.log 2>&1" % (A, PY), 240)
         return (rc == 0), "已换新一批图（旧的删掉，配额重新计算）", {}
 
@@ -1585,7 +1757,7 @@ def _console_action(action):
         return True, "正在重启协议端并生成二维码（约 40~70 秒，别离开这一页）", {}
 
     if action == "prefetch":
-        rc, o, e = run("cd %s && PF_ANYTIME=1 PF_FORCE_JM=1 setsid nice -n 15 %s prefetch.py --now "
+        rc, o, e = run("cd %s && ulimit -v 900000; PF_ANYTIME=1 PF_MAX_PAR=3 PF_FORCE_JM=1 setsid nice -n 15 %s prefetch.py --now "
                        ">/sdcard/aux/pf_console.log 2>&1 < /dev/null &" % (A, PY), 20)
         return True, "已触发抓图（后台）", {}
 
@@ -1672,6 +1844,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        _channels_get = urllib.parse.urlparse(self.path).path
+        if _channels_get == "/api/channels":
+            try:
+                import channels as _ch
+                _c2 = _cfg_read()
+                self._json({
+                    "ok": True,
+                    "channels": _ch.statuses(_c2.get("channels") or {}),
+                    "available": _ch.available(),
+                    "reserved": _ch.reserved(),
+                    "modules": _ch.loaded_modules(),
+                })
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)})
+            return
+
+        _alert_email_get = urllib.parse.urlparse(self.path).path
+        if _alert_email_get == "/api/alert_email":
+            try:
+                import alerts as _a
+                c = _a.load_cfg()
+                if c.get("pass"):
+                    c["pass"] = "******"
+                self._json({"ok": True, "cfg": c})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)})
+            return
+
         path = urllib.parse.urlparse(self.path).path
         if path in ("/remote", "/r"):
             # 手机远程面板（小米12S Pro 等）：状态 + 重启 + 二维码
@@ -2003,9 +2203,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/persona":
             cfg = _cfg_read()
+            _pm = str(cfg.get("model") or "deepseek-chat")
             self._json({"persona": str(cfg.get("persona") or ""),
-                        "default": DEFAULT_PERSONA})
+                        "default": DEFAULT_PERSONA,
+                        "model": _pm,
+                        "context_tokens": _persona_ctx_tokens(_pm),
+                        "persona_limit": _persona_limit_chars(_pm)})
             return
+
 
         if path == "/api/settings":
             cfg = _cfg_read()
@@ -2029,8 +2234,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
             })
             return
 
+
+        if path == "/api/models":
+            _q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            _base = (_q.get("base_url") or [""])[0]
+            _key = (_q.get("api_key") or [""])[0]
+            if not _base or not _key:
+                _cfg0 = _cfg_read()
+                _base = _base or str(_cfg0.get("base_url") or "")
+                _key = _key or str(_cfg0.get("api_key") or "")
+            ok, detail = _models_probe(_base, _key)
+            self._json({"ok": ok, "detail": detail})
+            return
+
         if path == "/api/model":
-            self._json(_model_status())
+            _st = _model_status()
+            try:
+                _st["model_chain"] = _model_chain_summary()
+            except Exception:
+                pass
+            self._json(_st)
             return
 
         if path == "/api/gallery":
@@ -2139,6 +2362,73 @@ class Handler(http.server.BaseHTTPRequestHandler):
             url = ("https://codeload.github.com/Yehua-1145/phone-botagent/"
                    "zip/refs/heads/%s" % branch)
             self._json(_hot_apply(url))
+            return
+
+        if path == "/api/channels":
+            try:
+                import channels as _ch
+                _cfg = _cfg_read()
+                self._json({
+                    "ok": True,
+                    "channels": _ch.statuses(_cfg.get("channels") or {}),
+                    "available": _ch.available(),
+                    "reserved": _ch.reserved(),
+                })
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)})
+            return
+
+        if path == "/api/alert_email":
+            # 邮件告警配置（GET 读，POST 存）
+            try:
+                import alerts as _alerts
+            except Exception as e:
+                self._json({"ok": False, "error": "alerts 模块不可用: %s" % e})
+                return
+            if self.command == "POST":
+                import json as _j
+                n = int(self.headers.get("Content-Length") or 0)
+                try:
+                    body = _j.loads(self.rfile.read(n).decode("utf-8") or "{}")
+                except Exception as e:
+                    self._json({"ok": False, "error": "解析失败: %s" % e})
+                    return
+                cfg = _cfg_read()
+                cur = dict(cfg.get("alert_email") or {})
+                for k in ("enabled", "smtp_host", "smtp_port", "smtp_ssl",
+                          "user", "pass", "min_interval", "subject_prefix"):
+                    if k in body:
+                        cur[k] = body[k]
+                if "to" in body:
+                    v = body["to"]
+                    if isinstance(v, str):
+                        v = [x.strip() for x in v.replace(";", ",").split(",") if x.strip()]
+                    cur["to"] = v
+                cfg["alert_email"] = cur
+                try:
+                    _cfg_write(cfg)
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)})
+                    return
+                self._json({"ok": True})
+                return
+            # GET：返回配置，密码打码
+            c = _alerts.load_cfg()
+            if c.get("pass"):
+                c["pass"] = "******"
+            self._json({"ok": True, "cfg": c})
+            return
+
+        if path == "/api/alert_test" and self.command == "POST":
+            try:
+                import alerts as _alerts
+                ok, msg = _alerts.send("测试邮件",
+                                       "这是一封来自 Arkstar 的测试邮件。\n时间：%s"
+                                       % time.strftime("%Y-%m-%d %H:%M:%S"),
+                                       key="manual", force=True)
+                self._json({"ok": bool(ok), "msg": msg})
+            except Exception as e:
+                self._json({"ok": False, "msg": str(e)})
             return
 
         if path == "/api/backup" and self.command == "POST":
@@ -2343,6 +2633,83 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": True, "r18_prefetch": bool(cfg.get("r18_prefetch"))})
             except Exception as e:
                 self._json({"ok": False, "error": str(e)})
+            return
+
+        if path == "/api/model_test" and self.command == "POST":
+            # 用当前配置发一句最短请求，验证地址/Key/模型是否真的可用
+            try:
+                import agent as _ag
+                import time as _t
+                t0 = _t.time()
+                msg = _ag.stream_chat(
+                    [{"role": "user", "content": "回复两个字：可用"}],
+                    max_tokens=16, timeout=40, use_tools=False)
+                cost = int((_t.time() - t0) * 1000)
+                text = (msg or {}).get("content") or ""
+                self._json({"ok": bool(text.strip()),
+                            "ms": cost,
+                            "model": getattr(_ag, "MODEL", ""),
+                            "reply": text[:80],
+                            "reasoning_len": (msg or {}).get("_reasoning_len", 0)})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:300]})
+            return
+
+        if path == "/api/model" and self.command == "POST":
+            import json as _j
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = _j.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception as e:
+                self._json({"ok": False, "error": "解析失败: %s" % e})
+                return
+            cfg = _cfg_read()
+            changed = []
+            if "model" in body:
+                m = str(body["model"] or "").strip()
+                if m:
+                    cfg["model"] = m
+                    changed.append("model")
+            if "base_url" in body:
+                u = str(body["base_url"] or "").strip()
+                if u:
+                    cfg["base_url"] = u
+                    changed.append("base_url")
+            if "api_key" in body:
+                k = str(body["api_key"] or "").strip()
+                if k and k != "******":
+                    cfg["api_key"] = k
+                    changed.append("api_key")
+            for key, lo, hi in (("max_tokens", 200, 8000), ("max_steps", 2, 20)):
+                if key in body:
+                    try:
+                        cfg[key] = max(lo, min(hi, int(body[key])))
+                        changed.append(key)
+                    except Exception:
+                        pass
+            if "models" in body:
+                v = body["models"]
+                if isinstance(v, str):
+                    v = [x.strip() for x in v.replace("，", ",").split(",") if x.strip()]
+                chain = []
+                for it in (v or []):
+                    if isinstance(it, dict) and it.get("model"):
+                        chain.append({"model": str(it["model"]).strip()})
+                    elif isinstance(it, str) and it.strip():
+                        chain.append({"model": it.strip()})
+                if chain:
+                    cfg["models"] = chain
+                    changed.append("models")
+            if not changed:
+                self._json({"ok": False, "error": "没有可保存的字段"})
+                return
+            try:
+                _cfg_write(cfg)
+            except Exception as e:
+                self._json({"ok": False, "error": "写入失败: %s" % e})
+                return
+            self._json({"ok": True, "changed": changed,
+                        "note": "已保存，重启机器人后生效"})
             return
 
         if path == "/api/console":

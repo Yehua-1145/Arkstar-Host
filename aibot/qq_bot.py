@@ -4,7 +4,18 @@
 # ---- 路径根（内置运行时用环境变量指过来，Termux 下保持默认）----
 import os as _os_paths
 import sys
-_HOME_ROOT = _os_paths.environ.get("BOTAGENT_HOME_ROOT") or "/data/data/com.termux/files/home"
+def _detect_home_root():
+    """aibot 目录的上一级（v1.1=termux home，v2=files/），不写死路径。"""
+    _env = _os_paths.environ.get("BOTAGENT_HOME_ROOT")
+    if _env:
+        return _env
+    try:
+        return _os_path.dirname(_os_path.dirname(_os_path.abspath(__file__)))
+    except Exception:
+        return "/data/data/com.termux/files/home"
+
+
+_HOME_ROOT = _detect_home_root()
 _PREFIX_ROOT = _os_paths.environ.get("BOTAGENT_PREFIX") or "/data/data/com.termux/files/usr"
 
 import base64
@@ -430,6 +441,9 @@ _API_COOLDOWN = [0.0]     # 模型超时后的冷却截止时间
 _API_FAILS = [0]
 _LAST_RELOGIN = [0.0]
 _LAST_ALERT = [0.0]
+
+
+_offline_since = {"ts": 0}
 
 
 def _notify_android(title, text):
@@ -2184,6 +2198,14 @@ def _health_loop():
                     log("QQ offline for 3 min -> notify + restart napcat to force re-login")
                     _notify_android("QQ 账号离线了",
                                     "NapCat 正常但 QQ 已离线，需要重新扫码登录（正在自动重拉）")
+                    # 邮件告警（可关；失败只记日志）
+                    try:
+                        import alerts
+                        alerts.notify_offline("QQ 账号离线（NapCat 正常，需要重新登录）",
+                                              "已尝试自动重拉协议端")
+                        _offline_since["ts"] = time.time()
+                    except Exception as _e:
+                        log("alert mail failed: %s" % _e)
                     try:
                         os.system("sh /data/local/tmp/napcat_quick.sh >/dev/null 2>&1 &")
                     except Exception:
@@ -2193,6 +2215,15 @@ def _health_loop():
             if offline >= 3:
                 log("QQ account back online")
                 _notify_android("QQ 已重新上线", "账号恢复在线")
+                try:
+                    import alerts
+                    _mins = 0
+                    if _offline_since.get("ts"):
+                        _mins = int((time.time() - _offline_since["ts"]) / 60)
+                        _offline_since["ts"] = 0
+                    alerts.notify_recovered(_mins)
+                except Exception as _e:
+                    log("alert mail failed: %s" % _e)
             offline = 0
 
         # 晚安自检：到点主动发一条，确认链路活着

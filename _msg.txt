@@ -1,0 +1,19 @@
+feat(model): 切到 DeepSeek V4.1 Flash + 关闭思考模式 + 模型接入界面重构
+
+- 模型：deepseek-chat → deepseek-flash（V4.1 Flash，1M 上下文）
+- 修复：flash 默认开思考，reasoning 吃满 max_tokens 导致正文为空
+        → 默认发 thinking:disabled / reasoning_effort:none，可用 config 覆盖
+- 多模型兜底：按链尝试、失败自动切换、成功者置顶（后按要求清空链）
+- 新增 GET /api/models：按 base_url 自动识别可用模型（含归一化与诊断信息）
+- 新增 POST /api/model、POST /api/model_test：改配置 / 一键测当前模型
+- 界面：当前模型只读置顶、兜底链可拖动排序、地址与 Key 收入「添加模型」弹窗
+        模型显示真实产品名 + id、未列出模型标灰、链去重限 5
+- 修复：页面 JS 一处 null 绑定导致整段初始化中断（改 bindIf 兜底 + 错误可视化）
+- 修复：弹窗关闭失效（内联 + 委托 + 遮罩三保险）
+- 人设：输入框清空为提示文案、显示按上下文计算的字数上限、超限拦截
+- 对话：启动/切回展示最新消息、工具调用折叠为可展开块、历史本地留存并兼容旧格式
+- 服务未就绪：顶部横幅 + 自动重试 + 端口双探（8080/8081）
+- 抓图：prefetch 用 draft 降采样（峰值 1.5GB → 数百 MB）、内存门槛 600/350、分批复查
+- 提示词脚本：prefetch 内存上限、单实例锁改用 pid 存活判断（时钟错乱不再死锁）
+- 内存/电量：分步启动、电量梯度降载、对时脚本、唯一开机脚本（其余停用）
+- 通道接口：channels/ 适配器骨架 + AI 可用的 scaffold/sandbox 工具（给手机端 AI 自己写插件）

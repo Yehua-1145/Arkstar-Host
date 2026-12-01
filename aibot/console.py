@@ -12,7 +12,18 @@
 """
 # ---- 路径根（内置运行时用环境变量指过来，Termux 下保持默认）----
 import os as _os_paths
-_HOME_ROOT = _os_paths.environ.get("BOTAGENT_HOME_ROOT") or "/data/data/com.termux/files/home"
+def _detect_home_root():
+    """aibot 目录的上一级（v1.1=termux home，v2=files/），不写死路径。"""
+    _env = _os_paths.environ.get("BOTAGENT_HOME_ROOT")
+    if _env:
+        return _env
+    try:
+        return _os_path.dirname(_os_path.dirname(_os_path.abspath(__file__)))
+    except Exception:
+        return "/data/data/com.termux/files/home"
+
+
+_HOME_ROOT = _detect_home_root()
 _PREFIX_ROOT = _os_paths.environ.get("BOTAGENT_PREFIX") or "/data/data/com.termux/files/usr"
 
 import argparse

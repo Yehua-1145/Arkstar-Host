@@ -17,7 +17,18 @@
 """
 # ---- 路径根（内置运行时用环境变量指过来，Termux 下保持默认）----
 import os as _os_paths
-_HOME_ROOT = _os_paths.environ.get("BOTAGENT_HOME_ROOT") or "/data/data/com.termux/files/home"
+def _detect_home_root():
+    """aibot 目录的上一级（v1.1=termux home，v2=files/），不写死路径。"""
+    _env = _os_paths.environ.get("BOTAGENT_HOME_ROOT")
+    if _env:
+        return _env
+    try:
+        return _os_path.dirname(_os_path.dirname(_os_path.abspath(__file__)))
+    except Exception:
+        return "/data/data/com.termux/files/home"
+
+
+_HOME_ROOT = _detect_home_root()
 _PREFIX_ROOT = _os_paths.environ.get("BOTAGENT_PREFIX") or "/data/data/com.termux/files/usr"
 
 import io
@@ -292,11 +303,20 @@ def _score_tags(tags, title):
 
 
 def _is_photo(data):
-    """照片=有颜色；漫画页绝大多数接近灰度。返回 True 表示像真人照片。"""
+    """照片=有颜色；漫画页绝大多数接近灰度。返回 True 表示像真人照片。
+
+    内存优化：JPEG 先 draft() 让解码器直接出小图，避免整张大图进内存
+    （一张 6000x8000 的 jpg 全解码约 150MB，draft 后只有几百 KB）。
+    """
     try:
         from PIL import Image
         import io as _io
-        im = Image.open(_io.BytesIO(data)).convert("RGB")
+        im = Image.open(_io.BytesIO(data))
+        try:
+            im.draft("RGB", (140, 140))
+        except Exception:
+            pass
+        im = im.convert("RGB")
         im.thumbnail((140, 140))
         px = list(im.getdata())
         if not px:
@@ -1161,8 +1181,11 @@ def main():
         mem_avail = int(open("/proc/meminfo").read().split("MemAvailable:")[1].split()[0]) // 1024
     except Exception:
         mem_avail = 9999
-    if not force and (load1 > 7.0 or mem_avail < 250):
-        log("负载 %.1f / 可用 %dMB 太吃紧，本批跳过（错峰）" % (load1, mem_avail))
+    # 内存门槛：普通情况 600MB，强制模式也守 350MB 底线（别把系统搞崩）
+    hard_floor = 350 if force else 600
+    if mem_avail < hard_floor or (not force and load1 > 7.0):
+        log("负载 %.1f / 可用 %dMB 太吃紧（门槛 %dMB），本批跳过"
+            % (load1, mem_avail, hard_floor))
         return
     log("开始抓图（负载 %.1f / 可用 %dMB）" % (load1, mem_avail))
     hour = time.localtime().tm_hour
@@ -1197,7 +1220,16 @@ def main():
     total = n_safe + n_r18
     log("=== 开始预取：目标 %d 张（safe %d / r18 %d）===" % (total, n_safe, n_r18))
     s = grab_safe(n_safe, stamp)
-    r = grab_r18(n_r18, stamp)
+    # 抓完 safe 再看一眼内存，不够就别继续抓 r18
+    try:
+        _avail2 = int(open("/proc/meminfo").read().split("MemAvailable:")[1].split()[0]) // 1024
+    except Exception:
+        _avail2 = 9999
+    if _avail2 < hard_floor:
+        log("safe 抓完后可用 %dMB < %dMB，跳过 r18 批次" % (_avail2, hard_floor))
+        r = 0
+    else:
+        r = grab_r18(n_r18, stamp)
     daily["safe"] += s
     daily["r18"] += r
     _save_daily(daily)

@@ -56,3 +56,6 @@ xposed_send/
 
 # 本地笔记（含人设/私人设定）
 context.md
+
+# 通道接口说明：只在本地保留，不在公开仓库宣传
+docs/communication-channels.md

@@ -3,7 +3,18 @@
 # ---- 路径根（内置运行时用环境变量指过来，Termux 下保持默认）----
 import os
 import os as _os_paths
-_HOME_ROOT = _os_paths.environ.get("BOTAGENT_HOME_ROOT") or "/data/data/com.termux/files/home"
+def _detect_home_root():
+    """aibot 目录的上一级（v1.1=termux home，v2=files/），不写死路径。"""
+    _env = _os_paths.environ.get("BOTAGENT_HOME_ROOT")
+    if _env:
+        return _env
+    try:
+        return _os_path.dirname(_os_path.dirname(_os_path.abspath(__file__)))
+    except Exception:
+        return "/data/data/com.termux/files/home"
+
+
+_HOME_ROOT = _detect_home_root()
 _PREFIX_ROOT = _os_paths.environ.get("BOTAGENT_PREFIX") or "/data/data/com.termux/files/usr"
 
 import base64
@@ -561,19 +572,46 @@ def root_enabled():
         return False
 
 
+_ROOT_CACHE = {"ok": None, "su": None, "ts": 0}
+SU_CANDIDATES = ["su", "/system_ext/bin/su", "/debug_ramdisk/su",
+                 "/data/local/tmp/bin/su", "/system/bin/su"]
+
+
+def _find_su():
+    """找一个真能返回 uid=0 的 su（不要只信 which）。"""
+    if _ROOT_CACHE["su"]:
+        return _ROOT_CACHE["su"]
+    for c in SU_CANDIDATES:
+        try:
+            p = subprocess.run([c, "-c", "id"], capture_output=True, text=True, timeout=6)
+            if "uid=0" in ((p.stdout or "") + (p.stderr or "")):
+                _ROOT_CACHE["su"] = c
+                _ROOT_CACHE["ok"] = True
+                _ROOT_CACHE["ts"] = time.time()
+                return c
+        except Exception:
+            continue
+    _ROOT_CACHE["ok"] = False
+    _ROOT_CACHE["ts"] = time.time()
+    return None
+
+
 def root_available():
-    """设备上到底有没有可用的 su。"""
-    try:
-        p = subprocess.run(["su", "-c", "id"], capture_output=True, text=True, timeout=6)
-        return "uid=0" in ((p.stdout or "") + (p.stderr or ""))
-    except Exception:
-        return False
+    """设备上到底有没有可用的 su（结果缓存 5 分钟）。"""
+    if _ROOT_CACHE["ok"] is not None and time.time() - _ROOT_CACHE["ts"] < 300:
+        return bool(_ROOT_CACHE["ok"])
+    return bool(_find_su())
 
 
 def sh(cmd, timeout=60):
-    """开关打开且 su 可用时走 root，否则用普通 shell。"""
+    """开关打开且 su 真的能用时走 root，否则用普通 shell。"""
     use_root = root_enabled()
-    argv = (["su", "-c", cmd] if use_root else ["sh", "-c", cmd])
+    su_path = None
+    if use_root:
+        su_path = _find_su()
+        if not su_path:
+            use_root = False
+    argv = ([su_path, "-c", cmd] if use_root else ["sh", "-c", cmd])
     try:
         p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
         out = (p.stdout or "") + (p.stderr or "")
@@ -2446,6 +2484,36 @@ TOOLS_SPEC = [
         "name": "write_file", "description": "Write text to a file.",
         "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}}},
     {"type": "function", "function": {
+        "name": "channels_list",
+        "description": "List communication channels (telegram/wecom/wechat/...) with implemented flag.",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
+        "name": "channels_scaffold",
+        "description": "Create a channel adapter skeleton at aibot/channels/<name>.py and return the contract. Use when the user asks to connect a new IM app.",
+        "parameters": {"type": "object", "properties": {
+            "name": {"type": "string", "description": "channel id, e.g. telegram"},
+            "callback": {"type": "boolean", "description": "needs public callback URL"},
+            "docs": {"type": "string"},
+            "force": {"type": "boolean", "description": "overwrite existing"},
+            "staging": {"type": "boolean", "description": "write to _staging for sandbox checking (default true)"}},
+            "required": ["name"]}}},
+    {"type": "function", "function": {
+        "name": "plugin_check",
+        "description": "Sandbox-check a staged channel plugin: AST scan (no subprocess/eval/os.system...) plus isolated subprocess dry-run.",
+        "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}},
+    {"type": "function", "function": {
+        "name": "plugin_promote",
+        "description": "Install a staged plugin into channels/ after it passes plugin_check.",
+        "parameters": {"type": "object", "properties": {"name": {"type": "string"}, "force": {"type": "boolean"}}, "required": ["name"]}}},
+    {"type": "function", "function": {
+        "name": "plugin_discard",
+        "description": "Delete a staged plugin.",
+        "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}},
+    {"type": "function", "function": {
+        "name": "plugin_list",
+        "description": "List staged plugins awaiting check/install.",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
         "name": "list_dir", "description": "List a directory.",
         "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}},
     {"type": "function", "function": {
@@ -2711,6 +2779,112 @@ def get_turn_ctx():
     return getattr(_TLS, "turn_ctx", None)
 
 
+def t_channels_list():
+    """列出通信通道（供 AI 判断现状）。"""
+    try:
+        import channels as _ch
+        rows = _ch.statuses()
+        lines = ["通信通道（%d 个）：" % len(rows)]
+        for r in rows:
+            lines.append("  %-18s implemented=%-5s callback=%s"
+                         % (r["name"], r["implemented"], r["needs_callback_url"]))
+        lines.append("")
+        lines.append("已实现: %s" % ", ".join(_ch.available()))
+        lines.append("仅占位: %s" % ", ".join(_ch.reserved()))
+        lines.append("")
+        lines.append("想新增通道：用 channels_scaffold(name=...) 生成骨架，再补 start/send。")
+        return "\n".join(lines)
+    except Exception as e:
+        return "读取通道列表失败: %s" % e
+
+
+def t_channels_scaffold(name, callback=False, docs="", force=False, staging=True):
+    """生成通道骨架，并返回契约说明。"""
+    if not name:
+        return "需要参数 name（例如 telegram）"
+    try:
+        import channels.scaffold as sc
+    except Exception as e:
+        return "加载骨架模块失败: %s" % e
+    ok, info = sc.write_scaffold(name, callback=callback, docs=docs, force=force, staging=staging)
+    if ok:
+        return ("已生成骨架: %s\n\n%s\n"
+                "接下来：\n"
+                "  1) 读该文件，补全 start() 与 send()\n"
+                "  2) plugin_check(name=\"%s\") 沙箱检查（静态扫描 + 隔离试跑）\n"
+                "  3) 通过后 plugin_promote(name=\"%s\") 安装\n"
+                "  4) 在 config.json 的 channels.%s 里填 token 等凭据\n"
+                "  5) 重启 webui，GET /api/channels 确认 implemented=true\n"
+                % (info, sc.CONTRACT, name, name, name))
+    return "%s\n\n%s" % (info, sc.CONTRACT)
+
+
+def t_plugin_check(name):
+    """沙箱检查暂存插件：静态扫描 + 隔离子进程试跑。"""
+    try:
+        import channels.sandbox as sb
+    except Exception as e:
+        return "加载沙箱失败: %s" % e
+    if not name:
+        return "需要参数 name（暂存区里的插件名）"
+    r = sb.probe(name)
+    lines = ["插件检查: %s" % name, "结果: %s" % ("通过" if r.get("ok") else "未通过"),
+             "阶段: %s" % r.get("stage", "?")]
+    if r.get("issues"):
+        lines.append("静态检查:")
+        for i in r["issues"]:
+            lines.append("  - " + i)
+    if r.get("error"):
+        lines.append("错误: %s" % r["error"])
+    if r.get("log"):
+        lines.append("试跑日志:")
+        for l in r["log"]:
+            lines.append("  " + str(l))
+    if r.get("traceback"):
+        lines.append("堆栈尾:")
+        lines.append(r["traceback"][-600:])
+    if r.get("ok"):
+        lines.append("")
+        lines.append("下一步：plugin_promote(name=\"%s\") 安装到 channels/" % name)
+    return "\n".join(lines)
+
+
+def t_plugin_promote(name, force=False):
+    """把通过检查的插件从暂存区安装到 channels/。"""
+    try:
+        import channels.sandbox as sb
+    except Exception as e:
+        return "加载沙箱失败: %s" % e
+    ok, info = sb.promote(name, force=force)
+    if not ok:
+        return "安装失败: %s" % info
+    return ("已安装: %s\n重启 webui / qq_bot 后生效；"
+            "GET /api/channels 里会出现该通道。" % info)
+
+
+def t_plugin_discard(name):
+    """丢弃暂存的插件。"""
+    try:
+        import channels.sandbox as sb
+    except Exception as e:
+        return "加载沙箱失败: %s" % e
+    ok, info = sb.discard(name)
+    return info
+
+
+def t_plugin_list():
+    """列出暂存区里的插件。"""
+    try:
+        import channels.sandbox as sb
+    except Exception as e:
+        return "加载沙箱失败: %s" % e
+    names = sb.staged()
+    if not names:
+        return "暂存区为空。用 channels_scaffold(name=..., staging=true) 生成插件。"
+    return "暂存区插件（%d 个）：%s\n检查用 plugin_check(name=...)，安装用 plugin_promote(name=...)" % (
+        len(names), ", ".join(names))
+
+
 def execute_tool(name, a):
     if _restricted_now():
         allowed = set(GUEST_TOOLS)
@@ -2728,6 +2902,20 @@ def execute_tool(name, a):
             return t_read_file(a.get("path", ""), a.get("max_bytes", 20000))
         if name == "write_file":
             return t_write_file(a.get("path", ""), a.get("content", ""))
+        if name == "channels_list":
+            return t_channels_list()
+        if name == "channels_scaffold":
+            return t_channels_scaffold(a.get("name", ""), bool(a.get("callback")),
+                                       a.get("docs", ""), bool(a.get("force")),
+                                       a.get("staging", True))
+        if name == "plugin_check":
+            return t_plugin_check(a.get("name", ""))
+        if name == "plugin_promote":
+            return t_plugin_promote(a.get("name", ""), bool(a.get("force")))
+        if name == "plugin_discard":
+            return t_plugin_discard(a.get("name", ""))
+        if name == "plugin_list":
+            return t_plugin_list()
         if name == "list_dir":
             return t_list_dir(a.get("path", "/"))
         if name == "find_files":
@@ -2881,95 +3069,192 @@ def _conn_release(conn, ok=True):
         pass
 
 
-def stream_chat(messages, on_text=None, max_tokens=None, timeout=120, use_tools=True):
-    """流式请求 DeepSeek，边收边回调 on_text(delta)；返回组装好的 assistant 消息。
+_LAST_GOOD = {"model": ""}
 
-    收发慢的头号原因就是“等整段生成完才发出去”，这里改成逐 token 回调。
-    连接出错且还没吐字时自动重试一次（复用的连接可能已被服务端关掉）。
-    use_tools=False 时禁掉工具调用，用于“步数用完、必须给结论”的收尾。
+
+def _thinking_mode():
+    """返回 "off" / "on"。默认 off：思考会吃掉 max_tokens，正文变空。"""
+    try:
+        v = _CFG.get("thinking")
+        if v is None:
+            return "off"
+        if isinstance(v, bool):
+            return "on" if v else "off"
+        v = str(v).strip().lower()
+        if v in ("on", "true", "1", "yes", "enable", "enabled"):
+            return "on"
+        return "off"
+    except Exception:
+        return "off"
+
+
+def _model_chain():
+    """按优先顺序返回 [(model, url, key)]。
+
+    config 里 models 为显式链；没配就用单个主模型。
+    上次成功的模型会挪到最前面。
     """
-    body = {
-        "model": MODEL, "messages": messages,
-        "max_tokens": int(max_tokens or MAX_TOKENS), "stream": True,
+    chain = []
+    try:
+        for it in (_CFG.get("models") or []):
+            if isinstance(it, dict) and str(it.get("model") or "").strip():
+                m = str(it["model"]).strip()
+                url = _endpoint(it.get("base_url") or "") or API_URL
+                key = (it.get("api_key") or DEEPSEEK_KEY)
+                chain.append((m, url, key))
+    except Exception:
+        pass
+    chain.append((MODEL, API_URL, DEEPSEEK_KEY))
+
+    # 去重（同模型名只留第一次出现）
+    seen, out = set(), []
+    for m, url, key in chain:
+        if m in seen:
+            continue
+        seen.add(m)
+        out.append((m, url, key))
+
+    # 上次成功的优先
+    lg = _LAST_GOOD.get("model")
+    if lg:
+        for i, (m, _u, _k) in enumerate(out):
+            if m == lg and i > 0:
+                out.insert(0, out.pop(i))
+                break
+    return out
+
+
+def _ep_parts(url):
+    """把 endpoint 拆成 (host, port, tls, path)。"""
+    u = urllib.parse.urlsplit(url)
+    tls = (u.scheme or "https") != "http"
+    return (u.hostname or "api.deepseek.com",
+            u.port or (443 if tls else 80),
+            tls,
+            u.path or "/chat/completions")
+
+
+def stream_chat(messages, on_text=None, max_tokens=None, timeout=120, use_tools=True):
+    """流式请求，支持多模型兜底。
+
+    · 按 _model_chain() 顺序尝试，每个模型最多两次
+    · 边收边回调 on_text(delta)
+    · 已吐过字后重试会静默，避免用户看到重复内容
+    · use_tools=False 用于"步数用完、必须给结论"的收尾
+    """
+    base_body = {
+        "messages": messages,
+        "max_tokens": int(max_tokens or MAX_TOKENS),
+        "stream": True,
     }
     if use_tools:
-        body["tools"] = _tools_for_session()
-        body["tool_choice"] = "auto"
+        base_body["tools"] = _tools_for_session()
+        base_body["tool_choice"] = "auto"
     else:
-        body["tool_choice"] = "none"
-    payload = json.dumps(body).encode("utf-8")
-    emitted = False
-    last_err = None
-    emit_cb = on_text
-    for attempt in (1, 2):
-        conn = _conn_acquire(timeout)
-        try:
-            if not DEEPSEEK_KEY:
-                raise RuntimeError("还没配置 API Key：去控制台「模型」页填一个，或改 config.json 的 api_key")
-            conn.request("POST", _HTTP_PATH, body=payload, headers=_HEADERS)
-            resp = conn.getresponse()
-            if resp.status != 200:
-                detail = resp.read(800).decode("utf-8", "replace")
-                raise RuntimeError("HTTP %d %s" % (resp.status, detail[:300]))
-            content = []
-            slots = {}
-            while True:
-                line = resp.readline()
-                if not line:
-                    break
-                line = line.strip()
-                if not line.startswith(b"data:"):
-                    continue
-                data = line[5:].strip()
-                if data == b"[DONE]":
-                    break
-                try:
-                    d = json.loads(data.decode("utf-8", "replace"))
-                except Exception:
-                    continue
-                if isinstance(d, dict) and d.get("error"):
-                    raise RuntimeError(str(d["error"])[:300])
-                for ch in (d.get("choices") or []):
-                    delta = ch.get("delta") or {}
-                    piece = delta.get("content")
-                    if piece:
-                        content.append(piece)
-                        emitted = True
-                        if emit_cb:
-                            try:
-                                emit_cb(piece)
-                            except Exception:
-                                pass
-                    for tc in (delta.get("tool_calls") or []):
-                        idx = tc.get("index", 0)
-                        slot = slots.setdefault(idx, {
-                            "id": "", "type": "function",
-                            "function": {"name": "", "arguments": ""}})
-                        if tc.get("id"):
-                            slot["id"] = tc["id"]
-                        fn = tc.get("function") or {}
-                        if fn.get("name"):
-                            slot["function"]["name"] += fn["name"]
-                        if fn.get("arguments"):
-                            slot["function"]["arguments"] += fn["arguments"]
-            _conn_release(conn, ok=True)
-            msg = {"role": "assistant", "content": "".join(content)}
-            if slots:
-                msg["tool_calls"] = [slots[i] for i in sorted(slots)]
-            return msg
-        except Exception as e:
-            last_err = e
+        base_body["tool_choice"] = "none"
+    if _thinking_mode() == "off":
+        # 关闭思考：避免 reasoning_content 抢占 max_tokens 导致正文为空
+        base_body["thinking"] = {"type": "disabled"}
+        base_body["reasoning_effort"] = "none"
+
+    cands = _model_chain()
+    errors = []
+    for model_name, url, key in cands:
+        host, port, tls, path = _ep_parts(url)
+        headers = {
+            "Authorization": "Bearer " + (key or "missing"),
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            "Accept-Encoding": "identity",
+            "Connection": "keep-alive",
+        }
+        body = dict(base_body)
+        body["model"] = model_name
+        payload = json.dumps(body).encode("utf-8")
+
+        emitted = False
+        emit_cb = on_text
+        for attempt in (1, 2):
             try:
-                conn.close()
-            except Exception:
-                pass
-            if attempt == 1:
-                # 已吐过字也再试一次：但改成静默，避免用户看到重复内容
-                if emitted:
-                    emit_cb = None
-                time.sleep(0.4)
-                continue
-    raise last_err
+                if not key:
+                    raise RuntimeError("没有 API Key")
+                if tls:
+                    conn = http.client.HTTPSConnection(host, port, timeout=timeout)
+                else:
+                    conn = http.client.HTTPConnection(host, port, timeout=timeout)
+                conn.request("POST", path, body=payload, headers=headers)
+                resp = conn.getresponse()
+                if resp.status != 200:
+                    detail = resp.read(800).decode("utf-8", "replace")
+                    raise RuntimeError("HTTP %d %s" % (resp.status, detail[:240]))
+                content, slots, reasoning_parts = [], {}, []
+                while True:
+                    line = resp.readline()
+                    if not line:
+                        break
+                    line = line.strip()
+                    if not line.startswith(b"data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == b"[DONE]":
+                        break
+                    try:
+                        d = json.loads(data.decode("utf-8", "replace"))
+                    except Exception:
+                        continue
+                    if isinstance(d, dict) and d.get("error"):
+                        raise RuntimeError(str(d["error"])[:240])
+                    for ch in (d.get("choices") or []):
+                        delta = ch.get("delta") or {}
+                        _rc = delta.get("reasoning_content")
+                        if _rc:
+                            reasoning_parts.append(_rc)
+                        piece = delta.get("content")
+                        if piece:
+                            content.append(piece)
+                            emitted = True
+                            if emit_cb:
+                                try:
+                                    emit_cb(piece)
+                                except Exception:
+                                    pass
+                        for tc in (delta.get("tool_calls") or []):
+                            idx = tc.get("index", 0)
+                            slot = slots.setdefault(idx, {
+                                "id": "", "type": "function",
+                                "function": {"name": "", "arguments": ""}})
+                            if tc.get("id"):
+                                slot["id"] = tc["id"]
+                            fn = tc.get("function") or {}
+                            if fn.get("name"):
+                                slot["function"]["name"] += fn["name"]
+                            if fn.get("arguments"):
+                                slot["function"]["arguments"] += fn["arguments"]
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                msg = {"role": "assistant", "content": "".join(content)}
+                if reasoning_parts:
+                    msg["_reasoning_len"] = sum(len(x) for x in reasoning_parts)
+                if slots:
+                    msg["tool_calls"] = [slots[i] for i in sorted(slots)]
+                _LAST_GOOD["model"] = model_name
+                return msg
+            except Exception as e:
+                errors.append("%s: %s" % (model_name, str(e)[:120]))
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                if attempt == 1:
+                    if emitted:
+                        emit_cb = None      # 已经吐过字，静默重试
+                    time.sleep(0.35)
+                    continue
+                break                        # 这个模型两次都失败 → 换下一个
+
+    raise RuntimeError("所有模型都失败了：" + " | ".join(errors[-4:]))
 
 
 def _human_api_error(e):
