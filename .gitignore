@@ -59,3 +59,6 @@ context.md
 
 # 通道接口说明：只在本地保留，不在公开仓库宣传
 docs/communication-channels.md
+
+# 临时提交信息文件
+_msg.txt
