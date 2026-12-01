@@ -53,3 +53,6 @@ apk_src_v2/aibot_assets/
 tools/send_qq.py
 docs/xposed-*.md
 xposed_send/
+
+# 本地笔记（含人设/私人设定）
+context.md
