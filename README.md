@@ -6,8 +6,8 @@
 > **非商业授权**：源码可见，但**禁止任何商业使用**（详见 [LICENSE](LICENSE)）。
 > 它**不是** OSI 开源项目，请勿用 "open source" 宣传。
 
-[![Release](https://img.shields.io/github/v/release/Yehua-1145/arkstar?style=flat-square&label=release&color=2ad4c6)](https://github.com/Yehua-1145/arkstar/releases)
-[![Platform](https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/Yehua-1145/arkstar)
+[![Release](https://img.shields.io/github/v/release/Yehua-1145/arkstar?style=flat-square&label=release&color=2ad4c6)](https://github.com/Yehua-1145/Arkstar-Host/releases)
+[![Platform](https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/Yehua-1145/Arkstar-Host)
 [![License](https://img.shields.io/badge/license-NonCommercial-orange?style=flat-square)](LICENSE)
 
 ## 我们解决什么问题
@@ -17,7 +17,7 @@
 旧手机性能够、还省电，却因为"环境装不上 / 装完跑不动"被白白闲置
 ```
 
-Arkstar Host 属于这中间那一层：**它不自己实现机器人逻辑，而是当宿主**——
+Arkstar Host 就是这中间那一层：**它不自己实现机器人逻辑，而是当宿主**——
 把容器、运行时、保活、日志、扫码、备份都做好，让框架专心做框架。
 
 ```
@@ -30,7 +30,7 @@ Arkstar Host 属于这中间那一层：**它不自己实现机器人逻辑，�
 │  · 内置能力：抓图、发消息、设备状态、截图     │
 ├──────────────────────────────────────────┤
 │ 框架（可插拔）                             │
-│  · 本版内置：特定服务端 + NapCat + 机器人服务  │
+│  · 本版内置：Linux QQ + NapCat + 机器人服务  │
 │  · 下一版：AstrBot 等以"框架包"方式接入      │
 └──────────────────────────────────────────┘
 ```
@@ -41,8 +41,8 @@ Arkstar Host 属于这中间那一层：**它不自己实现机器人逻辑，�
 
 | 能力 | 说明 |
 |---|---|
-| 内置 特定协议端 | 🐧 + NapCat，全在 APK 内，无需自建 |
-|准备🐧 | 选 🐧 安装包 → 自动建容器、装依赖、装协议端、启动 |
+| 内置 QQ 协议端 | Linux QQ + NapCat，全在 APK 内，无需自建 |
+| 一键准备 | 选 QQ 安装包 → 自动建容器、装依赖、装协议端、启动 |
 | 扫码登录 | 协议端没跑会自动拉起；码过期自动换（最多 3 次） |
 | 保活 | 前台服务 + 唤醒锁 + 电池白名单 + 子进程上限自检 |
 | 掉线自愈 | 检测到离线自动重连；可配邮件通知 |
@@ -63,11 +63,11 @@ Arkstar Host 属于这中间那一层：**它不自己实现机器人逻辑，�
 ## 快速开始
 
 ```
-1. 准备一个 arm64 的 🐧 安装包（.deb）
-   —— 可以自己去qq官网找
-2. 安装 APK，打开，填 🐧 号、选 .deb、点「开始准备」（首次约 4~6 分钟）
+1. 准备一个 arm64 的 Linux QQ 安装包（.deb）—— 版权原因不能随包分发
+   —— 下载地址在 App 内「下载 Linux 版 QQ」里有跳转
+2. 安装 APK，打开，填 QQ 号、选 .deb、点「开始准备」（首次约 4~6 分钟）
 3. 下一步 → 权限（自动申请）→ 下一步 → 进入控制台
-4. 右上「扫码」→ 手机 🐧 扫码确认 → 机器人上线
+4. 右上「扫码」→ 手机 QQ 扫码确认 → 机器人上线
 ```
 
 要求：Android 7.0+ / arm64 / 建议 3 GB 内存以上 / 约 1.5 GB 可用空间。
@@ -85,7 +85,6 @@ Arkstar Host 属于这中间那一层：**它不自己实现机器人逻辑，�
 | 图库轮换 | `POST /api/tools/rotate` |
 
 统一返回 `{"ok":bool,"data":...,"err":""}`。
-注意：抓图虽好，切莫滥用！
 
 ## 接入新框架
 
@@ -109,10 +108,10 @@ Arkstar Host 属于这中间那一层：**它不自己实现机器人逻辑，�
 | 框架可换吗 | 绑定单一框架 | **manifest 驱动，可插拔** |
 | 数据去哪 | 常走第三方中转 | **全在本机** |
 
-声明：
+诚实说明：
 
 ```
-· 首次部署不是"一键"：🐧 客户端要你自己准备，我只能做到尽量简化流程。
+· 首次部署不是"一键"：QQ 客户端要你自己准备（版权原因）
 · 无 root / 无 Shizuku 时，App 被系统冻结，协议端仍会掉（会自愈，但会短暂离线）
 · phantom process 上限在非 shell 身份下读不到，只能显示子进程数
 ```
