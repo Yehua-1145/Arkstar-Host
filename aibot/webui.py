@@ -2193,8 +2193,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
             import json as _json
             out = {"online": None, "ts": 0, "bot": 0, "proot": 0,
                    "ports": [], "mode": "", "qr_mtime": 0, "qr_url": "",
-                "nap_state": "unknown", "nap_phase": "", "uin": "",
+                   "nap_state": "unknown", "nap_phase": "", "uin": "",
+                   "port3001": False, "qr_age": -1,
                    "drops": 0, "last_drop": None}
+            # 3001 端口：本次请求内探测（0.3 秒），让前端能立刻判断登录状态
+            try:
+                import socket as _psk
+                _ps = _psk.socket()
+                _ps.settimeout(0.3)
+                _ps.connect(("127.0.0.1", 3001))
+                _ps.close()
+                out["port3001"] = True
+            except Exception:
+                out["port3001"] = False
+            # 二维码文件年龄：沿用 _qr_file_age()，没有图时为 -1
+            try:
+                _qage, _qp = _qr_file_age()
+                out["qr_age"] = int(_qage)
+            except Exception:
+                out["qr_age"] = -1
             try:
                 with open(_HOME_ROOT + "/aibot/qq_state.json",
                           "r", encoding="utf-8") as f:
@@ -2213,7 +2230,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             _state_authoritative = False
             try:
                 _sts = int(out.get("ts") or 0)
-                if _sts and (time.time() - _sts) < 45:
+                if _sts and (time.time() - _sts) < 15:
                     out["online"] = bool(out.get("online"))
                     out["nap_state"] = "online" if out["online"] else "offline"
                     _state_authoritative = True
@@ -2733,7 +2750,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except Exception:
                 body = {}
             branch = str(body.get("branch") or "v2-embedded-runtime").strip()
-            url = ("https://codeload.github.com/Yehua-1145/phone-botagent/"
+            url = ("https://codeload.github.com/Yehua-1145/Arkstar-Host/"
                    "zip/refs/heads/%s" % branch)
             self._json(_hot_apply(url))
             return
