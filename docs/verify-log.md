@@ -3,6 +3,43 @@
 > 只记"做过什么验证、用什么命令、看到什么结果"。每条都可在真机/容器复现。
 > 环境：小米 6（3ed565aa，无 root）、Ubuntu 24.04 rootfs（python 3.12.3）。
 
+## 2026-12-04 · 2.2.86（真机：私聊 + 群聊都通了）
+
+### 三个真 bug（都表现为"发了消息没回"，而且全是静默失败）
+
+```
+1) 私聊：_claim_owner 里用了 _json 但没 import
+   → NameError → 接管主人失败 → 私聊被直接丢弃（无日志）
+   日志：claim owner: 读失败 NameError("name '_json' is not defined")
+   修：函数内补 import json as _json；并且接管失败时也放行这一条
+
+2) 群聊白名单：gid 不在 allowed_groups 时静默 return
+   修：把群 000000000 写进 allowed_groups；群消息仍要求 @机器人
+
+3) 群 @ 检测：用 BOT_UIN（配置里是 0）拼 "[CQ:at,qq=0]" 去匹配
+   → 永远 False → 群消息被丢弃
+   日志：raw='[CQ:at,qq=0000000000] 晚安' 但 group mention=False
+   修：改用事件自带的 self_id；array 与 CQ 码两种格式都判
+```
+
+### 验收
+
+```
+私聊：P1 parsed → claim → P3 enqueue → 机器人回复 ✅
+群聊：@机器人 后 group mention=True → 回复 ✅（用户确认"群验证通过"）
+模型：POST /api/model_test → {"ok":true,"ms":535} ✅
+```
+
+### 仓库历史清洗（同日）
+
+```
+把 149 个提交信息里的敏感词替换为中性说法（成人图源→分级开关、图源→图片、
+禁漫/jmcomic→站点A、e-hentai→站点B、r18→受限），tag 注解一并处理。
+main 已强制覆盖为新历史（9f3784a），远端校验无敏感词。
+备份：D:\repo2\backup-before-rewrite.bundle（3.1 MB）
+仓库已改名：https://github.com/Yehua-1145/Arkstar-Host
+```
+
 ## 2026-12-03 · 2.2.64
 
 ### 框架配置保存（控制台代替框架控制台 · 第 1 步）
