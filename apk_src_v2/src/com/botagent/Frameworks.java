@@ -466,7 +466,18 @@ public final class Frameworks {
             out.put("port", port);
             out.put("uptime", uptime);
             out.put("healthy", healthy);
-            out.put("lastError", st.optString("lastError", ""));
+            String errTxt = st.optString("lastError", "");
+            if (errTxt.length() > 0) {
+                try {
+                    String lg = readText(runLog(ctx, id));
+                    if (lg != null && lg.length() > 0) {
+                        errTxt = errTxt + " | 日志: "
+                                + tail(lg, 400).replace('\n', ' ').replace('\r', ' ');
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            out.put("lastError", errTxt);
         } catch (Throwable t) {
             try {
                 out.put("lastError", "状态读取失败：" + t);
