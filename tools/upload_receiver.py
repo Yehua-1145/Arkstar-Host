@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""PhoneAgent 文件中转（跑在「协议端」那台手机上，Termux 里即可，不需要 root）
+"""Arkstar 文件中转（跑在「协议端」那台手机上，Termux 里即可，不需要 root）
 
 主手机（小米6）把要发的 zip/图片 POST 过来，这边落到本机 Download 目录，
 返回一个 NapCat/Shamrock 能读到的路径。

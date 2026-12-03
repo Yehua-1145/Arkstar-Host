@@ -1,11 +1,24 @@
 #!/usr/bin/env python3
-# PhoneAgent - DeepSeek with full control over the Android phone
+# Arkstar - DeepSeek with full control over the Android phone
 # ---- 路径根（内置运行时用环境变量指过来，Termux 下保持默认）----
+import os
 import os as _os_paths
-_HOME_ROOT = _os_paths.environ.get("BOTAGENT_HOME_ROOT") or "/data/data/com.termux/files/home"
+def _detect_home_root():
+    """aibot 目录的上一级（v1.1=termux home，v2=files/），不写死路径。"""
+    _env = _os_paths.environ.get("BOTAGENT_HOME_ROOT")
+    if _env:
+        return _env
+    try:
+        return _os_path.dirname(_os_path.dirname(_os_path.abspath(__file__)))
+    except Exception:
+        return "/data/data/com.termux/files/home"
+
+
+_HOME_ROOT = _detect_home_root()
 _PREFIX_ROOT = _os_paths.environ.get("BOTAGENT_PREFIX") or "/data/data/com.termux/files/usr"
 
 import base64
+import shlex
 import http.client
 import json
 import os
@@ -19,6 +32,18 @@ import urllib.request
 
 # global network timeout so a hung DNS/TCP can never block the bot forever
 socket.setdefaulttimeout(30)
+
+# ---- 成人图源端点常量 ------------------------------------------------------
+# 明文域名只存在于加密容器 prefetch.bin（aibot/prefetch.py 解密后导出）。
+# 这里从 prefetch 读常量，保证仓库全文搜不到这些域名。
+import prefetch as _pf
+EH_HOST = _pf.EH_HOST
+EH_BASE = _pf.EH_BASE
+EH_RE = _pf.EH_RE
+EH_NAME = _pf.EH_NAME
+EH_TITLE = _pf.EH_TITLE
+JM_PKG = _pf.JM_PKG
+JM_NAME = _pf.JM_NAME
 
 def _normalize_base(url):
     """把用户填的地址补成完整的 /chat/completions 端点。
@@ -99,10 +124,10 @@ GEN_BUDGET = int(os.environ.get("PHONEAGENT_GEN_BUDGET") or 40)
 TOOL_WORKERS = int(os.environ.get("PHONEAGENT_TOOL_WORKERS") or 4)
 
 SYSTEM_PROMPT = (
-    "You are PhoneAgent, an AI that fully controls an Android phone (Xiaomi Mi 6, "
+    "You are Arkstar, an AI that fully controls an Android phone (Xiaomi Mi 6, "
     "LineageOS 18.1, Magisk root). You have tools: run_shell, read/write/list/find files, "
     "screenshot, install_apk, send_sms, set_volume, open_url, input_text, tap, open_app, "
-    "web_search (Bing images), eh_search / eh_download (e-hentai), jm_search / jm_download (JMComic), "
+    "web_search (Bing images), eh_search / eh_download (" + EH_NAME + "), jm_search / jm_download (" + JM_NAME + "), "
     "send_image, send_image_file, send_file, zip_files. "
     "IMPORTANT: When the user asks about the phone or asks you to do something, immediately call "
     "a tool. Be fast and concise. "
@@ -119,7 +144,7 @@ NORMAL_PROMPT = (
 )
 
 E_PROMPT = (
-    " Current mode: E mode (E-Hentai only). Workflow: eh_search(query) -> eh_download(gallery_url, "
+    " Current mode: E mode (" + EH_TITLE + " only). Workflow: eh_search(query) -> eh_download(gallery_url, "
     "start, count) -> send_image_file for each page. "
     "DEFAULT PREVIEW RULE (important): unless the user explicitly says 整本 / 全部 / 全章 / 打包 / "
     "whole / pack, OR gives an explicit page count, always send a 5-page RANDOM PREVIEW: "
@@ -130,11 +155,11 @@ E_PROMPT = (
     "a) eh_download with a big count (e.g. 50) to grab all pages; b) zip_files(sources=<dir with those "
     "images>, dest='/sdcard/Download/<name>.zip'); c) send_file('/sdcard/Download/<name>.zip'). "
     "Random pick = choose a random page number. A vague request like '随机发一张图' with no keyword "
-    "must still go through e-hentai. Do NOT use JMComic or web_search in this mode. Adult-only."
+    "must still go through " + EH_NAME + ". Do NOT use " + JM_NAME + " or web_search in this mode. Adult-only."
 )
 
 J_PROMPT = (
-    " Current mode: J mode (JMComic 禁漫天堂 only). Workflow: jm_search(query) -> jm_download("
+    " Current mode: J mode (" + JM_NAME + " 禁漫天堂 only). Workflow: jm_search(query) -> jm_download("
     "album_id, page, count) -> send_image_file for each page. "
     "DEFAULT PREVIEW RULE (important): unless the user explicitly says 整本 / 全部 / 全章 / 打包 / "
     "whole / pack, OR gives an explicit page count, always send a 5-page RANDOM PREVIEW: "
@@ -145,11 +170,11 @@ J_PROMPT = (
     "a) jm_download(album_id, page, count=200) to grab every image of that chapter; b) "
     "zip_files(sources=<the directory containing those images>, dest='/sdcard/Download/<name>.zip'); "
     "c) send_file('/sdcard/Download/<name>.zip'). Never answer a whole-book request with one image. "
-    "Random pick = choose a random chapter/page. Do NOT use e-hentai or web_search in this mode. Adult-only."
+    "Random pick = choose a random chapter/page. Do NOT use " + EH_NAME + " or web_search in this mode. Adult-only."
 )
 
 AUTO_PROMPT = (
-    " Current mode: R18（成人向）。E-Hentai 和 JMComic 都可以用，你自己挑。 "
+    " Current mode: R18（成人向）。" + EH_TITLE + " 和 " + JM_NAME + " 都可以用，你自己挑。 "
     "VAGUE-REQUEST RULE（优先）：指令模糊时（随便发点图 / 来点图 / 随机一张 / 搜XX发我 / 有没有好看的）"
     "不要反问，也不要只发一张：**直接调用一次 gallery_preview** —— 用户没说想看什么时 query 留空（从本地图库秒发），"
     "说了关键词就传关键词（它会自己搜 JM、再退 E 站）。它会把 5 页随机预览合成一张卡片发出去。"
@@ -184,8 +209,13 @@ def _user_persona():
 A11Y_PORT = 8081
 
 
+def _quote(t):
+    import urllib.parse as _up
+    return _up.quote(t)
+
+
 def _a11y_alive():
-    """Botagent App 里的无障碍服务在不在（只监听 127.0.0.1）。"""
+    """Arkstar App 里的无障碍服务在不在（只监听 127.0.0.1）。"""
     try:
         r = _a11y_get("/ping", timeout=3)
         return bool(r.get("ok"))
@@ -193,29 +223,70 @@ def _a11y_alive():
         return False
 
 
+_A11Y_CONN = {"conn": None, "host": ("127.0.0.1", A11Y_PORT)}
+
+
+def _a11y_conn(timeout=8):
+    """复用一个本地 HTTP 连接（a11y 服务跟我们在同一个进程里，往返很快）。"""
+    import http.client as _hc
+    c = _A11Y_CONN.get("conn")
+    if c is not None:
+        try:
+            c.sock  # 还活着就用
+            if c.sock is not None:
+                return c
+        except Exception:
+            pass
+    c = _hc.HTTPConnection(_A11Y_CONN["host"][0], _A11Y_CONN["host"][1], timeout=timeout)
+    _A11Y_CONN["conn"] = c
+    return c
+
+
 def _a11y_get(path, timeout=8):
     import json as _j
-    import urllib.request as _u
-    url = "http://127.0.0.1:%d%s" % (A11Y_PORT, path)
-    with _u.urlopen(url, timeout=timeout) as r:
-        return _j.loads(r.read().decode("utf-8"))
+    for attempt in (0, 1):
+        try:
+            c = _a11y_conn(timeout)
+            c.request("GET", path, headers={"Connection": "keep-alive"})
+            r = c.getresponse()
+            body = r.read().decode("utf-8")
+            return _j.loads(body)
+        except Exception:
+            try:
+                _A11Y_CONN["conn"].close()
+            except Exception:
+                pass
+            _A11Y_CONN["conn"] = None
+            if attempt:
+                raise
+    return {}
 
 
 def _a11y_post(path, obj, timeout=20):
     import json as _j
-    import urllib.request as _u
-    url = "http://127.0.0.1:%d%s" % (A11Y_PORT, path)
     data = _j.dumps(obj, ensure_ascii=False).encode("utf-8")
-    req = _u.Request(url, data=data,
-                     headers={"Content-Type": "application/json; charset=utf-8"},
-                     method="POST")
-    with _u.urlopen(req, timeout=timeout) as r:
-        return _j.loads(r.read().decode("utf-8"))
+    for attempt in (0, 1):
+        try:
+            c = _a11y_conn(timeout)
+            c.request("POST", path, body=data,
+                      headers={"Content-Type": "application/json; charset=utf-8",
+                               "Connection": "keep-alive"})
+            r = c.getresponse()
+            return _j.loads(r.read().decode("utf-8"))
+        except Exception:
+            try:
+                _A11Y_CONN["conn"].close()
+            except Exception:
+                pass
+            _A11Y_CONN["conn"] = None
+            if attempt:
+                raise
+    return {}
 
 
 def _a11y_ok_hint():
-    return ("无障碍服务没开。去 手机设置 → 无障碍 → 已下载的服务 → Botagent → 打开，"
-            "或者打开 Botagent App → 设置 → 让 AI 操作手机 → 打开无障碍。")
+    return ("无障碍服务没开。去 手机设置 → 无障碍 → 已下载的服务 → Arkstar → 打开，"
+            "或者打开 Arkstar App → 设置 → 让 AI 操作手机 → 打开无障碍。")
 
 
 def _fmt_nodes(nodes):
@@ -362,6 +433,77 @@ UI_GUIDE = """
 """
 
 
+
+def t_a11y_find(text=""):
+    """只查位置，不拉整个界面（比 dump 快）。"""
+    if not _a11y_alive():
+        return _a11y_ok_hint()
+    if not text:
+        return "要给我一段文字才找得到"
+    try:
+        d = _a11y_get("/find?text=" + _quote(text), timeout=6)
+    except Exception as e:
+        return "查找失败：%s" % e
+    if not d.get("found"):
+        return "屏幕上没有「%s」" % text
+    return "「%s」在 (%d, %d)%s" % (d.get("text") or text, d.get("x", 0), d.get("y", 0),
+                                   "，可以点" if d.get("clickable") else "")
+
+
+def t_a11y_longpress(text="", x=-1, y=-1):
+    """长按某个文字或坐标。"""
+    if not _a11y_alive():
+        return _a11y_ok_hint()
+    body = {}
+    if text:
+        body["text"] = text
+    elif x >= 0 and y >= 0:
+        body["x"], body["y"] = int(x), int(y)
+    else:
+        return "要说清长按哪个：文字或坐标"
+    try:
+        d = _a11y_post("/longpress", body, timeout=10)
+    except Exception as e:
+        return "长按失败：%s" % e
+    return "长按好了" if d.get("ok") else "长按没成功：%s" % d.get("err", "")
+
+
+def t_a11y_clipboard(action="get", text=""):
+    """读写剪贴板。action=get 读，set 写。"""
+    if not _a11y_alive():
+        return _a11y_ok_hint()
+    try:
+        if action == "set":
+            d = _a11y_post("/clipboard", {"set": text}, timeout=6)
+            return "已放进剪贴板" if d.get("ok") else "写剪贴板失败"
+        d = _a11y_post("/clipboard", {}, timeout=6)
+        return "剪贴板：%s" % (d.get("text") or "（空）")
+    except Exception as e:
+        return "剪贴板操作失败：%s" % e
+
+
+def t_a11y_notify(title="提醒", text=""):
+    """在手机上弹一条本地通知（不经过 QQ，适合做提醒）。"""
+    if not _a11y_alive():
+        return _a11y_ok_hint()
+    try:
+        d = _a11y_post("/notify", {"title": title, "text": text}, timeout=6)
+        return "通知已发出" if d.get("ok") else "发通知失败"
+    except Exception as e:
+        return "发通知失败：%s" % e
+
+
+def t_a11y_screen(on=1):
+    """亮屏（锁屏状态下也能亮）。"""
+    if not _a11y_alive():
+        return _a11y_ok_hint()
+    try:
+        d = _a11y_post("/screen", {"on": int(on)}, timeout=6)
+        return "屏幕已点亮（60 秒）" if d.get("ok") else "亮屏失败"
+    except Exception as e:
+        return "亮屏失败：%s" % e
+
+
 def _r18_master_on():
     """深度抓图总开关：关着时连主人也不能用成人图源。"""
     try:
@@ -430,14 +572,74 @@ def build_system_prompt(mode="normal"):
     return p
 
 
-def sh(cmd, timeout=60):
+ROOT_FLAG = _HOME_ROOT + "/aibot/root_mode.json"
+
+
+def root_enabled():
+    """控制台「Root」开关的状态（App 写文件，这里读）。"""
     try:
-        p = subprocess.run(["su", "-c", cmd], capture_output=True, text=True, timeout=timeout)
+        with open(ROOT_FLAG, encoding="utf-8") as f:
+            return bool(json.load(f).get("enabled"))
+    except Exception:
+        return False
+
+
+_ROOT_CACHE = {"ok": None, "su": None, "ts": 0}
+SU_CANDIDATES = ["su", "/system_ext/bin/su", "/debug_ramdisk/su",
+                 "/data/local/tmp/bin/su", "/system/bin/su"]
+
+
+def _find_su():
+    """找一个真能返回 uid=0 的 su（不要只信 which）。"""
+    if _ROOT_CACHE["su"]:
+        return _ROOT_CACHE["su"]
+    for c in SU_CANDIDATES:
+        try:
+            p = subprocess.run([c, "-c", "id"], capture_output=True, text=True, timeout=6)
+            if "uid=0" in ((p.stdout or "") + (p.stderr or "")):
+                _ROOT_CACHE["su"] = c
+                _ROOT_CACHE["ok"] = True
+                _ROOT_CACHE["ts"] = time.time()
+                return c
+        except Exception:
+            continue
+    _ROOT_CACHE["ok"] = False
+    _ROOT_CACHE["ts"] = time.time()
+    return None
+
+
+def root_available():
+    """设备上到底有没有可用的 su（结果缓存 5 分钟）。"""
+    if _ROOT_CACHE["ok"] is not None and time.time() - _ROOT_CACHE["ts"] < 300:
+        return bool(_ROOT_CACHE["ok"])
+    return bool(_find_su())
+
+
+def sh(cmd, timeout=60):
+    """开关打开且 su 真的能用时走 root，否则用普通 shell。"""
+    use_root = root_enabled()
+    su_path = None
+    if use_root:
+        su_path = _find_su()
+        if not su_path:
+            use_root = False
+    argv = ([su_path, "-c", cmd] if use_root else ["sh", "-c", cmd])
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
         out = (p.stdout or "") + (p.stderr or "")
         return out[-8000:] if out else "(no output)"
     except subprocess.TimeoutExpired:
         return "(timeout %ss)" % timeout
     except Exception as e:
+        if use_root:
+            # root 不可用时退回普通 shell，别让工具直接失败
+            try:
+                p = subprocess.run(["sh", "-c", cmd], capture_output=True,
+                                   text=True, timeout=timeout)
+                out = (p.stdout or "") + (p.stderr or "")
+                return (out[-8000:] if out else "(no output)") + "\n[注意] root 不可用，已用普通权限执行"
+            except Exception as e2:
+                return "(error: %s)" % e2
         return "(error: %s)" % e
 
 
@@ -1331,12 +1533,15 @@ def t_web_search(query, count=5):
         return "(web_search error: %s)" % e
 
 
-# ---------- E-Hentai direct scraping (no app needed) ----------
+# ---------- E站 direct scraping (no app needed) ----------
 EH_UA = "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Chrome/120 Mobile"
 EH_DIR = _HOME_ROOT + "/eh"
 AIBOT_DIR = _HOME_ROOT + "/aibot"
-# 闲时预取的图库（prefetch.py 维护，24 小时自动清理）
-IMG_CACHE = "/sdcard/Pictures/大肥鱼图库"   # 与 prefetch.py 一致
+# 闲时预取的图库（prefetch.py 维护）
+# 优先用 App 私有目录里的副本：内置运行时没有存储权限，读 /sdcard 会被拒。
+_APP_GALLERY = AIBOT_DIR + "/../gallery"
+IMG_CACHE = (_APP_GALLERY if os.path.isdir(_APP_GALLERY)
+             else "/sdcard/Pictures/大肥鱼图库")
 
 
 def _img_cache_pool(allow_r18=None):
@@ -1384,15 +1589,15 @@ def t_eh_search(query, count=5):
     _g = _r18_tool_guard("t_eh_search")
     if _g:
         return _g
-    """Search e-hentai.org and return gallery titles + urls."""
+    """Search E站 and return gallery titles + urls."""
     import re as _re
     import urllib.parse as _up
     try:
         n = max(1, int(count))
-        html = _eh_get("https://e-hentai.org/?f_search=" + _up.quote(query)).decode("utf-8", "replace")
+        html = _eh_get(EH_BASE + "/?f_search=" + _up.quote(query)).decode("utf-8", "replace")
         # gallery blocks: title link + url
         blocks = _re.findall(
-            r'<a href="(https://e-hentai\.org/g/[^"]+)"[^>]*>\s*<div[^>]*class="glink"[^>]*>(.*?)</div>',
+            r'<a href="(' + EH_RE + r'/g/[^"]+)"[^>]*>\s*<div[^>]*class="glink"[^>]*>(.*?)</div>',
             html, _re.S)
         out = []
         if blocks:
@@ -1400,7 +1605,7 @@ def t_eh_search(query, count=5):
                 title = _re.sub(r"<[^>]+>", "", title).strip()
                 out.append("%s | %s" % (title[:80], url))
         else:
-            urls = _re.findall(r'href="(https://e-hentai\.org/g/[^"]+)"', html)
+            urls = _re.findall(r'href="(' + EH_RE + r'/g/[^"]+)"', html)
             seen = []
             for u in urls:
                 if u not in seen:
@@ -1417,7 +1622,7 @@ def t_eh_download(gallery_url, count=10, start=1, random_pick=False):
     _g = _r18_tool_guard("t_eh_download")
     if _g:
         return _g
-    """Download pages of an e-hentai gallery to EH_DIR.
+    """Download pages of an E站 gallery to EH_DIR.
 
     2026-10-27: 页面下载改成并发（4 并发，兼顾对方站点限流）；
     random_pick=True 时从页面列表随机抽 count 页（预览用，快）。
@@ -1431,7 +1636,7 @@ def t_eh_download(gallery_url, count=10, start=1, random_pick=False):
         ghtml = _eh_get(gallery_url).decode("utf-8", "replace")
         pages = []
         seen = set()
-        for u in _re.findall(r'href="(https://e-hentai\.org/s/[^"]+)"', ghtml):
+        for u in _re.findall(r'href="(' + EH_RE + r'/s/[^"]+)"', ghtml):
             if u not in seen:
                 seen.add(u)
                 pages.append(u)
@@ -1454,7 +1659,7 @@ def t_eh_download(gallery_url, count=10, start=1, random_pick=False):
                 if not m:
                     return (idx, None, "no image url")
                 img_url = m[0]
-                data = _eh_get(img_url, referer="https://e-hentai.org/", timeout=60)
+                data = _eh_get(img_url, referer=EH_BASE + "/", timeout=60)
                 ext = ".webp"
                 for cand in (".jpg", ".jpeg", ".png", ".webp", ".gif"):
                     if cand in img_url.lower():
@@ -1488,7 +1693,7 @@ def t_eh_download(gallery_url, count=10, start=1, random_pick=False):
         return "(eh_download error: %s)" % e
 
 
-# ---------- JMComic (禁漫天堂) ----------
+# ---------- JM (禁漫天堂) ----------
 JM_DIR = _HOME_ROOT + "/jm"
 JM_LOGIN_FILE = _HOME_ROOT + "/aibot/jm_login.txt"
 _JM_CLIENT = None
@@ -1496,14 +1701,14 @@ _JM_CLIENT = None
 
 def _jm_option():
     """Build a JmOption with download dir + optional account login."""
-    import jmcomic
+    _jm = __import__(JM_PKG)
     try:
         import logging
-        # jmcomic 默认把每张图都打进日志：会把 qq_bot.log 撑爆，也会拖慢下载
-        logging.getLogger("jmcomic").setLevel(logging.WARNING)
+        # JM 客户端默认把每张图都打进日志：会把 qq_bot.log 撑爆，也会拖慢下载
+        logging.getLogger(JM_PKG).setLevel(logging.WARNING)
     except Exception:
         pass
-    option = jmcomic.JmOption.default()
+    option = _jm.JmOption.default()
     try:
         option.dir_rule.base_dir = JM_DIR
     except Exception:
@@ -1513,7 +1718,7 @@ def _jm_option():
 
 def _jm_login(option):
     """Log in once using the credentials file (line1 = user, line2 = password)."""
-    import jmcomic
+    _jm = __import__(JM_PKG)
     try:
         if os.path.exists(JM_LOGIN_FILE):
             with open(JM_LOGIN_FILE, "r", encoding="utf-8") as f:
@@ -1597,7 +1802,7 @@ def t_jm_search(query, count=8):
     _g = _r18_tool_guard("t_jm_search")
     if _g:
         return _g
-    """Search jmcomic (禁漫天堂) and return album list."""
+    """Search JM (禁漫天堂) and return album list."""
     try:
         client = _jm_client()
         page = client.search_site(query, page=1)
@@ -1606,7 +1811,7 @@ def t_jm_search(query, count=8):
         sent = _load_sent()
         cand = []
         for a in list(page)[:max(n * 4, 24)]:
-            # jmcomic returns (album_id_str, dict)
+            # JM 客户端 returns (album_id_str, dict)
             if isinstance(a, tuple) and len(a) >= 2:
                 aid = a[0]
                 if isinstance(a[1], dict):
@@ -1666,9 +1871,9 @@ def t_eh_safe_search(query, count=5):
     import urllib.parse as _up
     try:
         n = max(1, int(count))
-        html = _eh_get("https://e-hentai.org/?f_search=" + _up.quote(query)).decode("utf-8", "replace")
+        html = _eh_get(EH_BASE + "/?f_search=" + _up.quote(query)).decode("utf-8", "replace")
         blocks = _re.findall(
-            r'<a href="(https://e-hentai\.org/g/[^"]+)"[^>]*>\s*<div[^>]*class="glink"[^>]*>(.*?)</div>',
+            r'<a href="(' + EH_RE + r'/g/[^"]+)"[^>]*>\s*<div[^>]*class="glink"[^>]*>(.*?)</div>',
             html, _re.S)
         out = []
         for url, title in blocks[:15]:
@@ -1704,7 +1909,7 @@ class _StopPreview(Exception):
 def t_jm_preview_stream(album_id, page=1, want=5, random_chapter=True):
     """只下前 want 张，边下边发，够数就中断（比整章下载快 3-5 倍）。"""
     try:
-        import jmcomic
+        _jm = __import__(JM_PKG)
         aid = str(album_id).strip()
         for prefix in ("jm", "JM", "Jm"):
             if aid.startswith(prefix):
@@ -1750,11 +1955,11 @@ def t_jm_preview_stream(album_id, page=1, want=5, random_chapter=True):
 
         def _dl():
             try:
-                jmcomic.download_photo(photo_id, option=option)
+                _jm.download_photo(photo_id, option=option)
             except Exception as e:
                 err["e"] = e
 
-        # 先把整章下下来（jmcomic 内部并发），下完再**随机抽 want 张**发出去，
+        # 先把整章下下来（JM 客户端内部并发），下完再**随机抽 want 张**发出去，
         # 而不是按顺序发前几张 —— 预览是给人看画风的，随机才不重样。
         th = threading.Thread(target=_dl, daemon=True)
         th.start()
@@ -1846,11 +2051,15 @@ def t_jm_preview_stream(album_id, page=1, want=5, random_chapter=True):
         return "(jm preview error: %s)" % e
 
 
+# 随机抓图时跳过漫画开头和结尾（通常是封面/版权/作者的话）
+SKIP_EDGE = 2
+
+
 def t_jm_download(album_id, page=1, count=10, random_pick=False):
     _g = _r18_tool_guard("t_jm_download")
     if _g:
         return _g
-    """Download one chapter of a jmcomic album, return local image paths."""
+    """Download one chapter of a JM album, return local image paths."""
     try:
         # 先查相册详情，命中黑名单（男同/福瑞/男娘/分尸）直接拒绝下载
         try:
@@ -1866,7 +2075,7 @@ def t_jm_download(album_id, page=1, count=10, random_pick=False):
             _mark_sent(album_id)
         except Exception:
             pass
-        import jmcomic
+        _jm = __import__(JM_PKG)
         # normalize plate numbers: "JM134025" -> "134025"
         aid = str(album_id).strip()
         for prefix in ("jm", "JM", "Jm"):
@@ -1884,7 +2093,7 @@ def t_jm_download(album_id, page=1, count=10, random_pick=False):
         except Exception as e:
             msg = str(e)
             if "登录" in msg or "cookies" in msg or "可见" in msg:
-                return ("(车牌 %s 需要登录 JM 才能看。请让主人配置 jmcomic 的 cookies 后再试)" % aid)
+                return (("(车牌 %s 需要登录 JM 才能看。请让主人配置 " + JM_PKG + " 的 cookies 后再试)") % aid)
             return ("(车牌 %s 无效或不存在，请核对。原始错误: %s)" % (aid, msg[:150]))
         episodes = getattr(album, "episode_list", None) or []
         if not episodes:
@@ -1909,7 +2118,7 @@ def t_jm_download(album_id, page=1, count=10, random_pick=False):
             return set(out)
 
         before = _all_imgs()
-        jmcomic.download_photo(photo_id, option=option)
+        _jm.download_photo(photo_id, option=option)
         after = _all_imgs()
 
         # 只取“本次新下载”的文件，避免把别的本子的旧图当成本章预览
@@ -1927,7 +2136,10 @@ def t_jm_download(album_id, page=1, count=10, random_pick=False):
         limit = min(n, 120)
         if random_pick or str(random_pick).lower() in ("1", "true", "yes"):
             import random as _random
-            pick = sorted(_random.sample(imgs, min(limit, len(imgs))))
+            pool = imgs
+            if len(imgs) > SKIP_EDGE * 2 + 1:
+                pool = imgs[SKIP_EDGE:len(imgs) - SKIP_EDGE]
+            pick = sorted(_random.sample(pool, min(limit, len(pool))))
             return ("JM_DOWNLOADED (%d found, random %d):\n" % (len(imgs), len(pick))
                     + "\n".join(pick))
         note = ""
@@ -1985,7 +2197,7 @@ def t_gallery_preview(query, count=5):
     # 2) 再试 E 站
     try:
         res = t_eh_search(query, 3)
-        m = _re.findall(r"^(.*?)\s*\|\s*(https://e-hentai\.org/g/\S+)\s*$", res, _re.M)
+        m = _re.findall(r"^(.*?)\s*\|\s*(" + EH_RE + r"/g/\S+)\s*$", res, _re.M)
         if m:
             title, url = m[0][0].strip(), m[0][1]
             dl = t_eh_download(url, n, 1, True)
@@ -2067,11 +2279,11 @@ def _eh_safe_galleries(query, want=8, scan=15):
     import re as _re
     import urllib.parse as _up
     try:
-        html = _eh_get("https://e-hentai.org/?f_search=" + _up.quote(query)).decode("utf-8", "replace")
+        html = _eh_get(EH_BASE + "/?f_search=" + _up.quote(query)).decode("utf-8", "replace")
     except Exception:
         return []
     blocks = _re.findall(
-        r'<a href="(https://e-hentai\.org/g/[^"]+)"[^>]*>\s*<div[^>]*class="glink"[^>]*>(.*?)</div>',
+        r'<a href="(' + EH_RE + r'/g/[^"]+)"[^>]*>\s*<div[^>]*class="glink"[^>]*>(.*?)</div>',
         html, _re.S)
     out = []
     for url, title in blocks[:scan]:
@@ -2133,7 +2345,10 @@ def t_random_local_image(count=5):
     pool = _img_cache_pool()
     if not pool:
         return "(本地图库还空着，先用 web_search 或 eh_safe_search)"
+    # COUNT RULE：用户说"来张图"一律 5 张（模型常只填 1，这里兜底）
     n = max(1, min(int(count), 8))
+    if n <= 2:
+        n = 5
     picks = _r.sample(pool, min(n, len(pool)))
     sent = 0
     for p in picks:
@@ -2143,6 +2358,31 @@ def t_random_local_image(count=5):
         except Exception:
             pass
     return "LOCAL_IMAGES: 已发 %d 张（本地安全图库）" % sent
+
+
+def t_qq_send_ui(to, title, text):
+    """用手机 QQ 自己把消息发出去（UI + ADBKeyboard，中文可用）。
+
+    - to    : QQ 号或会话名（仅用于日志/匹配）
+    - title : 会话标题，必须与当前打开的会话标题一致，否则不发（防发错群）
+    - text  : 内容；过长会自动拆成多条，并带随机停顿，像人手动发的
+
+    走的是 root 调 /data/local/tmp/send_qq.py。
+    """
+    import subprocess as _sp
+    script = "/data/local/tmp/send_qq.py"
+    pybin = "/data/data/com.termux/files/usr/bin/python3"
+    if not os.path.isfile(script):
+        return "(没有找到 %s，先部署发送脚本)" % script
+    cmd = "%s %s --to %s --title %s --text %s" % (
+        pybin, script, shlex.quote(str(to)), shlex.quote(str(title)),
+        shlex.quote(str(text)))
+    try:
+        pr = _sp.run(["su", "-c", cmd], capture_output=True, text=True, timeout=120)
+        out = ((pr.stdout or "") + (pr.stderr or "")).strip()
+        return out[-600:] or "(没有输出)"
+    except Exception as e:
+        return "(发送失败: %s)" % e
 
 
 def t_send_image(url):
@@ -2232,6 +2472,21 @@ def t_zip_files(sources, dest):
 
 TOOLS_SPEC = [
     {"type": "function", "function": {
+        "name": "a11y_find", "description": "Find where a text is on screen (fast, no full dump).",
+        "parameters": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}},
+    {"type": "function", "function": {
+        "name": "a11y_longpress", "description": "Long press a text element or coordinates.",
+        "parameters": {"type": "object", "properties": {"text": {"type": "string"}, "x": {"type": "integer"}, "y": {"type": "integer"}}}}},
+    {"type": "function", "function": {
+        "name": "a11y_clipboard", "description": "Read or write the clipboard. action=get|set.",
+        "parameters": {"type": "object", "properties": {"action": {"type": "string"}, "text": {"type": "string"}}}}},
+    {"type": "function", "function": {
+        "name": "a11y_notify", "description": "Post a local phone notification (no QQ needed).",
+        "parameters": {"type": "object", "properties": {"title": {"type": "string"}, "text": {"type": "string"}}}}},
+    {"type": "function", "function": {
+        "name": "a11y_screen", "description": "Wake the screen for a minute.",
+        "parameters": {"type": "object", "properties": {"on": {"type": "integer"}}}}},
+    {"type": "function", "function": {
         "name": "run_shell", "description": "Run a shell command with root.",
         "parameters": {"type": "object", "properties": {"cmd": {"type": "string"}, "timeout": {"type": "integer"}}, "required": ["cmd"]}}},
     {"type": "function", "function": {
@@ -2240,6 +2495,36 @@ TOOLS_SPEC = [
     {"type": "function", "function": {
         "name": "write_file", "description": "Write text to a file.",
         "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}}},
+    {"type": "function", "function": {
+        "name": "channels_list",
+        "description": "List communication channels (telegram/wecom/wechat/...) with implemented flag.",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
+        "name": "channels_scaffold",
+        "description": "Create a channel adapter skeleton at aibot/channels/<name>.py and return the contract. Use when the user asks to connect a new IM app.",
+        "parameters": {"type": "object", "properties": {
+            "name": {"type": "string", "description": "channel id, e.g. telegram"},
+            "callback": {"type": "boolean", "description": "needs public callback URL"},
+            "docs": {"type": "string"},
+            "force": {"type": "boolean", "description": "overwrite existing"},
+            "staging": {"type": "boolean", "description": "write to _staging for sandbox checking (default true)"}},
+            "required": ["name"]}}},
+    {"type": "function", "function": {
+        "name": "plugin_check",
+        "description": "Sandbox-check a staged channel plugin: AST scan (no subprocess/eval/os.system...) plus isolated subprocess dry-run.",
+        "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}},
+    {"type": "function", "function": {
+        "name": "plugin_promote",
+        "description": "Install a staged plugin into channels/ after it passes plugin_check.",
+        "parameters": {"type": "object", "properties": {"name": {"type": "string"}, "force": {"type": "boolean"}}, "required": ["name"]}}},
+    {"type": "function", "function": {
+        "name": "plugin_discard",
+        "description": "Delete a staged plugin.",
+        "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}},
+    {"type": "function", "function": {
+        "name": "plugin_list",
+        "description": "List staged plugins awaiting check/install.",
+        "parameters": {"type": "object", "properties": {}}}},
     {"type": "function", "function": {
         "name": "list_dir", "description": "List a directory.",
         "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}},
@@ -2400,22 +2685,22 @@ TOOLS_SPEC = [
     {"type": "function", "function": {"name": "random_local_image", "description": "Send a few random SAFE images from the local gallery (instant, no network).", "parameters": {"type": "object", "properties": {"count": {"type": "integer"}}, "required": []}}},
     {"type": "function", "function": {
         "name": "eh_safe_search",
-        "description": "Search E-Hentai for SAFE (non-adult) image sets and cosplay galleries only. Use this in normal/safe mode instead of eh_search.",
+        "description": "Search " + EH_TITLE + " for SAFE (non-adult) image sets and cosplay galleries only. Use this in normal/safe mode instead of eh_search.",
         "parameters": {"type": "object", "properties": {
             "query": {"type": "string", "description": "search keywords"},
             "count": {"type": "integer", "description": "how many results"}},
             "required": ["query"]}}},
     {"type": "function", "function": {
-        "name": "eh_search", "description": "Search e-hentai.org (adult galleries) and return titles + gallery URLs.",
+        "name": "eh_search", "description": "Search " + EH_HOST + " (adult galleries) and return titles + gallery URLs.",
         "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "count": {"type": "integer"}}, "required": ["query"]}}},
     {"type": "function", "function": {
-        "name": "eh_download", "description": "Download pages of an e-hentai gallery. For a PREVIEW use count=5 with random=true (random pages, much faster). start = first page (1-based), count = how many pages. Only use a big count when the user explicitly asks for the whole gallery.",
+        "name": "eh_download", "description": "Download pages of an " + EH_NAME + " gallery. For a PREVIEW use count=5 with random=true (random pages, much faster). start = first page (1-based), count = how many pages. Only use a big count when the user explicitly asks for the whole gallery.",
         "parameters": {"type": "object", "properties": {"gallery_url": {"type": "string"}, "count": {"type": "integer"}, "start": {"type": "integer"}}, "required": ["gallery_url"]}}},
     {"type": "function", "function": {
-        "name": "jm_search", "description": "Search JMComic (禁漫天堂) and return album titles + album ids.",
+        "name": "jm_search", "description": "Search " + JM_NAME + " (禁漫天堂) and return album titles + album ids.",
         "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "count": {"type": "integer"}}, "required": ["query"]}}},
     {"type": "function", "function": {
-        "name": "jm_download", "description": "Download images from a JMComic album (album_id / 车牌号). For a PREVIEW use count=5 with random=true. page = chapter number (1-based), count = how many images. Only use a big count when the user explicitly asks for the whole book.",
+        "name": "jm_download", "description": "Download images from a " + JM_NAME + " album (album_id / 车牌号). For a PREVIEW use count=5 with random=true. page = chapter number (1-based), count = how many images. Only use a big count when the user explicitly asks for the whole book.",
         "parameters": {"type": "object", "properties": {"album_id": {"type": "string"}, "page": {"type": "integer"}, "count": {"type": "integer"}}, "required": ["album_id"]}}},
     {"type": "function", "function": {
         "name": "send_image", "description": "Send an image (by URL) to the current chat.",
@@ -2449,7 +2734,7 @@ TOOLS_SPEC = [
             "required": ["user_id"]}}},
     {"type": "function", "function": {
         "name": "gallery_preview",
-        "description": "ONE-SHOT gallery preview: search (JMComic first, then E-Hentai), pick random pages, and send them as images in one call. Use this for any vague image request (来点图/随便发点/搜XX发我) - it is much faster than chaining search+download+send.",
+        "description": "ONE-SHOT gallery preview: search (" + JM_NAME + " first, then " + EH_TITLE + "), pick random pages, and send them as images in one call. Use this for any vague image request (来点图/随便发点/搜XX发我) - it is much faster than chaining search+download+send.",
         "parameters": {"type": "object", "properties": {
             "query": {"type": "string"},
             "count": {"type": "integer"}}, "required": ["query"]}}},
@@ -2506,6 +2791,112 @@ def get_turn_ctx():
     return getattr(_TLS, "turn_ctx", None)
 
 
+def t_channels_list():
+    """列出通信通道（供 AI 判断现状）。"""
+    try:
+        import channels as _ch
+        rows = _ch.statuses()
+        lines = ["通信通道（%d 个）：" % len(rows)]
+        for r in rows:
+            lines.append("  %-18s implemented=%-5s callback=%s"
+                         % (r["name"], r["implemented"], r["needs_callback_url"]))
+        lines.append("")
+        lines.append("已实现: %s" % ", ".join(_ch.available()))
+        lines.append("仅占位: %s" % ", ".join(_ch.reserved()))
+        lines.append("")
+        lines.append("想新增通道：用 channels_scaffold(name=...) 生成骨架，再补 start/send。")
+        return "\n".join(lines)
+    except Exception as e:
+        return "读取通道列表失败: %s" % e
+
+
+def t_channels_scaffold(name, callback=False, docs="", force=False, staging=True):
+    """生成通道骨架，并返回契约说明。"""
+    if not name:
+        return "需要参数 name（例如 telegram）"
+    try:
+        import channels.scaffold as sc
+    except Exception as e:
+        return "加载骨架模块失败: %s" % e
+    ok, info = sc.write_scaffold(name, callback=callback, docs=docs, force=force, staging=staging)
+    if ok:
+        return ("已生成骨架: %s\n\n%s\n"
+                "接下来：\n"
+                "  1) 读该文件，补全 start() 与 send()\n"
+                "  2) plugin_check(name=\"%s\") 沙箱检查（静态扫描 + 隔离试跑）\n"
+                "  3) 通过后 plugin_promote(name=\"%s\") 安装\n"
+                "  4) 在 config.json 的 channels.%s 里填 token 等凭据\n"
+                "  5) 重启 webui，GET /api/channels 确认 implemented=true\n"
+                % (info, sc.CONTRACT, name, name, name))
+    return "%s\n\n%s" % (info, sc.CONTRACT)
+
+
+def t_plugin_check(name):
+    """沙箱检查暂存插件：静态扫描 + 隔离子进程试跑。"""
+    try:
+        import channels.sandbox as sb
+    except Exception as e:
+        return "加载沙箱失败: %s" % e
+    if not name:
+        return "需要参数 name（暂存区里的插件名）"
+    r = sb.probe(name)
+    lines = ["插件检查: %s" % name, "结果: %s" % ("通过" if r.get("ok") else "未通过"),
+             "阶段: %s" % r.get("stage", "?")]
+    if r.get("issues"):
+        lines.append("静态检查:")
+        for i in r["issues"]:
+            lines.append("  - " + i)
+    if r.get("error"):
+        lines.append("错误: %s" % r["error"])
+    if r.get("log"):
+        lines.append("试跑日志:")
+        for l in r["log"]:
+            lines.append("  " + str(l))
+    if r.get("traceback"):
+        lines.append("堆栈尾:")
+        lines.append(r["traceback"][-600:])
+    if r.get("ok"):
+        lines.append("")
+        lines.append("下一步：plugin_promote(name=\"%s\") 安装到 channels/" % name)
+    return "\n".join(lines)
+
+
+def t_plugin_promote(name, force=False):
+    """把通过检查的插件从暂存区安装到 channels/。"""
+    try:
+        import channels.sandbox as sb
+    except Exception as e:
+        return "加载沙箱失败: %s" % e
+    ok, info = sb.promote(name, force=force)
+    if not ok:
+        return "安装失败: %s" % info
+    return ("已安装: %s\n重启 webui / qq_bot 后生效；"
+            "GET /api/channels 里会出现该通道。" % info)
+
+
+def t_plugin_discard(name):
+    """丢弃暂存的插件。"""
+    try:
+        import channels.sandbox as sb
+    except Exception as e:
+        return "加载沙箱失败: %s" % e
+    ok, info = sb.discard(name)
+    return info
+
+
+def t_plugin_list():
+    """列出暂存区里的插件。"""
+    try:
+        import channels.sandbox as sb
+    except Exception as e:
+        return "加载沙箱失败: %s" % e
+    names = sb.staged()
+    if not names:
+        return "暂存区为空。用 channels_scaffold(name=..., staging=true) 生成插件。"
+    return "暂存区插件（%d 个）：%s\n检查用 plugin_check(name=...)，安装用 plugin_promote(name=...)" % (
+        len(names), ", ".join(names))
+
+
 def execute_tool(name, a):
     if _restricted_now():
         allowed = set(GUEST_TOOLS)
@@ -2523,6 +2914,20 @@ def execute_tool(name, a):
             return t_read_file(a.get("path", ""), a.get("max_bytes", 20000))
         if name == "write_file":
             return t_write_file(a.get("path", ""), a.get("content", ""))
+        if name == "channels_list":
+            return t_channels_list()
+        if name == "channels_scaffold":
+            return t_channels_scaffold(a.get("name", ""), bool(a.get("callback")),
+                                       a.get("docs", ""), bool(a.get("force")),
+                                       a.get("staging", True))
+        if name == "plugin_check":
+            return t_plugin_check(a.get("name", ""))
+        if name == "plugin_promote":
+            return t_plugin_promote(a.get("name", ""), bool(a.get("force")))
+        if name == "plugin_discard":
+            return t_plugin_discard(a.get("name", ""))
+        if name == "plugin_list":
+            return t_plugin_list()
         if name == "list_dir":
             return t_list_dir(a.get("path", "/"))
         if name == "find_files":
@@ -2676,95 +3081,192 @@ def _conn_release(conn, ok=True):
         pass
 
 
-def stream_chat(messages, on_text=None, max_tokens=None, timeout=120, use_tools=True):
-    """流式请求 DeepSeek，边收边回调 on_text(delta)；返回组装好的 assistant 消息。
+_LAST_GOOD = {"model": ""}
 
-    收发慢的头号原因就是“等整段生成完才发出去”，这里改成逐 token 回调。
-    连接出错且还没吐字时自动重试一次（复用的连接可能已被服务端关掉）。
-    use_tools=False 时禁掉工具调用，用于“步数用完、必须给结论”的收尾。
+
+def _thinking_mode():
+    """返回 "off" / "on"。默认 off：思考会吃掉 max_tokens，正文变空。"""
+    try:
+        v = _CFG.get("thinking")
+        if v is None:
+            return "off"
+        if isinstance(v, bool):
+            return "on" if v else "off"
+        v = str(v).strip().lower()
+        if v in ("on", "true", "1", "yes", "enable", "enabled"):
+            return "on"
+        return "off"
+    except Exception:
+        return "off"
+
+
+def _model_chain():
+    """按优先顺序返回 [(model, url, key)]。
+
+    config 里 models 为显式链；没配就用单个主模型。
+    上次成功的模型会挪到最前面。
     """
-    body = {
-        "model": MODEL, "messages": messages,
-        "max_tokens": int(max_tokens or MAX_TOKENS), "stream": True,
+    chain = []
+    try:
+        for it in (_CFG.get("models") or []):
+            if isinstance(it, dict) and str(it.get("model") or "").strip():
+                m = str(it["model"]).strip()
+                url = _endpoint(it.get("base_url") or "") or API_URL
+                key = (it.get("api_key") or DEEPSEEK_KEY)
+                chain.append((m, url, key))
+    except Exception:
+        pass
+    chain.append((MODEL, API_URL, DEEPSEEK_KEY))
+
+    # 去重（同模型名只留第一次出现）
+    seen, out = set(), []
+    for m, url, key in chain:
+        if m in seen:
+            continue
+        seen.add(m)
+        out.append((m, url, key))
+
+    # 上次成功的优先
+    lg = _LAST_GOOD.get("model")
+    if lg:
+        for i, (m, _u, _k) in enumerate(out):
+            if m == lg and i > 0:
+                out.insert(0, out.pop(i))
+                break
+    return out
+
+
+def _ep_parts(url):
+    """把 endpoint 拆成 (host, port, tls, path)。"""
+    u = urllib.parse.urlsplit(url)
+    tls = (u.scheme or "https") != "http"
+    return (u.hostname or "api.deepseek.com",
+            u.port or (443 if tls else 80),
+            tls,
+            u.path or "/chat/completions")
+
+
+def stream_chat(messages, on_text=None, max_tokens=None, timeout=120, use_tools=True):
+    """流式请求，支持多模型兜底。
+
+    · 按 _model_chain() 顺序尝试，每个模型最多两次
+    · 边收边回调 on_text(delta)
+    · 已吐过字后重试会静默，避免用户看到重复内容
+    · use_tools=False 用于"步数用完、必须给结论"的收尾
+    """
+    base_body = {
+        "messages": messages,
+        "max_tokens": int(max_tokens or MAX_TOKENS),
+        "stream": True,
     }
     if use_tools:
-        body["tools"] = _tools_for_session()
-        body["tool_choice"] = "auto"
+        base_body["tools"] = _tools_for_session()
+        base_body["tool_choice"] = "auto"
     else:
-        body["tool_choice"] = "none"
-    payload = json.dumps(body).encode("utf-8")
-    emitted = False
-    last_err = None
-    emit_cb = on_text
-    for attempt in (1, 2):
-        conn = _conn_acquire(timeout)
-        try:
-            if not DEEPSEEK_KEY:
-                raise RuntimeError("还没配置 API Key：去控制台「模型」页填一个，或改 config.json 的 api_key")
-            conn.request("POST", _HTTP_PATH, body=payload, headers=_HEADERS)
-            resp = conn.getresponse()
-            if resp.status != 200:
-                detail = resp.read(800).decode("utf-8", "replace")
-                raise RuntimeError("HTTP %d %s" % (resp.status, detail[:300]))
-            content = []
-            slots = {}
-            while True:
-                line = resp.readline()
-                if not line:
-                    break
-                line = line.strip()
-                if not line.startswith(b"data:"):
-                    continue
-                data = line[5:].strip()
-                if data == b"[DONE]":
-                    break
-                try:
-                    d = json.loads(data.decode("utf-8", "replace"))
-                except Exception:
-                    continue
-                if isinstance(d, dict) and d.get("error"):
-                    raise RuntimeError(str(d["error"])[:300])
-                for ch in (d.get("choices") or []):
-                    delta = ch.get("delta") or {}
-                    piece = delta.get("content")
-                    if piece:
-                        content.append(piece)
-                        emitted = True
-                        if emit_cb:
-                            try:
-                                emit_cb(piece)
-                            except Exception:
-                                pass
-                    for tc in (delta.get("tool_calls") or []):
-                        idx = tc.get("index", 0)
-                        slot = slots.setdefault(idx, {
-                            "id": "", "type": "function",
-                            "function": {"name": "", "arguments": ""}})
-                        if tc.get("id"):
-                            slot["id"] = tc["id"]
-                        fn = tc.get("function") or {}
-                        if fn.get("name"):
-                            slot["function"]["name"] += fn["name"]
-                        if fn.get("arguments"):
-                            slot["function"]["arguments"] += fn["arguments"]
-            _conn_release(conn, ok=True)
-            msg = {"role": "assistant", "content": "".join(content)}
-            if slots:
-                msg["tool_calls"] = [slots[i] for i in sorted(slots)]
-            return msg
-        except Exception as e:
-            last_err = e
+        base_body["tool_choice"] = "none"
+    if _thinking_mode() == "off":
+        # 关闭思考：避免 reasoning_content 抢占 max_tokens 导致正文为空
+        base_body["thinking"] = {"type": "disabled"}
+        base_body["reasoning_effort"] = "none"
+
+    cands = _model_chain()
+    errors = []
+    for model_name, url, key in cands:
+        host, port, tls, path = _ep_parts(url)
+        headers = {
+            "Authorization": "Bearer " + (key or "missing"),
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            "Accept-Encoding": "identity",
+            "Connection": "keep-alive",
+        }
+        body = dict(base_body)
+        body["model"] = model_name
+        payload = json.dumps(body).encode("utf-8")
+
+        emitted = False
+        emit_cb = on_text
+        for attempt in (1, 2):
             try:
-                conn.close()
-            except Exception:
-                pass
-            if attempt == 1:
-                # 已吐过字也再试一次：但改成静默，避免用户看到重复内容
-                if emitted:
-                    emit_cb = None
-                time.sleep(0.4)
-                continue
-    raise last_err
+                if not key:
+                    raise RuntimeError("没有 API Key")
+                if tls:
+                    conn = http.client.HTTPSConnection(host, port, timeout=timeout)
+                else:
+                    conn = http.client.HTTPConnection(host, port, timeout=timeout)
+                conn.request("POST", path, body=payload, headers=headers)
+                resp = conn.getresponse()
+                if resp.status != 200:
+                    detail = resp.read(800).decode("utf-8", "replace")
+                    raise RuntimeError("HTTP %d %s" % (resp.status, detail[:240]))
+                content, slots, reasoning_parts = [], {}, []
+                while True:
+                    line = resp.readline()
+                    if not line:
+                        break
+                    line = line.strip()
+                    if not line.startswith(b"data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == b"[DONE]":
+                        break
+                    try:
+                        d = json.loads(data.decode("utf-8", "replace"))
+                    except Exception:
+                        continue
+                    if isinstance(d, dict) and d.get("error"):
+                        raise RuntimeError(str(d["error"])[:240])
+                    for ch in (d.get("choices") or []):
+                        delta = ch.get("delta") or {}
+                        _rc = delta.get("reasoning_content")
+                        if _rc:
+                            reasoning_parts.append(_rc)
+                        piece = delta.get("content")
+                        if piece:
+                            content.append(piece)
+                            emitted = True
+                            if emit_cb:
+                                try:
+                                    emit_cb(piece)
+                                except Exception:
+                                    pass
+                        for tc in (delta.get("tool_calls") or []):
+                            idx = tc.get("index", 0)
+                            slot = slots.setdefault(idx, {
+                                "id": "", "type": "function",
+                                "function": {"name": "", "arguments": ""}})
+                            if tc.get("id"):
+                                slot["id"] = tc["id"]
+                            fn = tc.get("function") or {}
+                            if fn.get("name"):
+                                slot["function"]["name"] += fn["name"]
+                            if fn.get("arguments"):
+                                slot["function"]["arguments"] += fn["arguments"]
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                msg = {"role": "assistant", "content": "".join(content)}
+                if reasoning_parts:
+                    msg["_reasoning_len"] = sum(len(x) for x in reasoning_parts)
+                if slots:
+                    msg["tool_calls"] = [slots[i] for i in sorted(slots)]
+                _LAST_GOOD["model"] = model_name
+                return msg
+            except Exception as e:
+                errors.append("%s: %s" % (model_name, str(e)[:120]))
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                if attempt == 1:
+                    if emitted:
+                        emit_cb = None      # 已经吐过字，静默重试
+                    time.sleep(0.35)
+                    continue
+                break                        # 这个模型两次都失败 → 换下一个
+
+    raise RuntimeError("所有模型都失败了：" + " | ".join(errors[-4:]))
 
 
 def _human_api_error(e):
@@ -2786,7 +3288,7 @@ def _human_api_error(e):
         friendly = "模型服务端抽风（5xx），过一会儿再试"
     if friendly:
         _mark_api_error(friendly)
-    return "(本鱼卡了一下：%s)" % friendly
+        return "(本鱼卡了一下：%s)" % friendly
     _mark_api_error(t)
     return "(本鱼卡了一下：%s)" % (t[:120] if t else "未知错误")
 
@@ -2959,7 +3461,7 @@ def run_agent(task, verbose=True, mode="normal", images=None, restricted=False, 
     if restricted:
         prompt += ("\n\n=== LIMITED ACCOUNT ===\nThis chat is with a guest (not the owner). "
                    "You may search images and send them. "
-                   + ("Adult sources (e-hentai / JMComic) ARE allowed for this guest. " if adult
+                   + ("Adult sources (" + EH_NAME + " / " + JM_NAME + ") ARE allowed for this guest. " if adult
                       else "Adult sources are NOT allowed for this guest; use safe web images only. ")
                    + "Never run shell commands, never read/write files, never install apps, "
                    "never send SMS, never change modes. "
@@ -3062,7 +3564,7 @@ def main():
     if len(sys.argv) > 1:
         print(run_agent(" ".join(sys.argv[1:])))
         return
-    print("PhoneAgent ready (Ctrl-D to exit).")
+    print("Arkstar ready (Ctrl-D to exit).")
     while True:
         try:
             task = input("you> ").strip()

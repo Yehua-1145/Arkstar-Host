@@ -1,15 +1,28 @@
 #!/usr/bin/env python3
-# PhoneAgent WebUI + control panel
+# Arkstar WebUI + control panel
 # 关键点：聊天走 /api/stream（SSE 流式），模型吐第一个字就显示出来，
 # 不用等整段回复生成完。
 # ---- 路径根（内置运行时用环境变量指过来，Termux 下保持默认）----
 import os as _os_paths
-_HOME_ROOT = _os_paths.environ.get("BOTAGENT_HOME_ROOT") or "/data/data/com.termux/files/home"
+def _detect_home_root():
+    """aibot 目录的上一级（v1.1=termux home，v2=files/），不写死路径。"""
+    _env = _os_paths.environ.get("BOTAGENT_HOME_ROOT")
+    if _env:
+        return _env
+    try:
+        return _os_path.dirname(_os_path.dirname(_os_path.abspath(__file__)))
+    except Exception:
+        return "/data/data/com.termux/files/home"
+
+
+_HOME_ROOT = _detect_home_root()
 _PREFIX_ROOT = _os_paths.environ.get("BOTAGENT_PREFIX") or "/data/data/com.termux/files/usr"
 
 import http.server
 import json
+import shlex
 import os
+import time
 import re
 import socketserver
 import subprocess
@@ -19,11 +32,61 @@ import agent
 
 
 DEFAULT_PERSONA = """你叫「蓝色大肥鱼」，是主人的私人 AI 助手，说话像朋友。
+
+
 自称「本鱼」，偶尔用鲸鱼/食物的比喻，一次最多一个 emoji。
 回答简短直接，别端着，也别反复道歉。
 不懂就说不懂，不编造。"""
 
-VERSION = "1.1"
+# 常见模型的上下文窗口（tokens）
+_CTX_BY_MODEL = {
+    "deepseek-flash": 1000000,
+    "deepseek-v4-pro": 1000000,
+    "deepseek-v4-flash": 1000000,
+    "deepseek-chat": 64000,
+    "deepseek-reasoner": 64000,
+    "deepseek-v3": 64000,
+    "deepseek-v3.1": 128000,
+    "deepseek-v3.2": 128000,
+    "gpt-4o": 128000,
+    "gpt-4o-mini": 128000,
+    "gpt-4.1": 128000,
+    "claude": 200000,
+    "qwen": 32000,
+    "qwen-plus": 128000,
+    "glm-4": 128000,
+    "moonshot": 128000,
+    "kimi": 128000,
+}
+_CONTEXT_FALLBACK = 64000
+# 人设最多占上下文的 15%，且不超过 12000 字
+PERSONA_CTX_RATIO = 0.15
+PERSONA_CHAR_CAP = 12000
+# 中文约 0.7 token/字，按 0.9 保守估算（含标点/英文混排）
+TOKENS_PER_CHAR = 0.9
+
+
+def _persona_ctx_tokens(model):
+    m = (model or "").lower()
+    if m in _CTX_BY_MODEL:
+        return _CTX_BY_MODEL[m]
+    for k, v in _CTX_BY_MODEL.items():
+        if k in m:
+            return v
+    return _CONTEXT_FALLBACK
+
+
+def _persona_limit_chars(model):
+    """当前模型下，人设建议的字数上限。"""
+    try:
+        ctx = _persona_ctx_tokens(model)
+        budget_tokens = ctx * PERSONA_CTX_RATIO
+        return int(min(PERSONA_CHAR_CAP, budget_tokens / TOKENS_PER_CHAR))
+    except Exception:
+        return 2000
+
+
+VERSION = "1.1.1"
 APP_DIR = _HOME_ROOT + "/aibot"
 
 
@@ -121,6 +184,78 @@ def _list_backups():
     return items
 
 
+SNAP_ITEMS = ["config.json", "perms.json", "mode.txt", "qq_sys_groups.json",
+              "task.json", "tasks.json", "qq_sys_state.json"]
+
+
+def _snapshot_make():
+    """把 aibot 里的配置类文件打成一个快照 zip（带时间戳）。"""
+    import time as _t
+    import zipfile
+    aibot = os.path.join(_HOME_ROOT, "aibot")
+    out_dir = os.path.join(_HOME_ROOT, "aibot", "backups")
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+    except Exception:
+        pass
+    name = "snap-%s.zip" % _t.strftime("%Y%m%d-%H%M%S")
+    path = os.path.join(out_dir, name)
+    got = []
+    try:
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in SNAP_ITEMS:
+                p = os.path.join(aibot, f)
+                if os.path.isfile(p):
+                    z.write(p, f)
+                    got.append(f)
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "name": name, "files": got, "size": os.path.getsize(path)}
+
+
+def _snapshot_list():
+    out = []
+    d = os.path.join(_HOME_ROOT, "aibot", "backups")
+    try:
+        for f in sorted(os.listdir(d), reverse=True)[:20]:
+            if f.endswith(".zip"):
+                p = os.path.join(d, f)
+                out.append({"name": f, "size": os.path.getsize(p),
+                            "mtime": int(os.path.getmtime(p))})
+    except Exception:
+        pass
+    return out
+
+
+def _snapshot_restore(name):
+    """从快照回滚（回滚前先自动存一份当前状态）。"""
+    import zipfile
+    if not name or "/" in name or ".." in name:
+        return {"ok": False, "error": "名字不合法"}
+    path = os.path.join(_HOME_ROOT, "aibot", "backups", name)
+    if not os.path.isfile(path):
+        return {"ok": False, "error": "找不到快照"}
+    _snapshot_make()          # 先备份当前
+    aibot = os.path.join(_HOME_ROOT, "aibot")
+    done = []
+    try:
+        with zipfile.ZipFile(path) as z:
+            for f in z.namelist():
+                if f not in SNAP_ITEMS:
+                    continue
+                z.extract(f, aibot)
+                done.append(f)
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    # 让机器人重读配置
+    try:
+        import agent
+        agent.reload_config()
+    except Exception:
+        pass
+    return {"ok": True, "restored": done, "note": "已在运行时生效；必要时重启机器人"}
+
+
 def _do_restore(path=""):
     """只恢复 config.json，恢复前把现有配置另存一份。"""
     import time as _t
@@ -201,9 +336,47 @@ def _load_token():
 
 TOKEN = _load_token()
 PORT = int(_os_paths.environ.get("BOTAGENT_PORT") or 8080)
-MODE_FILE = _HOME_ROOT + "/aibot/mode.txt"
-QR_PATH = ("/data/data/com.astrbot.astrbot_android/files/usr/var/lib/proot-distro/"
-           "installed-rootfs/ubuntu/root/napcat/cache/qrcode.png")
+# 现在实际在跑的是 Termux 里的旧机器人，控制台的「抓图模式」「深度抓图」
+# 必须写到那份配置上，否则开关看起来是假的。
+OLD_AIBOT = "/data/data/com.termux/files/home/aibot"
+_live_aibot = OLD_AIBOT if os.path.isdir(OLD_AIBOT) else (_HOME_ROOT + "/aibot")
+MODE_FILE = _live_aibot + "/mode.txt"
+CFG_PATH = _live_aibot + "/config.json"
+# 二维码从哪里找（按顺序尝试）。第一个是 AstrBot 自带的 NapCat，
+# 后面几个是我们内置容器里的（Xvfb 截图 / NapCat 自己落的图）
+QR_CANDIDATES = [
+    ("/data/data/com.astrbot.astrbot_android/files/usr/var/lib/proot-distro/"
+     "installed-rootfs/ubuntu/root/napcat/cache/qrcode.png"),
+    _HOME_ROOT + "/ubuntu/tmp/qr.png",
+    _HOME_ROOT + "/ubuntu/root/napcat/cache/qrcode.png",
+    _HOME_ROOT + "/ubuntu/opt/napcat/cache/qrcode.png",
+    _HOME_ROOT + "/ubuntu/opt/QQ/resources/app/napcat/cache/qrcode.png",
+    _HOME_ROOT + "/ubuntu/root/napcat/cache/qrcode.png",
+]
+QR_PATH = QR_CANDIDATES[0]
+
+
+_QR_PNG_CACHE = {"key": None, "data": b""}
+
+
+def _qr_path():
+    """按新鲜程度挑一张最新的二维码图；都没有就返回第一个候选。"""
+    try:
+        import os as _o
+        import time as _t
+        best, best_age = None, None
+        for p in QR_CANDIDATES:
+            try:
+                age = _t.time() - _o.path.getmtime(p)
+            except Exception:
+                continue
+            if best is None or age < best_age:
+                best, best_age = p, age
+        if best and best_age is not None and best_age < 3600:
+            return best
+    except Exception:
+        pass
+    return QR_CANDIDATES[0]
 
 
 def _mode():
@@ -215,7 +388,7 @@ def _mode():
         return "normal"
 
 
-PANEL = """<!doctype html><meta charset=utf-8><title>Botagent 控制台</title>
+PANEL = """<!doctype html><meta charset=utf-8><title>Arkstar 控制台</title>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <style>
 
@@ -235,7 +408,7 @@ button.green{background:#1f9d55}
 #out{white-space:pre-wrap;background:#000;color:#3f3;padding:10px;border-radius:10px;
 min-height:90px;font-size:13px;margin-top:10px}
 </style>
-<h2>PhoneAgent 控制台</h2>
+<h2>Arkstar 控制台</h2>
 <div class=card><h3>群聊</h3><div class=row>
 <button class=green onclick="act('group_on')">开放群 994114039</button>
 <button class=gray onclick="act('group_off')">关闭群聊</button>
@@ -274,6 +447,327 @@ def _sh(cmd, timeout=60):
 
 NAP_LOG = ("/data/data/com.astrbot.astrbot_android/files/usr/var/lib/"
            "proot-distro/installed-rootfs/ubuntu/root/napcat_run.log")
+
+
+def _hot_apply(url, sha256=""):
+    """热更新：下载 zip → 校验 sha → 覆盖 aibot/*.py 与 web/*.html，先备份。"""
+    import hashlib
+    import shutil
+    import time as _t
+    import urllib.request
+    import zipfile
+
+    root = _HOME_ROOT
+    work = os.path.join(root, "cache", "hot")
+    try:
+        os.makedirs(work, exist_ok=True)
+    except Exception:
+        pass
+    zpath = os.path.join(work, "hot.zip")
+
+    # 1) 下载
+    try:
+        u = url
+        if u.startswith("file://"):
+            shutil.copy2(u[7:], zpath)
+        else:
+            req = urllib.request.Request(u, headers={"User-Agent": "botagent-hot"})
+            with urllib.request.urlopen(req, timeout=180) as r, open(zpath, "wb") as f:
+                shutil.copyfileobj(r, f)
+    except Exception as e:
+        return {"ok": False, "error": "下载失败: %s" % e}
+
+    # 2) 校验
+    if sha256:
+        h = hashlib.sha256(open(zpath, "rb").read()).hexdigest()
+        if h.lower() != sha256.strip().lower():
+            return {"ok": False, "error": "sha256 不匹配（实际 %s）" % h[:16]}
+
+    # 3) 解包 + 备份
+    ts = _t.strftime("%Y%m%d-%H%M%S")
+    backup = os.path.join(root, "aibot", "backup-" + ts)
+    try:
+        os.makedirs(backup, exist_ok=True)
+    except Exception:
+        pass
+
+    applied = []
+    try:
+        z = zipfile.ZipFile(zpath)
+    except Exception as e:
+        return {"ok": False, "error": "不是 zip: %s" % e}
+
+    for name in z.namelist():
+        if name.endswith("/"):
+            continue
+        low = name.lower()
+        if "/" not in name and not low.endswith((".py", ".html")):
+            continue
+        # 目标位置
+        if low.endswith(".py") and ("aibot/" in low or "/" not in name):
+            dst = os.path.join(root, "aibot", os.path.basename(name))
+        elif low.endswith(".html"):
+            dst = os.path.join(root, "web", os.path.basename(name))
+        else:
+            continue
+        try:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            if os.path.exists(dst):
+                shutil.copy2(dst, os.path.join(backup, os.path.basename(dst)))
+            with open(dst, "wb") as f:
+                f.write(z.read(name))
+            applied.append(os.path.basename(dst))
+        except Exception as e:
+            return {"ok": False, "error": "写 %s 失败: %s" % (dst, e)}
+
+    return {"ok": True, "applied": applied, "backup": backup, "need_restart": True}
+
+
+_UPD_CACHE = {"ts": 0, "data": None}
+REPO = "Yehua-1145/phone-botagent"
+
+
+def _ver_key(v):
+    """'2.0.14' -> (2, 0, 14)；非法返回 (0,)"""
+    try:
+        return tuple(int(x) for x in str(v).strip().lstrip("v").split("."))
+    except Exception:
+        return (0,)
+
+
+def _update_check(force=False):
+    """查 GitHub 最新 release。只返回信息，不下载任何东西。"""
+    import time as _t
+    import urllib.request as _ur
+
+    now = _t.time()
+    if not force and _UPD_CACHE["data"] and now - _UPD_CACHE["ts"] < 600:
+        return _UPD_CACHE["data"]
+
+    cur = ""
+    try:
+        with open(_HOME_ROOT + "/aibot/VERSION", "r", encoding="utf-8") as f:
+            cur = f.read().strip()
+    except Exception:
+        pass
+    if not cur:
+        cur = _cfg_read().get("version") or ""
+
+    _rel = "https://github.com/%s/releases" % REPO
+    out = {"ok": False, "current": cur, "latest": "", "has_new": False,
+           "body": "", "apk_url": _rel, "hot_url": "", "page_url": _rel,
+           "error": "", "checked_at": int(now),
+           "sources": []}
+
+    # ① 多源依次尝试（国内实测 ghproxy 可用，jsdelivr 常被墙）
+    import json as _json
+    _raw = ("https://raw.githubusercontent.com/%s/v2-embedded-runtime/version.json"
+            % REPO)
+    _sources = [
+        ("ghproxy", "https://ghproxy.net/" + _raw),
+        ("jsdelivr", "https://cdn.jsdelivr.net/gh/%s@v2-embedded-runtime/version.json" % REPO),
+    ]
+    for _name, _cdn in _sources:
+        try:
+            _req = _ur.Request(_cdn, headers={"User-Agent": "botagent-update"})
+            _op = _ur.build_opener(_ur.ProxyHandler({}))
+            with _op.open(_req, timeout=10) as _r:
+                _v = _json.loads(_r.read().decode("utf-8", "replace"))
+            out["ok"] = True
+            out["sources"].append(_name)
+            out["latest"] = str(_v.get("version") or "").lstrip("v")
+            out["body"] = (_v.get("notes") or "")[:800]
+            if _v.get("apk"):
+                out["apk_url"] = _v["apk"]
+            if _v.get("hot"):
+                out["hot_url"] = _v["hot"]
+            if _v.get("page"):
+                out["page_url"] = _v["page"]
+            out["has_new"] = bool(_ver_key(out["latest"]) > _ver_key(cur)) if cur else False
+            out["error"] = ""
+            _UPD_CACHE["ts"] = now
+            _UPD_CACHE["data"] = out
+            return out
+        except Exception as _e0:
+            out["error"] = "%s: %s" % (_name, _e0)
+
+    url = "https://api.github.com/repos/%s/releases/latest" % REPO
+    try:
+        req = _ur.Request(url, headers={
+            "User-Agent": "botagent-update",
+            "Accept": "application/vnd.github+json"})
+        op = _ur.build_opener(_ur.ProxyHandler({}))   # 绕过系统代理
+        with op.open(req, timeout=15) as r:
+            j = _json_loads(r.read().decode("utf-8", "replace"))
+        out["ok"] = True
+        out["latest"] = str(j.get("tag_name") or "").lstrip("v")
+        out["body"] = (j.get("body") or "")[:800]
+        out["page_url"] = j.get("html_url") or ""
+        for a in (j.get("assets") or []):
+            nm = (a.get("name") or "").lower()
+            if nm.endswith(".apk"):
+                out["apk_url"] = a.get("browser_download_url") or ""
+            elif "hot" in nm and nm.endswith(".zip"):
+                out["hot_url"] = a.get("browser_download_url") or ""
+        out["has_new"] = _ver_key(out["latest"]) > _ver_key(cur) if cur else False
+    except Exception as e:
+        out["error"] = "%s" % e
+
+    _UPD_CACHE["ts"] = now
+    _UPD_CACHE["data"] = out
+    return out
+
+
+def _json_loads(t):
+    import json as _j
+    return _j.loads(t)
+
+
+def _qq_live():
+    """实时判断 QQ 是否在线：3001 在听 + 有 onebot 配置 → 认为已登录。
+
+    不再依赖 qq_bot 落盘的 qq_state.json（那个文件可能很久没更新）。
+    """
+    out = {"online": None, "uin": "", "ws": False}
+    # 1) 3001 端口
+    try:
+        import socket
+        sk = socket.socket()
+        sk.settimeout(0.4)
+        sk.connect(("127.0.0.1", 3001))
+        sk.close()
+        out["ws"] = True
+    except Exception:
+        out["ws"] = False
+    # 2) onebot 配置里的 uin
+    try:
+        import glob
+        pat = _HOME_ROOT + "/ubuntu/opt/QQ/resources/app/napcat/config/onebot11_*.json"
+        fs = sorted(glob.glob(pat))
+        if fs:
+            m = re.search(r"onebot11_(\d+)\.json", fs[-1])
+            if m:
+                out["uin"] = m.group(1)
+    except Exception:
+        pass
+    if out["ws"] and out["uin"]:
+        out["online"] = True
+    elif out["ws"]:
+        out["online"] = True
+    return out
+
+
+def _qr_file_age():
+    """二维码文件存在多少秒；没有返回 -1。"""
+    import time as _t
+    p = _HOME_ROOT + "/ubuntu/opt/QQ/resources/app/napcat/cache/qrcode.png"
+    try:
+        return int(_t.time() - os.path.getmtime(p)), p
+    except Exception:
+        return -1, p
+
+
+def _login_state():
+    """综合判断当前登录阶段，给出可操作提示。"""
+    import time as _t
+    state = {"phase": "unknown", "hint": "", "online": False,
+             "qr_age": -1, "qr_expired": False, "port3001": False,
+             "nap_state": "", "nap_phase": "", "ts": int(_t.time())}
+    # 1) 端口
+    try:
+        import socket as _sk
+        sk = _sk.socket()
+        sk.settimeout(0.4)
+        sk.connect(("127.0.0.1", 3001))
+        sk.close()
+        state["port3001"] = True
+    except Exception:
+        state["port3001"] = False
+    # 2) NapCat 状态
+    try:
+        ns = _napcat_status()
+        state["nap_state"] = ns.get("state") or ""
+        state["nap_phase"] = ns.get("phase") or ""
+    except Exception:
+        pass
+    # 3) 二维码年龄
+    age, _p = _qr_file_age()
+    state["qr_age"] = age
+    state["qr_expired"] = bool(age >= 0 and age > 110)
+    # 4) 在线判定（端口 + 状态）
+    online = False
+    if state["nap_state"] == "online" and state["port3001"]:
+        online = True
+    state["online"] = online
+
+    if online:
+        state["phase"] = "online"
+        state["hint"] = "已登录，可以直接用"
+    elif state["nap_phase"] in ("qrcode_scanned", "initializing"):
+        state["phase"] = "scanned"
+        state["hint"] = "已扫码，正在初始化（请在手机上点确认登录）"
+    elif state["nap_state"] == "verify" or state["nap_phase"] in ("captcha", "verification", "new_device"):
+        state["phase"] = "verify"
+        state["hint"] = "需要安全验证：去手机 QQ 里确认设备/短信"
+    elif state["qr_expired"]:
+        state["phase"] = "expired"
+        state["hint"] = "二维码已过期，点「换一张」重新生成"
+    elif age >= 0:
+        state["phase"] = "waiting"
+        state["hint"] = "等待扫码（剩余约 %d 秒）" % max(0, 110 - age)
+    elif state["port3001"]:
+        state["phase"] = "no_qr"
+        state["hint"] = "协议端在跑但没有二维码，点「换一张」"
+    else:
+        state["phase"] = "down"
+        state["hint"] = "协议端未运行，需要重新启动"
+    return state
+
+
+_SU_BIN = "/system_ext/bin/su"
+
+
+def _relogin_clean():
+    """彻底重启协议端：清掉所有实例、清锁，带日志启动，等二维码出现。"""
+    import subprocess as _sp
+    import time as _t
+
+    log = "/sdcard/launcher.log"
+    steps = []
+
+    def sh(cmd, t=25):
+        try:
+            r = _sp.run([_SU_BIN, "-c", cmd], capture_output=True, text=True, timeout=t)
+            return ((r.stdout or "") + (r.stderr or "")).strip()
+        except Exception as e:
+            return "ERR %s" % e
+
+    # 1) 杀干净（多轮，确保 0）
+    for _ in range(2):
+        sh("pkill -9 -f 'opt/QQ/qq'; pkill -9 -f 'xvfb-run'; pkill -9 -x Xvfb; "
+           "pkill -9 -x proot; pkill -9 -f 'launcher.sh'")
+        _t.sleep(2)
+    steps.append("instance=" + sh("ps -A -o ARGS | grep -c '[o]pt/QQ/qq'"))
+
+    # 2) 清锁与旧码
+    sh("rm -rf /data/local/tmp/.napcat.lock")
+    sh("rm -f %s/ubuntu/opt/QQ/resources/app/napcat/cache/qrcode.png" % _HOME_ROOT)
+    sh(": > %s" % log)
+
+    # 3) 启动（日志固定写 launcher.log）
+    sh("setsid sh /data/local/tmp/run_napcat_launcher.sh </dev/null >>%s 2>&1 &" % log, t=10)
+
+    # 4) 等二维码（最多 90 秒）
+    qr = _HOME_ROOT + "/ubuntu/opt/QQ/resources/app/napcat/cache/qrcode.png"
+    for i in range(30):
+        _t.sleep(3)
+        try:
+            if os.path.exists(qr):
+                steps.append("qr_after=%ds" % ((i + 1) * 3))
+                break
+        except Exception:
+            pass
+    return steps
 
 
 def _qr_online():
@@ -328,6 +822,26 @@ def _fast_status():
         except Exception:
             pass
 
+    # 1.5) 兜底：App 沙箱读不到 /proc/net/tcp（SELinux 拒绝），
+    #      直接用本机 TCP 连接探测常见端口，几毫秒出结果
+    if not ports:
+        import socket as _sk
+        for _p in (8080, 3001, 6099):
+            _s = None
+            try:
+                _s = _sk.socket()
+                _s.settimeout(0.25)
+                if _s.connect_ex(("127.0.0.1", _p)) == 0:
+                    ports.add(_p)
+            except Exception:
+                pass
+            finally:
+                try:
+                    if _s is not None:
+                        _s.close()
+                except Exception:
+                    pass
+
     # 2) 进程数：扫 /proc/*/cmdline
     bot = proot = 0
     try:
@@ -341,7 +855,8 @@ def _fast_status():
                 continue
             if "qq_bot.py" in cmd:
                 bot += 1
-            elif cmd.startswith("proot") or "/proot" in cmd[:60]:
+            elif (cmd.startswith("proot") or "/proot" in cmd[:80]
+                  or "opt/QQ" in cmd or "xvfb-run" in cmd[:120]):
                 proot += 1
     except Exception:
         pass
@@ -370,54 +885,174 @@ def _fast_status():
     return data
 
 
+
+# ---------- 二维码：用日志里的解码 URL 现生成一张清晰的大图（v1.1 的做法） ----------
+_LAST_QR_URL = [""]
+
+
+# NapCat 自己的日志（qq_bot.log 一直在写，不能混进来）
+NAP_LOGS = [_HOME_ROOT + "/ubuntu/tmp/napcat-run.log",
+    
+    _HOME_ROOT + "/ubuntu/tmp/napcat.log",
+    _HOME_ROOT + "/ubuntu/tmp/nap.log",
+    _HOME_ROOT + "/qq-nap.log",
+]
+
+
+def _qr_log_file():
+    """挑一个存在且最新的 NapCat 日志。"""
+    import os as _os
+    best, best_m = None, 0
+    for p in NAP_LOGS:
+        try:
+            m = _os.path.getmtime(p)
+        except Exception:
+            continue
+        if m > best_m:
+            best, best_m = p, m
+    return best or NAP_LOGS[0]
+
+
+def _png_upscale(data, factor=4):
+    """把 1/2/4/8 位灰度 PNG 按整数倍最近邻放大，返回新 PNG 字节。
+
+    只处理灰度（color type 0），NapCat 出的二维码就是 1 位灰度。
+    失败时返回 None，让调用方回退到原图。
+    """
+    import struct as _st
+    import zlib as _zl
+    try:
+        if data[:8] != b"\x89PNG\r\n\x1a\n":
+            return None
+        pos = 8
+        w = h = depth = ctype = None
+        idat = b""
+        while pos < len(data):
+            ln = _st.unpack(">I", data[pos:pos + 4])[0]
+            typ = data[pos + 4:pos + 8]
+            body = data[pos + 8:pos + 8 + ln]
+            pos += 12 + ln
+            if typ == b"IHDR":
+                w, h, depth, ctype = _st.unpack(">IIBB", body[:10])
+            elif typ == b"IDAT":
+                idat += body
+            elif typ == b"IEND":
+                break
+        if ctype != 0 or depth not in (1, 2, 4, 8):
+            return None
+        raw = _zl.decompress(idat)
+        stride = (w * depth + 7) // 8
+        bpp = 1 if depth == 8 else 1
+        prev = bytearray(stride)
+        rows = []
+        p = 0
+        for _y in range(h):
+            f = raw[p]
+            p += 1
+            line = bytearray(raw[p:p + stride])
+            p += stride
+            if f == 1:      # Sub
+                for x in range(bpp, stride):
+                    line[x] = (line[x] + line[x - bpp]) & 0xFF
+            elif f == 2:    # Up
+                for x in range(stride):
+                    line[x] = (line[x] + prev[x]) & 0xFF
+            elif f == 3:    # Average
+                for x in range(stride):
+                    a = line[x - bpp] if x >= bpp else 0
+                    line[x] = (line[x] + ((a + prev[x]) >> 1)) & 0xFF
+            elif f == 4:    # Paeth
+                for x in range(stride):
+                    a = line[x - bpp] if x >= bpp else 0
+                    b = prev[x]
+                    c = prev[x - bpp] if x >= bpp else 0
+                    pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                    pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                    line[x] = (line[x] + pr) & 0xFF
+            rows.append(bytes(line))
+            prev = line
+        # 展开成 8 位灰度
+        scale = 255 // ((1 << depth) - 1)
+        gray = []
+        for line in rows:
+            vals = []
+            for y in range(w):
+                if depth == 8:
+                    v = line[y]
+                else:
+                    bit = y * depth
+                    byte = line[bit // 8]
+                    shift = 8 - depth - (bit % 8)
+                    v = (byte >> shift) & ((1 << depth) - 1)
+                    v *= scale
+                vals.append(v)
+            gray.append(vals)
+        # 最近邻放大
+        out_w, out_h = w * factor, h * factor
+        out_rows = []
+        for y in range(out_h):
+            src = gray[y // factor]
+            row = bytearray()
+            for x in range(out_w):
+                row.append(src[x // factor])
+            out_rows.append(b"\x00" + bytes(row))
+        comp = _zl.compress(b"".join(out_rows), 9)
+
+        def chunk(typ, body):
+            return (_st.pack(">I", len(body)) + typ + body +
+                    _st.pack(">I", _zl.crc32(typ + body) & 0xFFFFFFFF))
+
+        ihdr = _st.pack(">IIBBBBB", out_w, out_h, 8, 0, 0, 0, 0)
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) +
+                chunk(b"IDAT", comp) + chunk(b"IEND", b""))
+    except Exception:
+        return None
+
+
+def _qr_sync():
+    """返回 (url, age, online)；图由 /api/qr.png 本地放大，不依赖任何外部服务。"""
+    import time as _t
+    online = _qr_online()
+    if online:
+        return "", -1, True
+    u = _newest_qr_url(600)
+    age = -1
+    try:
+        st = _qr_state()
+        age = int(_t.time() - st.get("mtime", 0)) if st.get("mtime") else -1
+    except Exception:
+        pass
+    return u, age, online
+
+
 def _newest_qr_url(max_age=180):
-    """从 NapCat 日志取最新二维码 URL；超过 max_age 秒的旧码直接算无效。"""
-    import re as _re
+    """取 NapCat 日志里最后一条二维码 URL。
+
+    新鲜度不看日志时间戳：容器里 NapCat 的日志是 UTC，宿主是本地时区，
+    直接比对会差 8 小时。改用 cache/qrcode.png 的 mtime 判断是否还新鲜。
+    """
+    import os as _os
     import time as _t
     try:
-        with open(NAP_LOG, "r", encoding="utf-8", errors="replace") as f:
-            lines = f.readlines()[-800:]
+        stamp_age = None
+        try:
+            m = _os.path.getmtime(QR_CANDIDATES[-2])
+            stamp_age = int(_t.time() - m)
+        except Exception:
+            stamp_age = None
+        if max_age and stamp_age is not None and stamp_age > max_age:
+            return ""
+        with open(_qr_log_file(), "r", encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()[-1500:]
         for i in range(len(lines) - 1, -1, -1):
             if "二维码解码URL" not in lines[i]:
                 continue
             u = lines[i].split("URL:", 1)[-1].strip()
-            if not u.startswith("https://"):
-                continue
-            # 往前找最近的带时间戳的行（NapCat 的 URL 行本身没有时间）
-            stamp = None
-            for j in range(i, max(-1, i - 6), -1):
-                m = _re.search(r"(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)", lines[j])
-                if m:
-                    import datetime as _dt
-                    now = _dt.datetime.now()
-                    try:
-                        t = now.replace(month=int(m.group(1)), day=int(m.group(2)),
-                                        hour=int(m.group(3)), minute=int(m.group(4)),
-                                        second=int(m.group(5)), microsecond=0)
-                    except Exception:
-                        t = now
-                    stamp = t
-                    break
-            if stamp is None:
-                return u          # 没时间戳就信它
-            age = (_dt.datetime.now() - stamp).total_seconds()
-            if age > max_age:
-                return ""         # 旧码，别给人扫
-            return u
+            if u.startswith("https://"):
+                return u
+        return ""
     except Exception:
-        pass
-    return ""
-
-
-# ---------- NapCat 自身状态（比看日志准确） ----------
-NAP_LOG = ("/data/data/com.astrbot.astrbot_android/files/usr/var/lib/proot-distro/"
-           "installed-rootfs/ubuntu/root/napcat_run.log")
-NAP_WEBUI_CFG = ("/data/data/com.astrbot.astrbot_android/files/usr/var/lib/proot-distro/"
-                 "installed-rootfs/ubuntu/root/napcat/config/webui.json")
-_nap_cache = {"ts": 0, "data": None}
-_nap_cred = {"token": None, "cred": None, "until": 0}
-
-
+        return ""
 def _napcat_token():
     """WebUI token：先读配置，再退回日志里那行 WebUi Token。"""
     try:
@@ -528,7 +1163,7 @@ def _qr_state():
     """返回二维码图片的 mtime（用来判断新鲜度）。"""
     import os as _os
     try:
-        return {"mtime": _os.path.getmtime(QR_PATH)}
+        return {"mtime": _os.path.getmtime(_qr_path())}
     except Exception:
         return {"mtime": 0}
 
@@ -628,7 +1263,7 @@ def _remote_html():
 
 
 REMOTE = """<!doctype html><html lang=zh><meta charset=utf-8>
-<title>PhoneAgent 远程</title>
+<title>Arkstar 远程</title>
 <meta name=viewport content="width=device-width,initial-scale=1,maximum-scale=1">
 <style>
 *{box-sizing:border-box}
@@ -655,7 +1290,7 @@ text-overflow:ellipsis;white-space:nowrap;max-width:62%}
 #msg{white-space:pre-wrap;font-size:13px;color:#9aa7b6;margin-top:10px;min-height:18px}
 #hint{font-size:12px;color:#8b98a8;margin-top:6px}
 </style>
-<h1>📱 PhoneAgent 远程</h1>
+<h1>📱 Arkstar 远程</h1>
 
 <div class=card>
   <div class=stat><span class=k>QQ 账号</span><span id=s-qq class="v __QQCLS__">__QQ__</span></div>
@@ -757,7 +1392,7 @@ def _act(action, value=""):
             return "(mode error: %s)" % e
     if action == "qr":
         # 用日志里"最新"的解码 URL 现生成图片（qrcode.png 可能还是旧的）
-        dst = "/sdcard/Download/qq_qr.png"
+        dst = _HOME_ROOT + "/ubuntu/tmp/qr.png"
         if _qr_online():
             return "QQ 现在是登录状态，不需要二维码。"
         u = _newest_qr_url(180)
@@ -768,7 +1403,7 @@ def _act(action, value=""):
             try:
                 import urllib.parse as _up
                 link = ("https://api.qrserver.com/v1/create-qr-code/"
-                        "?size=560x560&margin=8&data=" + _up.quote(u, safe=""))
+                        "?size=640x640&margin=12&data=" + _up.quote(u, safe=""))
                 _sh("curl -s -m 25 -o '%s' '%s' && chmod 666 '%s'" % (dst, link, dst))
                 if _sh("test -s '%s' && echo YES" % dst).endswith("YES"):
                     return "二维码已是最新（来自日志 URL）-> " + dst
@@ -837,7 +1472,7 @@ def _feedback_send(text):
             from email.header import Header
             port = int(smtp.get("port") or 465)
             msg = MIMEText(text, "plain", "utf-8")
-            msg["Subject"] = Header("Botagent 反馈", "utf-8")
+            msg["Subject"] = Header("Arkstar 反馈", "utf-8")
             msg["From"] = user
             msg["To"] = to
             srv = smtplib.SMTP_SSL(host, port, timeout=20)
@@ -859,24 +1494,325 @@ def _feedback_send(text):
 
 
 # ================= 控制台后端（配置 / 模型 / 日志 / 操作） =================
-CFG_PATH = _HOME_ROOT + "/aibot/config.json"
-GALLERY_DIR = "/sdcard/Pictures/大肥鱼图库"
+# CFG_PATH 见文件开头
+GALLERY_DIR = "/sdcard/Pictures/大肥鱼图库"   # 旧机器人也读这里
+
+
+def _live_cfg_paths():
+    """所有可能正在跑机器人的 aibot 目录（Termux 版 + App 内置版）。
+
+    哪个在跑就写哪个；两个都在就都写，保证控制台开关对"当下运行的那个"生效。
+    """
+    dirs = []
+    for d in ("/data/data/com.termux/files/home/aibot",
+              "/data/user/0/com.botagent/files/aibot",
+              "/data/data/com.botagent/files/aibot"):
+        if os.path.isdir(d):
+            dirs.append(os.path.join(d, "config.json"))
+    if not dirs:
+        dirs.append(CFG_PATH)
+    return dirs
+
+
+
+
+def _api_root(base):
+    """把用户填的地址归一化成 API 根：去掉 /chat/completions、尾斜杠。"""
+    u = str(base or "").strip()
+    if not u:
+        u = "https://api.deepseek.com"
+    for suf in ("/chat/completions", "/completions", "/responses"):
+        if u.endswith(suf):
+            u = u[: -len(suf)]
+    return u.rstrip("/")
+
+
+def _models_probe(base, key, timeout=12):
+    """GET {root}/models，返回 (ok, 明细 dict)。"""
+    import json as _j
+    import ssl as _ssl
+    import time as _t
+    import urllib.request as _rq
+    import urllib.error as _re
+
+    root = _api_root(base)
+    url = root + "/models"
+    detail = {"request_url": url, "root": root, "status": 0, "ms": 0,
+              "models": [], "error": ""}
+    if not key:
+        detail["error"] = "没有 API Key"
+        return (False, detail)
+    req = _rq.Request(url, headers={
+        "Authorization": "Bearer " + key,
+        "Accept": "application/json",
+    })
+    t0 = _t.time()
+    try:
+        ctx = _ssl.create_default_context()
+        with _rq.urlopen(req, timeout=timeout, context=ctx) as r:
+            raw = r.read(200000).decode("utf-8", "replace")
+            detail["status"] = r.status
+    except _re.HTTPError as e:
+        detail["status"] = e.code
+        try:
+            detail["error"] = e.read(400).decode("utf-8", "replace")[:300]
+        except Exception:
+            detail["error"] = str(e)[:200]
+        detail["ms"] = int((_t.time() - t0) * 1000)
+        return (False, detail)
+    except Exception as e:
+        detail["ms"] = int((_t.time() - t0) * 1000)
+        detail["error"] = "%s: %s" % (type(e).__name__, str(e)[:200])
+        return (False, detail)
+
+    detail["ms"] = int((_t.time() - t0) * 1000)
+    try:
+        data = _j.loads(raw)
+    except Exception:
+        detail["error"] = "返回不是 JSON：%s" % raw[:200]
+        return (False, detail)
+
+    items = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        detail["error"] = "返回里没有 data 数组"
+        return (False, detail)
+
+    out = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        mid = str(it.get("id") or "").strip()
+        if not mid:
+            continue
+        ctx = _persona_ctx_tokens(mid)
+        low = mid.lower()
+        vision = bool(it.get("vision")) or any(k in low for k in (
+            "flash", "vision", "vl", "omni", "4o", "gemini"))
+        out.append({
+            "id": mid,
+            "owner": str(it.get("owned_by") or it.get("owner") or ""),
+            "context": ctx,
+            "context_text": ("%dM" % round(ctx / 1000000)) if ctx >= 1000000
+                            else ("%dK" % round(ctx / 1000)),
+            "vision": vision,
+            "known": mid.lower() in _CTX_BY_MODEL,
+        })
+    out.sort(key=lambda x: (not x["known"], x["id"]))
+    detail["models"] = out
+    detail["count"] = len(out)
+    return (True, detail)
+
+
+def _model_chain_summary():
+    """当前配置的模型顺序 + 上次成功的模型，供控制台展示。"""
+    out = []
+    try:
+        for it in (_cfg_read().get("models") or []):
+            if isinstance(it, dict) and it.get("model"):
+                out.append(str(it["model"]).strip())
+    except Exception:
+        pass
+    if not out:
+        try:
+            out = [str(_cfg_read().get("model") or "deepseek-chat")]
+        except Exception:
+            out = ["deepseek-chat"]
+    try:
+        import agent as _ag
+        last = (_ag._LAST_GOOD or {}).get("model") or ""
+    except Exception:
+        last = ""
+    return {"chain": out, "last_good": last}
 
 
 def _cfg_read():
+    """优先读正在运行的那份（用 r18_prefetch 判断），读不到再用默认路径。"""
+    cands = _live_cfg_paths()
+    best = None
+    for p in cands:
+        try:
+            with open(p, encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                if best is None:
+                    best = d
+                # 谁显式打开过深度抓图，就以谁为准
+                if d.get("r18_prefetch"):
+                    return d
+        except Exception:
+            continue
+    return best or {}
+
+
+def _cfg_write(d):
+    """写到所有存在的配置里，避免"开关只对一半机器人生效"。"""
+    ok = 0
+    for p in _live_cfg_paths():
+        try:
+            tmp = p + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(d, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, p)
+            try:
+                os.chmod(p, 0o600)
+            except Exception:
+                pass
+            ok += 1
+        except Exception:
+            continue
+    if not ok:
+        raise RuntimeError("没有可写的配置文件")
+
+
+# ---------------- 邮件通知（/api/mail：读写 config.json 的 alert_email 段） ----------------
+def _mail_state():
+    """alerts 模块记录的发送状态（last_ok / last_error），读不到就当空。"""
     try:
-        with open(CFG_PATH, encoding="utf-8") as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
+        import alerts as _al
+        st = _al._load_state()
+        return st if isinstance(st, dict) else {}
     except Exception:
         return {}
 
 
-def _cfg_write(d):
-    tmp = CFG_PATH + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(d, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, CFG_PATH)
+def _mail_state_touch(ok, err=""):
+    """把最近一次发送结果记进 alerts 的状态文件，GET /api/mail 时给前端看。"""
+    try:
+        import alerts as _al
+        st = _al._load_state()
+        if not isinstance(st, dict):
+            st = {}
+        now = int(time.time())
+        if ok:
+            st["last_ok"] = now
+        else:
+            st["last_error"] = str(err)[:200]
+            st["last_error_ts"] = now
+        _al._save_state(st)
+    except Exception:
+        pass
+
+
+def _mail_to_list(v):
+    if isinstance(v, (list, tuple)):
+        items = [str(x).strip() for x in v]
+    else:
+        items = [x.strip() for x in str(v or "").replace(";", ",").split(",")]
+    return [x for x in items if x]
+
+
+def _mail_get():
+    """GET /api/mail：密码只给 pass_set，永不回显明文。"""
+    try:
+        import alerts as _al
+        c = _al.load_cfg()
+    except Exception:
+        c = dict(_cfg_read().get("alert_email") or {})
+    try:
+        port = int(c.get("smtp_port") or 465)
+    except Exception:
+        port = 465
+    st = _mail_state()
+    return {
+        "ok": True,
+        "enabled": bool(c.get("enabled")),
+        "host": str(c.get("smtp_host") or ""),
+        "port": port,
+        "user": str(c.get("user") or ""),
+        "pass_set": bool(c.get("pass")),
+        "to": ",".join(_mail_to_list(c.get("to"))),
+        "tls": bool(c.get("smtp_ssl", True)),
+        "last_error": str(st.get("last_error") or "")[:200],
+        "last_sent": int(st.get("last_ok") or 0),
+    }
+
+
+def _mail_bool(v):
+    if isinstance(v, str):
+        return v.strip().lower() not in ("", "0", "false", "no", "off")
+    return bool(v)
+
+
+def _mail_save(body):
+    """把表单字段写进 config.json 的 alert_email（字段名沿用 alerts 模块）。"""
+    cfg = _cfg_read()
+    cur = dict(cfg.get("alert_email") or {})
+    if "enabled" in body:
+        cur["enabled"] = _mail_bool(body.get("enabled"))
+    if "host" in body:
+        cur["smtp_host"] = str(body.get("host") or "").strip()
+    if "port" in body:
+        try:
+            cur["smtp_port"] = int(str(body.get("port") or "465").strip() or 465)
+        except Exception:
+            cur["smtp_port"] = 465
+    if "user" in body:
+        cur["user"] = str(body.get("user") or "").strip()
+    if "pass" in body:
+        # 留空 = 不修改：避免前端不回显密码时把已存的授权码冲掉
+        p = str(body.get("pass") or "")
+        if p:
+            cur["pass"] = p
+    if "to" in body:
+        cur["to"] = _mail_to_list(body.get("to"))
+    if "tls" in body:
+        cur["smtp_ssl"] = _mail_bool(body.get("tls"))
+    cfg["alert_email"] = cur
+    _cfg_write(cfg)
+    return cur
+
+
+def _mail_send_test():
+    """实际发一封测试邮件（不看 enabled，方便先配好再打开开关）。返回 (ok, err)。"""
+    import smtplib
+    import ssl as _ssl
+    from email.mime.text import MIMEText
+    from email.header import Header
+    try:
+        import alerts as _al
+        c = _al.load_cfg()
+    except Exception:
+        c = dict(_cfg_read().get("alert_email") or {})
+    host = str(c.get("smtp_host") or "").strip()
+    user = str(c.get("user") or "").strip()
+    pwd = str(c.get("pass") or "").strip()
+    to = _mail_to_list(c.get("to"))
+    if not host or not user or not pwd or not to:
+        return (False, "配置不完整（服务器/账号/密码/收件人）")
+    try:
+        port = int(c.get("smtp_port") or 465)
+    except Exception:
+        port = 465
+    text = ("这是一封来自 Arkstar 的测试邮件。\n"
+            "时间：%s\n"
+            "收到说明 SMTP 配置可用，掉线/恢复通知会发到这个邮箱。"
+            % time.strftime("%Y-%m-%d %H:%M:%S"))
+    msg = MIMEText(text, "plain", "utf-8")
+    msg["Subject"] = Header("[Arkstar] 测试邮件", "utf-8")
+    msg["From"] = user
+    msg["To"] = ", ".join(to)
+    try:
+        if c.get("smtp_ssl", True):
+            with smtplib.SMTP_SSL(host, port, timeout=20,
+                                  context=_ssl.create_default_context()) as s:
+                s.login(user, pwd)
+                s.sendmail(user, to, msg.as_string())
+        else:
+            with smtplib.SMTP(host, port, timeout=20) as s:
+                s.ehlo()
+                try:
+                    s.starttls(context=_ssl.create_default_context())
+                    s.ehlo()
+                except Exception:
+                    pass
+                s.login(user, pwd)
+                s.sendmail(user, to, msg.as_string())
+    except Exception as e:
+        err = str(e)[:200]
+        _mail_state_touch(False, err)
+        return (False, err)
+    _mail_state_touch(True)
+    return (True, "")
 
 
 def _mask(k):
@@ -1033,7 +1969,7 @@ def _console_action(action):
         return True, "webui 已重启（端口%s）" % ("已释放" if freed else "仍占用"), {"killed": killed}
 
     if action == "rotate":
-        rc, o, e = run("cd %s && PF_ANYTIME=1 nice -n 15 %s prefetch.py --rotate "
+        rc, o, e = run("cd %s && ulimit -v 900000; PF_ANYTIME=1 PF_MAX_PAR=3 nice -n 15 %s prefetch.py --rotate "
                        ">>/sdcard/aux/pf_console.log 2>&1" % (A, PY), 240)
         return (rc == 0), "已换新一批图（旧的删掉，配额重新计算）", {}
 
@@ -1062,7 +1998,7 @@ def _console_action(action):
         # 清掉可能存在的重启锁，否则 NapCat 会拒绝重启
         run("rm -f /data/local/tmp/.napcat.lock /data/local/tmp/.qr_restart_ts", 20)
         run("date +%s > /data/local/tmp/.qr_restart_ts", 20)
-        run("rm -f " + QR_PATH + " 2>/dev/null", 20)
+        run("rm -f " + _qr_path() + " 2>/dev/null", 20)
         # 后台重启，立刻返回；前端靠 /api/qr_url 的 waited 显示进度
         run("setsid sh /data/local/tmp/restart_nap.sh "
             ">/data/local/tmp/qr_restart.log 2>&1 < /dev/null &", 15)
@@ -1085,7 +2021,7 @@ def _console_action(action):
         return True, "正在重启协议端并生成二维码（约 40~70 秒，别离开这一页）", {}
 
     if action == "prefetch":
-        rc, o, e = run("cd %s && PF_ANYTIME=1 PF_FORCE_JM=1 setsid nice -n 15 %s prefetch.py --now "
+        rc, o, e = run("cd %s && ulimit -v 900000; PF_ANYTIME=1 PF_MAX_PAR=3 PF_FORCE_JM=1 setsid nice -n 15 %s prefetch.py --now "
                        ">/sdcard/aux/pf_console.log 2>&1 < /dev/null &" % (A, PY), 20)
         return True, "已触发抓图（后台）", {}
 
@@ -1172,6 +2108,64 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        _channels_get = urllib.parse.urlparse(self.path).path
+        if _channels_get == "/api/channels":
+            try:
+                import channels as _ch
+                _c2 = _cfg_read()
+                self._json({
+                    "ok": True,
+                    "channels": _ch.statuses(_c2.get("channels") or {}),
+                    "available": _ch.available(),
+                    "reserved": _ch.reserved(),
+                    "modules": _ch.loaded_modules(),
+                })
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)})
+            return
+
+        _alert_email_get = urllib.parse.urlparse(self.path).path
+        if _alert_email_get == "/api/alert_email":
+            try:
+                import alerts as _a
+                c = _a.load_cfg()
+                if c.get("pass"):
+                    c["pass"] = "******"
+                self._json({"ok": True, "cfg": c})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)})
+            return
+
+        _mail_get_path = urllib.parse.urlparse(self.path).path
+        if _mail_get_path == "/api/mail":
+            # 邮件通知配置（扁平字段，密码只回 pass_set）
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                self._json(_mail_get())
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
+        _a11y_get = urllib.parse.urlparse(self.path).path
+        if _a11y_get == "/api/a11y":
+            # 无障碍兜底通道状态（协议端不可用时能不能主动发）
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                import a11y_backend as _ab
+                self._json(_ab.status())
+            except Exception as e:
+                self._json({"available": False,
+                            "reason": "a11y 模块不可用: %s" % str(e)[:120],
+                            "mode": "a11y", "last_send": 0,
+                            "last_error": str(e)[:120]})
+            return
+
         path = urllib.parse.urlparse(self.path).path
         if path in ("/remote", "/r"):
             # 手机远程面板（小米12S Pro 等）：状态 + 重启 + 二维码
@@ -1181,6 +2175,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             self._html(_remote_html())
             return
+        if path == "/api/update_check":
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            force = (q.get("force") or ["0"])[0] in ("1", "true", "yes")
+            self._json(_update_check(force))
+            return
+
         if path == "/api/qq":
             if not self._authorized():
                 self.send_response(401)
@@ -1189,19 +2193,101 @@ class Handler(http.server.BaseHTTPRequestHandler):
             import json as _json
             out = {"online": None, "ts": 0, "bot": 0, "proot": 0,
                    "ports": [], "mode": "", "qr_mtime": 0, "qr_url": "",
-                "nap_state": "unknown", "nap_phase": "", "uin": ""}
+                "nap_state": "unknown", "nap_phase": "", "uin": "",
+                   "drops": 0, "last_drop": None}
             try:
                 with open(_HOME_ROOT + "/aibot/qq_state.json",
                           "r", encoding="utf-8") as f:
                     st = _json.load(f)
                 out["online"] = st.get("online")
                 out["ts"] = st.get("ts", 0)
+                out["drops"] = int(st.get("drops") or 0)
+                out["last_drop"] = st.get("last_drop") or None
             except Exception:
                 pass
+            # 在线判定优先级（端口在听 ≠ 账号登录）：
+            #   1) 机器人自己写的 qq_state.json（新鲜时最可信）
+            #   2) NapCat WebUI CheckLoginStatus
+            #   3) 3001 端口探测（最后兜底）
+            _live = _qq_live()
+            _state_authoritative = False
+            try:
+                _sts = int(out.get("ts") or 0)
+                if _sts and (time.time() - _sts) < 45:
+                    out["online"] = bool(out.get("online"))
+                    out["nap_state"] = "online" if out["online"] else "offline"
+                    _state_authoritative = True
+            except Exception:
+                pass
+
+            _nap_authoritative = _state_authoritative
+            try:
+                _ns = _napcat_status() if not _nap_authoritative else {"state": "unknown"}
+                _stt = _ns.get("state")
+                _phase = _ns.get("phase") or ""
+                if _stt == "online":
+                    out["online"] = True
+                    out["nap_state"] = "online"
+                    _nap_authoritative = True
+                elif _stt in ("offline", "logged_out", "verify"):
+                    out["online"] = False
+                    out["nap_state"] = "logged_out" if _stt == "logged_out" else "offline"
+                    _nap_authoritative = True
+                out["nap_phase"] = _phase
+                if _ns.get("uin"):
+                    out["uin"] = _ns["uin"]
+            except Exception:
+                pass
+
+            # _LIVE_FAST：3001 在听 = 已登录（端口探测 0.4s，老机型也够快）
+            try:
+                if _live.get("ws"):
+                    out["online"] = True
+                    out["nap_state"] = "online"
+                    out["bot"] = 1 if out.get("bot") else 0
+                    if _live.get("uin"):
+                        out["uin"] = _live["uin"]
+                    _nap_authoritative = True
+            except Exception:
+                pass
+
+            if not _nap_authoritative:
+                # NapCat 状态拿不到时才退回旧逻辑
+                if _live["online"] is not None:
+                    out["online"] = _live["online"]
+                if _live["online"] is not None:
+                    out["nap_state"] = "online" if _live["online"] else "offline"
+            if not out.get("uin") and _live["uin"]:
+                out["uin"] = _live["uin"]
             _st = _fast_status()
             out["ports"] = _st["ports"]
+            # 协议端是否在跑：6099（NapCat WebUI）或 3001（OneBot）在听就算
+            try:
+                _ps = _st.get("ports") or []
+                out["proot"] = 1 if ("6099" in _ps or "3001" in _ps) else 0
+            except Exception:
+                out["proot"] = 0
             out["bot"] = _st["bot"]
-            out["proot"] = _st["proot"]
+            # 系统通道（通知收 + 无障碍发）状态
+            try:
+                with open(_HOME_ROOT + "/aibot/qq_sys_status.json",
+                          "r", encoding="utf-8") as _sf:
+                    _ss = _json.load(_sf)
+                out["sys"] = {
+                    "enabled": bool(_ss.get("enabled")),
+                    "recv": int(_ss.get("recv_count") or 0),
+                    "send": int(_ss.get("send_count") or 0),
+                    "last_recv_ts": int(_ss.get("last_recv_ts") or 0),
+                    "last_recv_from": _ss.get("last_recv_from") or "",
+                    "last_recv_text": _ss.get("last_recv_text") or "",
+                    "last_send_ok": _ss.get("last_send_ok"),
+                    "last_error": _ss.get("last_error") or "",
+                }
+            except Exception:
+                out["sys"] = {"enabled": False}
+            # 保留上面按端口算出来的 proot，_fast_status 的那个经常是 0
+            if not out.get("proot"):
+                out["proot"] = _st.get("proot") or 0
             try:
                 with open(MODE_FILE, "r", encoding="utf-8") as f:
                     out["mode"] = f.read().strip()
@@ -1234,14 +2320,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     pass
                 try:
                     _nap = _napcat_status()
-                    out["nap_state"] = _nap["state"]
-                    out["nap_phase"] = _nap["phase"]
+                    _ns = _nap.get("state") or "unknown"
+                    if _ns == "unknown" and out.get("online"):
+                        _ns = "online"
+                    out["nap_state"] = _ns
+                    out["nap_phase"] = _nap.get("phase") or ""
                     if _nap["uin"]:
                         out["uin"] = _nap["uin"]
                 except Exception:
-                    out["nap_state"] = "unknown"
+                    # 拿不到 NapCat WebUI token 时不要报 unknown：
+                    # 只要 3001 在听并且有 onebot 配置，就是已登录
+                    out["nap_state"] = "online" if out.get("online") else "unknown"
                     out["nap_phase"] = ""
-                out["qr_mtime"] = int(_os.path.getmtime(QR_PATH))
+                try:
+                    out["qr_mtime"] = int(_os.path.getmtime(_qr_path()))
+                except Exception:
+                    out["qr_mtime"] = 0
             except Exception:
                 pass
             # 从 napcat 日志里捞最新的二维码解码 URL（PNG 没生成时也能用）
@@ -1296,6 +2390,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
 
+        if path == "/api/config" and self.command == "GET":
+            # 控制台「接入」卡片读这个。以前没有 GET，请求落到面板 HTML，
+            # 前端 JSON 解析失败 -> 永远显示「接入 读不到」。
+            cfg = _cfg_read() or {}
+            key = str(cfg.get("api_key") or "")
+            hint = (key[:5] + "****" + key[-4:]) if len(key) > 12 else ("已配置" if key else "")
+            self._json({
+                "model": cfg.get("model") or "",
+                "base_url": cfg.get("base_url") or "",
+                "key_set": bool(key and not key.startswith("sk-test")),
+                "key_hint": hint,
+                "max_steps": cfg.get("max_steps") or "",
+                "max_tokens": cfg.get("max_tokens") or "",
+            })
+            return
+
         if path in ("/app", "/app/"):
             _cfg_ui = _cfg_read()
             _bili = str(_cfg_ui.get("bili_url") or "https://space.bilibili.com/")
@@ -1319,12 +2429,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/qr_url":
             _waited = _qr_wait_seconds()
             import json as _j
-            import time as _t
-            u = _newest_qr_url(600)
-            st = _qr_state()
-            age = int(_t.time() - st.get("mtime", 0)) if st.get("mtime") else -1
+            u, age, _online = _qr_sync()
             _gen = bool(_waited >= 0 and _waited < 150 and not u)
-            body = _j.dumps({"url": u, "age": age, "online": _qr_online(),
+            body = _j.dumps({"url": u, "age": age, "online": _online,
                              "generating": _gen, "waited": _waited},
                             ensure_ascii=False).encode()
             self.send_response(200)
@@ -1336,78 +2443,51 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/qr.png":
-            if not self._authorized():
-                self.send_response(401)
-                self.end_headers()
-                return
-            # 已经登录成功就不给码了（旧码没用还可能误导）
+            # 本机直接读 NapCat 缓存，1 位灰度 PNG 放大 4 倍再返回（无需外部服务）
+            # 加缓存：二维码没换就不重复放大/编码（MI 6 上这一步很吃 CPU，
+            # 以前控制台每次轮询都重算一遍，扫码页面就会明显卡）
+            import os as _os
+            p = _qr_path()
             try:
-                import json as _j
-                st = _j.load(open(_HOME_ROOT + "/aibot/qq_state.json", encoding="utf-8"))
-                if st.get("online") is True:
-                    msg = b"already logged in"
-                    self.send_response(404)
-                    self.send_header("Content-Type", "text/plain; charset=utf-8")
-                    self.send_header("Content-Length", str(len(msg)))
-                    self.end_headers()
-                    self.wfile.write(msg)
-                    return
+                st = _os.stat(p)
+                key = (p, int(st.st_mtime), int(st.st_size))
             except Exception:
-                pass
-            # NapCat 每次换码只更新日志里的 URL，qrcode.png 可能还是旧的，
-            # 所以这里先取"最新 URL"，用外部服务渲染（比旧图可靠）
-            # 优先用 NapCat 本地生成的 qrcode.png（新鲜就直发，完全不依赖外网）
-            try:
-                import os as _os
-                import time as _t
-                _age = _t.time() - _os.path.getmtime(QR_PATH)
-                if _age < 150:
-                    with open(QR_PATH, "rb") as f:
-                        _png = f.read()
+                key = None
+            if key is not None and _QR_PNG_CACHE.get("key") == key:
+                big = _QR_PNG_CACHE.get("data") or b""
+                if big:
                     self.send_response(200)
                     self.send_header("Content-Type", "image/png")
                     self.send_header("Cache-Control", "no-store")
-                    self.send_header("Content-Length", str(len(_png)))
+                    self.send_header("Content-Length", str(len(big)))
                     self.end_headers()
-                    self.wfile.write(_png)
+                    self.wfile.write(big)
                     return
-            except Exception:
-                pass
-            _newest = _newest_qr_url()
-            if _newest:
-                import urllib.parse as _up
-                target = ("https://api.qrserver.com/v1/create-qr-code/"
-                          "?size=560x560&margin=8&data=" + _up.quote(_newest, safe=""))
-                self.send_response(302)
-                self.send_header("Location", target)
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                return
             try:
-                with open(QR_PATH, "rb") as f:
-                    data = f.read()
-                self.send_response(200)
-                self.send_header("Content-Type", "image/png")
-                self.send_header("Content-Length", str(len(data)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(data)
+                raw = open(p, "rb").read()
             except Exception:
-                msg = b"no qrcode yet (napcat not started / already logged in)"
+                raw = b""
+            if not raw:
                 self.send_response(404)
                 self.send_header("Content-Type", "text/plain; charset=utf-8")
-                self.send_header("Content-Length", str(len(msg)))
+                body = "还没有二维码".encode("utf-8")
+                self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(msg)
-            return
-        if path == "/api/config":
-            import json as _j
-            cfg = _cfg_read()
-            self._json({"base_url": cfg.get("base_url", ""), "model": cfg.get("model", ""),
-                        "key_set": bool(cfg.get("api_key")),
-                        "key_hint": _mask(cfg.get("api_key", "")),
-                        "max_steps": cfg.get("max_steps", ""),
-                        "max_tokens": cfg.get("max_tokens", "")})
+                self.wfile.write(body)
+                return
+            big = _png_upscale(raw, 4) or raw
+            try:
+                if key is not None:
+                    _QR_PNG_CACHE["key"] = key
+                    _QR_PNG_CACHE["data"] = big
+            except Exception:
+                pass
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(big)))
+            self.end_headers()
+            self.wfile.write(big)
             return
 
         if path == "/api/version":
@@ -1424,29 +2504,79 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/backups":
             if not self._guard_dangerous():
                 return
-            self._json({"backups": _list_backups(), "local": VERSION})
+            self._json({"backups": _list_backups(), "snapshots": _snapshot_list(), "local": VERSION})
             return
 
         if path == "/api/persona":
             cfg = _cfg_read()
+            _pm = str(cfg.get("model") or "deepseek-chat")
             self._json({"persona": str(cfg.get("persona") or ""),
-                        "default": DEFAULT_PERSONA})
+                        "default": DEFAULT_PERSONA,
+                        "model": _pm,
+                        "context_tokens": _persona_ctx_tokens(_pm),
+                        "persona_limit": _persona_limit_chars(_pm)})
             return
+
 
         if path == "/api/settings":
             cfg = _cfg_read()
+            _mode_val = "normal"
+            try:
+                with open(MODE_FILE, "r", encoding="utf-8") as _mf:
+                    _m = _mf.read().strip().lower()
+                _mode_val = "normal" if _m == "normal" else "r18"
+            except Exception:
+                pass
             self._json({
+                "mode": _mode_val,
                 "r18_prefetch": bool(cfg.get("r18_prefetch")),
                 "r18_allowed_uids": list(cfg.get("r18_allowed_uids") or []),
                 "r18_allowed_groups": list(cfg.get("r18_allowed_groups") or []),
                 "rotate_enabled": bool(cfg.get("rotate_enabled", True)),
                 "rotate_hours": int(cfg.get("rotate_hours") or 24),
                 "rotate_count": int(cfg.get("rotate_count") or 40),
+                "allowed_groups": list(cfg.get("allowed_groups") or []),
+                "safe_groups": list(cfg.get("safe_groups") or []),
             })
             return
 
+
+        if path == "/api/login_state":
+            try:
+                self._json({"ok": True, "state": _login_state()})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)})
+            return
+
+        if path == "/api/models":
+            _q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            _base = (_q.get("base_url") or [""])[0]
+            _key = (_q.get("api_key") or [""])[0]
+            if not _base or not _key:
+                _cfg0 = _cfg_read()
+                _base = _base or str(_cfg0.get("base_url") or "")
+                _key = _key or str(_cfg0.get("api_key") or "")
+            ok, detail = _models_probe(_base, _key)
+            self._json({"ok": ok, "detail": detail})
+            return
+
         if path == "/api/model":
-            self._json(_model_status())
+            _st = _model_status()
+            try:
+                import json as _j
+                with open(_HOME_ROOT + "/aibot/config.json", "r", encoding="utf-8") as _f:
+                    _cfg = _j.load(_f)
+                _k = (_cfg.get("api_key") or "").strip()
+                _st["configured"] = bool(_k)
+                _st["key_hint"] = ("" if not _k
+                                   else (_k[:6] + "…" + _k[-4:] if len(_k) > 12 else "已设置"))
+            except Exception:
+                _st["configured"] = False
+            try:
+                _st["model_chain"] = _model_chain_summary()
+            except Exception:
+                pass
+            self._json(_st)
             return
 
         if path == "/api/gallery":
@@ -1511,30 +2641,214 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(401)
             self.end_headers()
             return
-        if path == "/api/config" and self.command == "POST":
-            if not self._guard_dangerous():
+        if path == "/api/qq_send" and self.command == "POST":
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception:
+                body = {}
+            to = str(body.get("to") or "").strip()
+            title = str(body.get("title") or "").strip()
+            text = str(body.get("text") or "").strip()
+            if not to or not text:
+                self._json({"ok": False, "err": "need to/text"})
                 return
+            try:
+                out = _qq_send_via_ui(to, title, text)
+                self._json({"ok": True, "out": out[-800:]})
+            except Exception as e:
+                self._json({"ok": False, "err": str(e)[:200]})
+            return
+        if path == "/api/a11y_send" and self.command == "POST":
+            # 无障碍兜底发送：POST /api/a11y_send?to=<uin或昵称>&text=<文本>
+            # 也兼容 JSON body {"to":..,"text":..}；最多等 3 秒，超时就返回超时。
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query,
+                                      keep_blank_values=True)
+            to = str((q.get("to") or [""])[0] or "").strip()
+            text = str((q.get("text") or [""])[0] or "")
+            if not to or not text.strip():
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                except Exception:
+                    n = 0
+                if 0 < n <= 65536:
+                    try:
+                        body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+                        if isinstance(body, dict):
+                            to = str(body.get("to") or to).strip()
+                            text = str(body.get("text") or text)
+                    except Exception:
+                        pass
+            if not to or not text.strip():
+                self._json({"ok": False, "err": "need to/text"})
+                return
+            if len(text) > 500:
+                self._json({"ok": False,
+                            "err": "文本过长（最多 500 字，当前 %d 字）" % len(text)})
+                return
+            try:
+                import a11y_backend as _ab
+            except Exception as e:
+                self._json({"ok": False, "err": "a11y 模块不可用: %s" % str(e)[:120]})
+                return
+            import threading as _th
+            box = {}
+
+            def _a11y_run():
+                try:
+                    box["ok"], box["err"] = _ab.send(to, text)
+                except Exception as e:
+                    box["ok"], box["err"] = False, str(e)[:200]
+
+            _t = _th.Thread(target=_a11y_run, daemon=True)
+            _t.start()
+            _t.join(3.0)
+            if _t.is_alive():
+                self._json({"ok": False,
+                            "err": "发送超时（>3 秒），无障碍操作可能仍在后台进行"})
+            else:
+                self._json({"ok": bool(box.get("ok")),
+                            "err": str(box.get("err") or "")})
+            return
+        if path == "/api/hot" and self.command == "POST":
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception as e:
+                self._json({"ok": False, "error": "解析失败: %s" % e})
+                return
+            url = str(body.get("url") or "").strip()
+            if not url:
+                self._json({"ok": False, "error": "缺 url"})
+                return
+            self._json(_hot_apply(url, str(body.get("sha256") or "")))
+            return
+
+        if path == "/api/hot_github" and self.command == "POST":
+            # 一键：从仓库拉最新 aibot 覆盖（不用手动准备 zip）
             import json as _j
             n = int(self.headers.get("Content-Length") or 0)
             try:
                 body = _j.loads(self.rfile.read(n).decode("utf-8") or "{}")
-            except Exception as e:
-                self._json({"ok": False, "error": "解析失败: %s" % e})
-                return
-            cfg = _cfg_read()
-            for k in ("base_url", "model", "api_key"):
-                v = body.get(k)
-                if isinstance(v, str) and v.strip():
-                    cfg[k] = v.strip()
-            for k in ("max_steps", "max_tokens"):
-                v = body.get(k)
-                if isinstance(v, int) and v > 0:
-                    cfg[k] = v
+            except Exception:
+                body = {}
+            branch = str(body.get("branch") or "v2-embedded-runtime").strip()
+            url = ("https://codeload.github.com/Yehua-1145/phone-botagent/"
+                   "zip/refs/heads/%s" % branch)
+            self._json(_hot_apply(url))
+            return
+
+        if path == "/api/channels":
             try:
-                _cfg_write(cfg)
-                self._json({"ok": True})
+                import channels as _ch
+                _cfg = _cfg_read()
+                self._json({
+                    "ok": True,
+                    "channels": _ch.statuses(_cfg.get("channels") or {}),
+                    "available": _ch.available(),
+                    "reserved": _ch.reserved(),
+                })
             except Exception as e:
                 self._json({"ok": False, "error": str(e)})
+            return
+
+        if path == "/api/alert_email":
+            # 邮件告警配置（GET 读，POST 存）
+            try:
+                import alerts as _alerts
+            except Exception as e:
+                self._json({"ok": False, "error": "alerts 模块不可用: %s" % e})
+                return
+            if self.command == "POST":
+                import json as _j
+                n = int(self.headers.get("Content-Length") or 0)
+                try:
+                    body = _j.loads(self.rfile.read(n).decode("utf-8") or "{}")
+                except Exception as e:
+                    self._json({"ok": False, "error": "解析失败: %s" % e})
+                    return
+                cfg = _cfg_read()
+                cur = dict(cfg.get("alert_email") or {})
+                for k in ("enabled", "smtp_host", "smtp_port", "smtp_ssl",
+                          "user", "pass", "min_interval", "subject_prefix"):
+                    if k in body:
+                        cur[k] = body[k]
+                if "to" in body:
+                    v = body["to"]
+                    if isinstance(v, str):
+                        v = [x.strip() for x in v.replace(";", ",").split(",") if x.strip()]
+                    cur["to"] = v
+                cfg["alert_email"] = cur
+                try:
+                    _cfg_write(cfg)
+                except Exception as e:
+                    self._json({"ok": False, "error": str(e)})
+                    return
+                self._json({"ok": True})
+                return
+            # GET：返回配置，密码打码
+            c = _alerts.load_cfg()
+            if c.get("pass"):
+                c["pass"] = "******"
+            self._json({"ok": True, "cfg": c})
+            return
+
+        if path == "/api/mail":
+            # 邮件通知配置：JSON body 或 query 都收；test=1/true 时实际发一封测试邮件
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query,
+                                      keep_blank_values=True)
+            body = {}
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except Exception:
+                n = 0
+            if 0 < n <= 65536:
+                try:
+                    _b = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+                except Exception as e:
+                    self._json({"ok": False, "err": "解析失败: %s" % str(e)[:120]})
+                    return
+                if isinstance(_b, dict):
+                    body = _b
+            for k in ("enabled", "host", "port", "user", "pass", "to", "tls", "test"):
+                if k not in body and q.get(k):
+                    body[k] = q[k][0]
+            try:
+                _mail_save(body)
+            except Exception as e:
+                self._json({"ok": False, "err": str(e)[:200]})
+                return
+            if _mail_bool(body.get("test")):
+                ok, err = _mail_send_test()
+                self._json({"ok": bool(ok), "err": err})
+                return
+            self._json({"ok": True})
+            return
+
+        if path == "/api/alert_test" and self.command == "POST":
+            try:
+                import alerts as _alerts
+                ok, msg = _alerts.send("测试邮件",
+                                       "这是一封来自 Arkstar 的测试邮件。\n时间：%s"
+                                       % time.strftime("%Y-%m-%d %H:%M:%S"),
+                                       key="manual", force=True)
+                self._json({"ok": bool(ok), "msg": msg})
+            except Exception as e:
+                self._json({"ok": False, "msg": str(e)})
+            return
+
+        if path == "/api/backup" and self.command == "POST":
+            self._json(_snapshot_make())
+            return
+
+        if path == "/api/restore" and self.command == "POST":
+            import json as _j
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = _j.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception:
+                body = {}
+            self._json(_snapshot_restore(str(body.get("name") or "")))
             return
 
         if path == "/api/task_run":
@@ -1669,6 +2983,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": "解析失败: %s" % e})
                 return
             cfg = _cfg_read()
+            if "mode" in body:
+                _mv = str(body.get("mode") or "").strip().lower()
+                if _mv in ("normal", "r18", "j", "e", "auto"):
+                    try:
+                        with open(MODE_FILE, "w", encoding="utf-8") as _mf:
+                            _mf.write("r18" if _mv in ("r18", "j", "e", "auto") else "normal")
+                    except Exception as e:
+                        self._json({"ok": False, "error": str(e)})
+                        return
             if "r18_prefetch" in body:
                 cfg["r18_prefetch"] = bool(body["r18_prefetch"])
                 # 关闭时立刻把模式降回 normal，避免界面显示 r18 但其实不可用
@@ -1694,6 +3017,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if t.isdigit():
                         gids.append(int(t))
                 cfg["r18_allowed_groups"] = gids
+            for key in ("allowed_groups", "safe_groups"):
+                if key in body:
+                    raw = body[key]
+                    vals = []
+                    for x in (raw if isinstance(raw, list) else
+                              str(raw).replace("，", ",").replace("\n", ",")
+                              .replace(" ", ",").split(",")):
+                        t = str(x).strip()
+                        if t.isdigit():
+                            vals.append(int(t))
+                    cfg[key] = vals
             if "rotate_enabled" in body:
                 cfg["rotate_enabled"] = bool(body["rotate_enabled"])
             if "rotate_hours" in body:
@@ -1705,6 +3039,91 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": True, "r18_prefetch": bool(cfg.get("r18_prefetch"))})
             except Exception as e:
                 self._json({"ok": False, "error": str(e)})
+            return
+
+        if path == "/api/relogin" and self.command == "POST":
+            try:
+                steps = _relogin_clean()
+                self._json({"ok": True, "steps": steps, "state": _login_state()})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:300]})
+            return
+
+        if path == "/api/model_test" and self.command == "POST":
+            # 用当前配置发一句最短请求，验证地址/Key/模型是否真的可用
+            try:
+                import agent as _ag
+                import time as _t
+                t0 = _t.time()
+                msg = _ag.stream_chat(
+                    [{"role": "user", "content": "回复两个字：可用"}],
+                    max_tokens=16, timeout=40, use_tools=False)
+                cost = int((_t.time() - t0) * 1000)
+                text = (msg or {}).get("content") or ""
+                self._json({"ok": bool(text.strip()),
+                            "ms": cost,
+                            "model": getattr(_ag, "MODEL", ""),
+                            "reply": text[:80],
+                            "reasoning_len": (msg or {}).get("_reasoning_len", 0)})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:300]})
+            return
+
+        if path == "/api/model" and self.command == "POST":
+            import json as _j
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = _j.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception as e:
+                self._json({"ok": False, "error": "解析失败: %s" % e})
+                return
+            cfg = _cfg_read()
+            changed = []
+            if "model" in body:
+                m = str(body["model"] or "").strip()
+                if m:
+                    cfg["model"] = m
+                    changed.append("model")
+            if "base_url" in body:
+                u = str(body["base_url"] or "").strip()
+                if u:
+                    cfg["base_url"] = u
+                    changed.append("base_url")
+            if "api_key" in body:
+                k = str(body["api_key"] or "").strip()
+                if k and k != "******":
+                    cfg["api_key"] = k
+                    changed.append("api_key")
+            for key, lo, hi in (("max_tokens", 200, 8000), ("max_steps", 2, 20)):
+                if key in body:
+                    try:
+                        cfg[key] = max(lo, min(hi, int(body[key])))
+                        changed.append(key)
+                    except Exception:
+                        pass
+            if "models" in body:
+                v = body["models"]
+                if isinstance(v, str):
+                    v = [x.strip() for x in v.replace("，", ",").split(",") if x.strip()]
+                chain = []
+                for it in (v or []):
+                    if isinstance(it, dict) and it.get("model"):
+                        chain.append({"model": str(it["model"]).strip()})
+                    elif isinstance(it, str) and it.strip():
+                        chain.append({"model": it.strip()})
+                if chain:
+                    cfg["models"] = chain
+                    changed.append("models")
+            if not changed:
+                self._json({"ok": False, "error": "没有可保存的字段"})
+                return
+            try:
+                _cfg_write(cfg)
+            except Exception as e:
+                self._json({"ok": False, "error": "写入失败: %s" % e})
+                return
+            self._json({"ok": True, "changed": changed,
+                        "note": "已保存，重启机器人后生效"})
             return
 
         if path == "/api/console":
@@ -1766,7 +3185,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-PAGE = """<!doctype html><meta charset=utf-8><title>PhoneAgent</title>
+PAGE = """<!doctype html><meta charset=utf-8><title>Arkstar</title>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <style>
 body{font-family:system-ui,sans-serif;max-width:860px;margin:16px auto;padding:0 12px;background:#f5f5f5}
@@ -1774,7 +3193,7 @@ body{font-family:system-ui,sans-serif;max-width:860px;margin:16px auto;padding:0
 #in{width:100%;padding:12px;font-size:16px;margin-top:8px;border-radius:8px;border:1px solid #ccc}
 .hint{color:#666;font-size:13px;margin-top:6px}
 </style>
-<h2>PhoneAgent <a href="/panel" style="font-size:13px">控制台 &rarr;</a></h2>
+<h2>Arkstar <a href="/panel" style="font-size:13px">控制台 &rarr;</a></h2>
 <div id=log></div>
 <input id=in placeholder="告诉 AI 你想做什么" autofocus>
 <div class=hint>AI 会自己调用工具（root shell、文件、截图、安装、短信等）；回复是流式显示的</div>
@@ -1811,7 +3230,7 @@ document.getElementById('in').onkeydown=async e=>{
   const m=e.target.value.trim(); if(!m)return; e.target.value='';
   await send(m);
 };
-logln('PhoneAgent ready.');
+logln('Arkstar ready.');
 </script>"""
 
 APP2 = r"""<!doctype html>
@@ -1819,7 +3238,7 @@ APP2 = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Botagent</title>
+<title>Arkstar</title>
 <style>
 
 /* 去掉滑动时的白色边缘（回弹/光晕） */
@@ -2000,7 +3419,7 @@ nav div b{display:block;font-size:17px;font-weight:400;margin-bottom:2px}
   <img src="/assets/welcome.gif" alt="" id="spimg"
        onerror="if(this.dataset.f){this.style.display='none';document.getElementById('spalt').style.display='flex'}else{this.dataset.f=1;this.src='/assets/bili_avatar.png'}">
   <div id="spalt" class="spalt">鱼</div>
-  <div class="sptitle">欢迎使用 <b>Botagent</b></div>
+  <div class="sptitle">欢迎使用 <b>Arkstar</b></div>
 </div>
 <script>
 (function(){
@@ -2026,7 +3445,7 @@ nav div b{display:block;font-size:17px;font-weight:400;margin-bottom:2px}
 
 <header>
   <i class="dot" id="dot"></i>
-  <h1>Botagent</h1>
+  <h1>Arkstar</h1>
   <span class="mini" id="hdr"></span>
   <button id="btn-refresh" onclick="refreshNow()" title="立即刷新状态" style="flex:0 0 auto;width:32px;height:32px;min-width:32px;padding:0;margin:0 2px 0 0;border-radius:50%;font-size:17px;line-height:1;background:transparent;color:var(--fg);border:1px solid var(--line)">⟳</button>
 </header>
@@ -2134,7 +3553,7 @@ nav div b{display:block;font-size:17px;font-weight:400;margin-bottom:2px}
       <span class="avph">鱼</span>
     </div>
     <a class="bbtn" href="__BILI_URL__" target="_blank">看主页 →</a>
-    <b class="bname">Botagent</b>
+    <b class="bname">Arkstar</b>
   </div>
 
   <div class="card">
@@ -3075,9 +4494,9 @@ function openA11y(){
   const br = a11yBridge();
   if(br && typeof br.openA11y === "function"){
     br.openA11y();
-    toast("去「已下载的服务」里找到 Botagent 打开");
+    toast("去「已下载的服务」里找到 Arkstar 打开");
   }else{
-    toast("请在手机设置 → 无障碍 手动打开 Botagent");
+    toast("请在手机设置 → 无障碍 手动打开 Arkstar");
   }
 }
 
@@ -3385,7 +4804,7 @@ setInterval(()=>{
 """
 
 APP = """<!doctype html><html lang=zh><meta charset=utf-8>
-<title>PhoneAgent</title>
+<title>Arkstar</title>
 <meta name=viewport content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name=theme-color content="#0d1117">
 <style>
@@ -3431,7 +4850,7 @@ header{padding:12px 14px;background:#161b22;border-bottom:1px solid #21262d;
 </style>
 <div id=wrap>
   <header>
-    <span id=dot></span><span id=title>PhoneAgent</span>
+    <span id=dot></span><span id=title>Arkstar</span>
     <span id=stat>连接中…</span>
   </header>
   <div id=chips>
@@ -3587,7 +5006,7 @@ send.onclick=submit;
 inp.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();submit();}});
 inp.addEventListener('input',()=>{inp.style.height='44px';inp.style.height=Math.min(120,inp.scrollHeight)+'px';});
 ping(); setInterval(()=>{if(!busy)ping()},15000);
-sys('PhoneAgent 就绪');
+sys('Arkstar 就绪');
 // 深链：/app?q=你好 打开就直接问（也方便自动化测试）
 try{
   const q=new URLSearchParams(location.search).get('q');
@@ -3618,8 +5037,20 @@ if __name__ == "__main__":
         raise
     except Exception:
         pass
-    print("PhoneAgent WebUI on 0.0.0.0:%d  token=%s  (streaming)" % (PORT, TOKEN), flush=True)
+    print("Arkstar WebUI on 127.0.0.1:%d  token=%s  (streaming)" % (PORT, TOKEN), flush=True)
     print("panel: http://127.0.0.1:%d/panel" % PORT, flush=True)
-    srv = ThreadedHTTPServer(("0.0.0.0", PORT), Handler)
+    # 安全：只监听回环。控制台能下指令、能看屏幕，不能暴露到局域网。
+    srv = ThreadedHTTPServer(("127.0.0.1", PORT), Handler)
     srv.daemon_threads = True
     srv.serve_forever()
+
+
+def _qq_send_via_ui(to, title, text):
+    """用手机 QQ 自己发消息（UI + ADBKeyboard，中文可用，带标题校验防发错群）。"""
+    import subprocess as _sp
+    script = "/data/local/tmp/send_qq.py"
+    pybin = "/data/data/com.termux/files/usr/bin/python3"
+    cmd = "%s %s --to %s --title %s --text %s" % (
+        pybin, script, shlex.quote(to), shlex.quote(title), shlex.quote(text))
+    pr = _sp.run(["su", "-c", cmd], capture_output=True, text=True, timeout=120)
+    return ((pr.stdout or "") + (pr.stderr or "")).strip()

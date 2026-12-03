@@ -3,347 +3,321 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Botagent</title>
+<title>Arkstar 引导</title>
 <style>
-  :root{
-    --bg:#0d1117; --card:#161b22; --line:#25303b; --fg:#e6edf3; --dim:#8b949e;
-    --green:#3fb950; --blue:#2f81f7; --amber:#f0b429; --red:#f85149;
-  }
-  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);
-    font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
-    -webkit-text-size-adjust:100%}
-  .wrap{padding:18px 16px 40px;max-width:680px;margin:0 auto}
-
-  header{display:flex;align-items:center;gap:12px;padding:6px 0 18px}
-  .logo{width:46px;height:46px;border-radius:12px;background:#0e2233;
-    display:flex;align-items:center;justify-content:center;font-size:22px}
-  .h1{font-size:20px;font-weight:700;line-height:1.2}
-  .h2{font-size:13px;color:var(--dim)}
-
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
-  .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
-  .stat .k{font-size:12.5px;color:var(--dim);margin-bottom:4px}
-  .stat .v{font-size:15px;font-weight:600;display:flex;align-items:center;gap:6px;
-    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .dot{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:0 0 8px}
-  .dot.on{background:var(--green);box-shadow:0 0 8px #3fb95066}
-  .dot.off{background:var(--red)}
-  .dot.warn{background:var(--amber)}
-
-  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
-  .card h3{margin:0 0 4px;font-size:16.5px}
-  .card p{margin:0 0 12px;color:var(--dim);font-size:13.5px;line-height:1.6}
-
-  label{display:block;font-size:13px;color:var(--dim);margin:10px 0 5px}
-  input{width:100%;padding:13px 14px;border-radius:11px;border:1px solid var(--line);
-    background:#0d1319;color:var(--fg);font-size:16px;font-family:inherit}
-  input:focus{outline:none;border-color:var(--blue)}
-
-  button{width:100%;padding:14px;border-radius:12px;border:0;font-size:16px;font-weight:600;
-    font-family:inherit;background:var(--blue);color:#fff;margin-top:12px}
-  button.ghost{background:transparent;color:var(--fg);border:1px solid var(--line)}
-  button.green{background:#238636}
-  button:disabled{opacity:.5}
-
-  .row{display:flex;gap:10px}
-  .row button{margin-top:12px}
-
-  .hint{font-size:12.5px;color:var(--dim);margin-top:10px;line-height:1.6}
-  .warnbox{border-left:3px solid var(--amber);background:#1a1710;color:#e3c98d;
-    padding:10px 12px;border-radius:0 8px 8px 0;font-size:13px;margin-top:12px}
-
-  .steps{counter-reset:s;padding:0;margin:6px 0 0;list-style:none}
-  .steps li{counter-increment:s;position:relative;padding:10px 0 10px 34px;
-    font-size:14px;color:var(--dim);border-bottom:1px dashed #1f2731}
-  .steps li:last-child{border-bottom:0}
-  .steps li:before{content:counter(s);position:absolute;left:0;top:9px;
-    width:22px;height:22px;border-radius:50%;border:1.5px solid var(--blue);color:var(--blue);
-    font-size:12px;display:flex;align-items:center;justify-content:center}
-  .steps li b{color:var(--fg)}
-
-  .toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%) translateY(16px);
-    background:#238636;color:#fff;padding:10px 18px;border-radius:20px;font-size:14px;
-    opacity:0;transition:.25s;pointer-events:none}
-  .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+:root{--bg:#04100f;--card:#081a1c;--line:rgba(42,212,198,.18);--txt:#e6f5f3;
+  --dim:#7d9695;--green:#3ddc97;--warn:#ffcf6b;--bad:#ff7b72}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%}
+body{background:radial-gradient(120% 80% at 50% 0%,#0a2426 0%,var(--bg) 60%);
+  color:var(--txt);font:15px/1.6 system-ui,-apple-system,"PingFang SC",sans-serif;
+  display:flex;flex-direction:column;padding:env(safe-area-inset-top) 16px 18px}
+header{padding:10px 0 2px}
+h1{font-size:22px;margin:0}
+h1 small{font-size:11px;color:var(--dim);font-weight:400;margin-left:8px}
+.sub{color:var(--dim);font-size:13px;margin-top:2px}
+.onebar{height:7px;border-radius:99px;background:rgba(255,255,255,.08);
+  overflow:hidden;margin:16px 0 8px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.03)}
+.onebar i{display:block;height:100%;width:0;border-radius:99px;
+  background:linear-gradient(90deg,#2ee6d6,#3ddc97);
+  transition:width .65s cubic-bezier(.22,.61,.36,1)}
+.stepnum{color:var(--dim);font-size:12px;margin:6px 0 10px}
+main{flex:1;overflow-y:auto;padding-bottom:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px}
+.card.hide{display:none}
+h2{font-size:17px;margin:0 0 4px}
+.why{color:var(--dim);font-size:12.5px;margin:0 0 12px}
+label{display:block;color:var(--dim);font-size:12px;margin:10px 0 4px}
+input{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);
+  background:#061416;color:var(--txt);font-size:15px}
+button{width:100%;border-radius:12px;padding:13px;font-size:15px;font-weight:600;
+  background:rgba(255,255,255,.06);color:var(--txt);border:1px solid var(--line);margin-top:10px}
+button.green{background:linear-gradient(135deg,#3ddc97,#12a67d);color:#03251c;border-color:transparent}
+button:disabled{opacity:.45}
+.chk{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px dashed rgba(255,255,255,.06)}
+.chk:last-child{border-bottom:0}
+.chk .d{width:9px;height:9px;border-radius:50%;background:#3a4a49;flex:none}
+.chk .d.ok{background:var(--green)}
+.chk .d.wait{background:var(--warn)}
+.chk .d.bad{background:var(--bad)}
+.chk .k{flex:1;font-size:13.5px}
+.chk .v{font-size:12.5px;color:var(--dim);text-align:right}
+.progress{height:8px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden;margin:14px 0 8px}
+.progress i{display:block;height:100%;width:0;border-radius:99px;
+  background:linear-gradient(90deg,#2ee6d6,#3ddc97);transition:width .4s ease}
+.pstate{font-size:12.5px;color:var(--dim);min-height:20px}
+.prepbar{height:6px;border-radius:99px;background:rgba(255,255,255,.07);
+  overflow:hidden;margin:12px 0 6px}
+.prepbar i{display:block;height:100%;width:0;border-radius:99px;
+  background:linear-gradient(90deg,#3ddc97,#2ee6d6);
+  transition:width .5s cubic-bezier(.22,.61,.36,1)}
+.hint{color:var(--dim);font-size:12px;margin-top:10px}
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%) translateY(8px);
+  background:rgba(8,26,29,.96);border:1px solid rgba(42,212,198,.3);color:var(--txt);
+  padding:9px 16px;border-radius:20px;font-size:13px;opacity:0;transition:.18s;pointer-events:none;z-index:99}
+#toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
 </style>
 </head>
 <body>
-<div class="wrap">
 
-  <header>
-    <div class="logo">🐟</div>
-    <div>
-      <div class="h1">Botagent</div>
-      <div class="h2" id="sub">正在检查环境…</div>
+<header>
+  <h1>Arkstar <small>三步就绪</small></h1>
+  <div class="sub" id="sub">本地运行平台：协议端 + 机器人服务</div>
+</header>
+
+<div class="onebar" id="onebar"><i id="bar"></i></div>
+<div class="stepnum" id="stepnum">第 1 / 3 步</div>
+
+<main>
+  <!-- 第 1 步 -->
+  <div class="card" id="s0">
+    <h2>环境配置</h2>
+    <p class="why">Arkstar 是本地机器人运行平台：把协议端和机器人服务跑在这台手机上。先填 QQ 号、放好 QQ 安装包，再点开始准备（依赖都在 App 内，不需要联网）。</p>
+
+    <label>机器人 QQ 号</label>
+    <input id="qq" inputmode="numeric" placeholder="例如 10001" autocomplete="off">
+
+    <label>QQ 安装包（Linux 版 arm64 .deb）</label>
+    <div id="pkgrow" style="display:flex;gap:10px;align-items:center">
+      <button class="ghost" id="pickdeb" style="flex:1;margin-top:0">选择 .deb 文件</button>
+      <span id="pkgstate" style="font-size:12.5px;color:var(--dim)">未选择</span>
     </div>
-  </header>
+    <div class="prepbar" id="prepbar"><i id="pbar"></i></div>
+    <div class="pstate" id="pstate">等待开始</div>
 
-  <div class="grid">
-    <div class="stat">
-      <div class="k">无障碍 读屏/点按</div>
-      <div class="v"><span class="dot" id="d-a11y"></span><span id="v-a11y">检查中</span></div>
-    </div>
-    <div class="stat">
-      <div class="k">QQ 协议端</div>
-      <div class="v"><span class="dot" id="d-qq"></span><span id="v-qq">检查中</span></div>
-    </div>
-    <div class="stat">
-      <div class="k">本地服务 8080</div>
-      <div class="v"><span class="dot" id="d-web"></span><span id="v-web">检查中</span></div>
-    </div>
-    <div class="stat">
-      <div class="k">配置</div>
-      <div class="v"><span class="dot" id="d-cfg"></span><span id="v-cfg">未填写</span></div>
+    <button class="green" id="go">开始准备</button>
+    <button id="next0" style="margin-top:10px">下一步：权限 →</button>
+  </div>
+
+  <!-- 第 2 步 -->
+  <div class="card hide" id="s1">
+    <h2>权限（自动申请）</h2>
+    <p class="why">无障碍用于操控手机，电池白名单防止被系统杀掉。进来会自动申请一次。</p>
+    <div id="permlist"></div>
+    <button class="green" id="reperm" style="margin-top:14px">重新申请</button>
+    <div style="display:flex;gap:10px;margin-top:10px">
+      <button class="ghost" id="prev1" style="flex:1;margin-top:0">← 上一步</button>
+      <button class="green" id="next1" style="flex:1;margin-top:0">下一步：启动 →</button>
     </div>
   </div>
 
-  <!-- 配置 -->
-  <div class="card">
-    <h3>① 填两个空</h3>
-    <p>QQ 号是你的账号（建议小号）；API Key 用 DeepSeek / OpenAI / 通义都行。</p>
-    <label>你的 QQ 号</label>
-    <input id="qq" inputmode="numeric" placeholder="123456789" autocomplete="off">
-    <label>API Key</label>
-    <input id="key" type="password" placeholder="sk-..." autocomplete="off">
-    <button class="green" id="save">保存</button>
-    <div class="hint">填完点保存，之后可以随时回来改。</div>
-    <div class="hint" id="savehint" style="color:#f0b429"></div>
+  <!-- 第 3 步 -->
+  <div class="card hide" id="s2">
+    <h2>启动控制台</h2>
+    <p class="why">全部就绪后进入控制台，右上角「扫码」登录机器人。</p>
+    <div id="finallist"></div>
+    <button class="green" id="open" style="margin-top:14px">进入控制台</button>
+    <button class="ghost" id="prev2">← 上一步</button>
   </div>
+</main>
 
-  <!-- 无障碍 -->
-  <div class="card">
-    <h3>② 开无障碍（让 AI 能操作手机）</h3>
-    <p>开了之后，AI 能读屏幕上的字、替你点按、截图。不开也能聊天，只是不能操作手机。</p>
-    <button id="a11y">打开无障碍设置</button>
-    <div class="hint">到「已下载的服务」里找到 <b>Botagent</b> 打开，然后按返回键回来，状态会自动变绿。</div>
-  </div>
-
-  <!-- QQ 协议端 -->
-  <div class="card" id="qqcard">
-    <h3>③ QQ 协议端</h3>
-    <p id="qqdesc">QQ 登录靠它。检测中…</p>
-    <button class="ghost" id="astrbot">去下载 AstrBot（约 95 MB）</button>
-    <div class="warnbox">装完在 AstrBot 里扫码登录 QQ，并把 <b>WebSocket 端口改成 3001</b>。</div>
-  </div>
-
-  <!-- 运行时 / 启动 -->
-  <div class="card">
-    <h3>④ 启动</h3>
-    <p id="rtdesc">检查中…</p>
-    <button id="start">启动机器人</button>
-    <button class="ghost" id="open">进入控制台</button>
-    <div class="hint" id="starthint"></div>
-    <pre id="rtlog" style="display:none;max-height:220px;overflow:auto;background:#0d1319;
-      border:1px solid #25303b;border-radius:10px;padding:10px;margin-top:12px;
-      font-size:12px;color:#9fe8b0;white-space:pre-wrap"></pre>
-  </div>
-
-  <div class="card">
-    <h3>装好之后能干什么</h3>
-    <ul class="steps">
-      <li><b>「还剩多少电」</b> → 真去查手机电量</li>
-      <li><b>「来张图」</b> → 自己找图发过来</li>
-      <li><b>「打开哔哩哔哩搜安卓」</b> → 真的去点屏幕</li>
-      <li><b>「每天八点提醒我带伞」</b> → 定时任务</li>
-    </ul>
-  </div>
-
-</div>
-
-<div class="toast" id="toast">已保存</div>
+<div id="toast"></div>
 
 <script>
-const $ = id => document.getElementById(id);
 const B = (typeof Android !== "undefined") ? Android : null;
-let RUN_PORT = 8080;
-try{ if(B && B.runPort) RUN_PORT = B.runPort() || 8080; }catch(e){}
-let webUp = false;
+const TOTAL = 3;
+let step = 0;
 
-function toast(m){
-  const t = $("toast"); t.textContent = m; t.classList.add("on");
-  setTimeout(() => t.classList.remove("on"), 1600);
-}
-function setDot(dot, val, text, cls){
-  const d = $(dot), v = $(val);
-  if(d){ d.className = "dot " + (cls || ""); }
-  if(v){ v.textContent = text; }
-}
-
-// ---------- 状态 ----------
-async function probeWeb(){
+function $(id){ return document.getElementById(id); }
+function call(n, a1, a2){
+  if (!B || typeof B[n] !== "function") return null;
   try{
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), 2500);
-    const r = await fetch("http://127.0.0.1:" + RUN_PORT + "/api/qq", {cache:"no-store", signal: ctl.signal});
-    clearTimeout(t);
-    const d = await r.json();
-    setDot("d-web", "v-web", "在线", "on");
-    webUp = true;
-    return d;
-  }catch(e){
-    setDot("d-web", "v-web", "未启动", "off");
-    webUp = false;
-    return null;
-  }
+    if (typeof a2 !== "undefined") return B[n](a1, a2);
+    if (typeof a1 !== "undefined") return B[n](a1);
+    return B[n]();
+  }catch(e){ return null; }
+}
+function toast(m, ms){
+  const el = $("toast");
+  el.textContent = String(m == null ? "" : m);
+  el.classList.add("on");
+  clearTimeout(el._t);
+  el._t = setTimeout(function(){ el.classList.remove("on"); }, ms || 1800);
+}
+function row(k, v, st){
+  return '<div class="chk"><span class="d ' + (st||"") + '"></span><span class="k">' + k +
+         '</span><span class="v">' + (v||"—") + '</span></div>';
 }
 
-function probeA11y(){
-  if(!B || typeof B.a11yEnabled !== "function"){
-    setDot("d-a11y", "v-a11y", "未知", "warn"); return;
-  }
-  let on = false;
-  try{ on = B.a11yEnabled(); }catch(e){}
-  setDot("d-a11y", "v-a11y", on ? "已开启" : "未开启", on ? "on" : "off");
+/* ---------- 统一进度：步骤占比 + 步内进度 ---------- */
+const STEP_BASE = [0, 40, 72];          // 三步分别占总进度的起点
+const STEP_SPAN = [40, 32, 28];         // 每步占的区间
+
+const PROGRESS = [
+  ["未开始", 0], ["检查容器", 8], ["创建容器", 15], ["容器就绪", 32],
+  ["安装 QQ", 40], ["QQ 就绪", 68], ["安装 NapCat", 78],
+  ["NapCat 就绪", 90], ["启动协议端", 94], ["协议端已启动", 100]
+];
+function progressOf(st){
+  let p = 0;
+  for (const kv of PROGRESS){ if (st.indexOf(kv[0]) >= 0) p = Math.max(p, kv[1]); }
+  return p;
 }
 
-function probeAstrbot(){
-  let has = false;
-  try{ has = B && B.astrbotInstalled ? B.astrbotInstalled() : false; }catch(e){}
-  if(has){
-    setDot("d-qq", "v-qq", "已安装", "on");
-    $("qqdesc").textContent = "已检测到 AstrBot。打开它扫码登录 QQ，端口设成 3001。";
-    $("astrbot").textContent = "打开 AstrBot";
-  }else{
-    setDot("d-qq", "v-qq", "未安装", "off");
-    $("qqdesc").textContent = "没检测到 AstrBot。QQ 登录靠它（自带 QQ + NapCat，无需 root）。";
-    $("astrbot").textContent = "去下载 AstrBot（约 95 MB）";
-  }
-  return has;
+let _shown = 0, _target = 0, _raf = null;
+
+function easeOutCubic(t){ return 1 - Math.pow(1 - t, 3); }
+
+/* 非线性过渡：每次都从当前值平滑追到目标值 */
+function setProgress(pct){
+  _target = Math.max(0, Math.min(100, pct));
+  if (_raf) return;
+  const start = _shown, from = _shown, to = _target;
+  const t0 = performance.now(), dur = 650;
+  _raf = requestAnimationFrame(function step_(now){
+    const k = Math.min(1, (now - t0) / dur);
+    _shown = from + (to - from) * easeOutCubic(k);
+    const el = $("bar");
+    if (el) el.style.width = _shown.toFixed(1) + "%";
+    if (k < 1 && Math.abs(_target - _shown) > 0.3){
+      _raf = requestAnimationFrame(step_);
+    } else {
+      _raf = null;
+      if (Math.abs(_target - _shown) > 0.3) setProgress(_target);
+    }
+  });
 }
 
-function probeConfig(){
-  let cfg = null;
-  try{ cfg = B && B.getConfig ? JSON.parse(B.getConfig()) : null; }catch(e){}
-  if(cfg && cfg.owner_uid){
-    setDot("d-cfg", "v-cfg", "已填 QQ " + cfg.owner_uid, "on");
-    $("qq").value = cfg.owner_uid || "";
-    if(cfg.api_key){ $("key").value = cfg.api_key.startsWith("sk-") ? "已保存" : cfg.api_key; }
-  }else{
-    setDot("d-cfg", "v-cfg", "未填写", "off");
-  }
-  return cfg;
+let _pShown = 0, _pTarget = 0, _pRaf = null;
+
+/* 卡片内准备进度：0~100，独立缓动 */
+function setPrepProgress(pct){
+  _pTarget = Math.max(0, Math.min(100, pct));
+  if (_pRaf) return;
+  const from = _pShown, to = _pTarget;
+  const t0 = performance.now(), dur = 520;
+  _pRaf = requestAnimationFrame(function tick(now){
+    const k = Math.min(1, (now - t0) / dur);
+    _pShown = from + (to - from) * easeOutCubic(k);
+    const el = $("pbar");
+    if (el) el.style.width = _pShown.toFixed(1) + "%";
+    if (k < 1 && Math.abs(_pTarget - _pShown) > 0.3){
+      _pRaf = requestAnimationFrame(tick);
+    } else {
+      _pRaf = null;
+      if (Math.abs(_pTarget - _pShown) > 0.3) setPrepProgress(_pTarget);
+    }
+  });
 }
 
-function probeRuntime(){
-  let hasTermux = false, running = false;
-  try{ hasTermux = B && B.termuxInstalled ? B.termuxInstalled() : false; }catch(e){}
-  const el = $("rtdesc");
-  if(!el) return false;
-  let hasRuntime = false;
-  try{ hasRuntime = B && B.runtimeReady ? B.runtimeReady() : false; }catch(e){}
-  if(webUp){
-    el.textContent = "服务在运行，点「进入控制台」就能用。";
-  }else if(hasRuntime){
-    el.textContent = "内置运行时可用，点「启动机器人」直接跑（不需要 Termux）。";
-  }else if(hasTermux){
-    el.textContent = "已装 Termux。点「启动机器人」会复制启动命令并打开 Termux。";
-  }else{
-    el.textContent = "这台手机还没有运行环境：用电脑一键部署，或照引导页手机直装。";
+function overallProgress(stepNo, stageText){
+  const base = STEP_BASE[stepNo] || 0;
+  const span = STEP_SPAN[stepNo] || 30;
+  if (stepNo !== 0) {
+    return base + (stepNo === 1 ? span * 0.6 : span);
   }
-  return hasTermux;
+  return base + span * (progressOf(stageText) / 100);
 }
 
-async function refreshAll(){
-  probeA11y(); probeAstrbot(); probeConfig(); probeRuntime();
-  const d = await probeWeb();
-  if(d){
-    $("sub").textContent = "本地服务运行中" + (d.online ? "，QQ 在线" : "，QQ 未登录");
-  }else{
-    $("sub").textContent = "本地服务未启动";
-  }
+function refreshPkg(){
+  const has = call("extHasPayload") === true;
+  $("pkgstate").textContent = has ? "已就绪" : "未选择";
+  $("pkgstate").style.color = has ? "var(--green)" : "var(--dim)";
 }
-refreshAll();
-setInterval(refreshAll, 8000);
 
-// ---------- 交互 ----------
-$("save").onclick = () => {
+function refreshPerm(){
+  const a11y = call("a11yEnabled") === true;
+  const batt = call("batteryOk") === true;
+  $("permlist").innerHTML =
+    row("无障碍服务", a11y ? "已开启" : "未开启", a11y ? "ok" : "wait") +
+    row("电池优化", batt ? "已放行" : "未放行", batt ? "ok" : "wait");
+}
+
+function refreshFinal(){
+  const rt = call("runtimeReady") === true;
+  const ctn = call("containerReady") === true;
+  const svc = call("serviceRunning") === true;
+  $("finallist").innerHTML =
+    row("运行时", rt ? "就绪" : "未就绪", rt ? "ok" : "bad") +
+    row("容器", ctn ? "就绪" : "未就绪", ctn ? "ok" : "bad") +
+    row("服务", svc ? "运行中" : "未启动", svc ? "ok" : "wait");
+}
+
+/* ---------- 步骤 ---------- */
+function show(n){
+  step = Math.max(0, Math.min(TOTAL - 1, n));
+  for (let i = 0; i < TOTAL; i++){
+    const c = $("s" + i);
+    if (c) c.classList.toggle("hide", i !== step);
+  }
+  $("stepnum").textContent = "第 " + (step + 1) + " / " + TOTAL + " 步";
+  try { localStorage.setItem("wz3", String(step)); } catch(e){}
+  call("navStep", step, TOTAL);
+  setProgress(overallProgress(step, $("pstate") ? $("pstate").textContent : ""));
+  if (step === 1) { refreshPerm(); autoAsk(); }
+  if (step === 2) refreshFinal();
+}
+
+/* ---------- 第 1 步 ---------- */
+$("pickdeb").onclick = function(){ call("extPick"); toast("选一个 .deb 文件"); setTimeout(refreshPkg, 1500); };
+
+let watchTimer = null;
+$("go").onclick = function(){
   const qq = ($("qq").value || "").trim();
-  let key = ($("key").value || "").trim();
-  if(key === "已保存") key = "";
-  if(!/^\d{5,12}$/.test(qq)){ toast("QQ 号要纯数字"); return; }
-  if(!B || !B.saveConfig){ toast("请在 App 里操作"); return; }
-  let r = "?";
-  try{ r = B.saveConfig(qq, key); }catch(e){ r = "异常：" + e; }
-  const h = $("savehint");
-  if(h) h.textContent = (r === "ok") ? "" : ("保存失败：" + r);
-  toast(r === "ok" ? "已保存" : ("保存失败：" + r));
-  refreshAll();
+  if (qq && !/^\d{5,12}$/.test(qq)) { toast("QQ 号格式不对"); return; }
+  if (qq) { const m = call("saveConfig", qq, ""); if (m) toast(m); }
+  if (call("extHasPayload") !== true) { toast("先选 QQ 安装包（.deb）"); return; }
+
+  setPrepProgress(0);
+  toast("已开始准备，后台执行中");
+  call("prepareAll");
+  if (watchTimer) clearInterval(watchTimer);
+  watchTimer = setInterval(function(){
+    let st = "";
+    try { st = call("prepareState") || ""; } catch(e){ st = ""; }
+    if (!st) st = "准备中";
+    $("pstate").textContent = st;
+    setPrepProgress(progressOf(st));
+    setProgress(overallProgress(0, st));
+    if (st.indexOf("可以") >= 0 || st.indexOf("失败") >= 0 ||
+        st.indexOf("没装上") >= 0 || st.indexOf("超时") >= 0){
+      clearInterval(watchTimer);
+      watchTimer = null;
+      refreshPkg();
+    }
+  }, 1200);
 };
 
-$("a11y").onclick = () => {
-  if(B && B.openA11y){ B.openA11y(); } else { toast("请在 App 里操作"); }
-  setTimeout(() => { probeA11y(); }, 1200);
+$("next0").onclick = function(){ show(1); };
+
+/* ---------- 第 2 步：自动申请 ---------- */
+let asked = false;
+function autoAsk(){
+  if (asked) return;
+  asked = true;
+  const a11y = call("a11yEnabled") === true;
+  const batt = call("batteryOk") === true;
+  if (!batt) { call("requestBattery"); }
+  if (!a11y) { call("openA11y"); }
+  setTimeout(refreshPerm, 1500);
+}
+$("reperm").onclick = function(){
+  if (call("batteryOk") !== true) call("requestBattery");
+  if (call("a11yEnabled") !== true) call("openA11y");
+  toast("已打开设置，按提示开启");
+  setTimeout(refreshPerm, 1500);
 };
+$("prev1").onclick = function(){ show(0); };
+$("next1").onclick = function(){ show(2); };
 
-$("astrbot").onclick = () => {
-  if(B && B.astrbotInstalled && B.astrbotInstalled()){
-    if(B.openAstrbot) B.openAstrbot();
-  }else{
-    if(B && B.openUrl) B.openUrl("https://github.com/MuFengDR/AstrBot-Bubble-Android-App/releases");
-    else toast("请在浏览器打开 GitHub");
-  }
-};
+/* ---------- 第 3 步 ---------- */
+$("open").onclick = function(){ call("openConsole"); };
+$("prev2").onclick = function(){ show(1); };
 
-window.rtLog = function(m){
-  const el = $("rtlog");
-  if(!el) return;
-  el.style.display = "block";
-  el.textContent += m + "\n";
-  el.scrollTop = el.scrollHeight;
-};
-window.rtDone = function(m){
-  const h = $("starthint");
-  if(h) h.textContent = m;
-  toast(m);
-};
-
-const START_CMD = "bash ~/aibot/start.sh";
-
-$("start").onclick = async () => {
-  // 1) 服务已经在跑 → 直接进控制台
-  const d = await probeWeb();
-  if(d){ toast("已经在运行了"); $("open").click(); return; }
-
-  // 2) 这个包自带运行时 → 直接在里面启动（不用 Termux）
-  let hasRuntime = false;
-  try{ hasRuntime = B && B.runtimeReady ? B.runtimeReady() : false; }catch(e){}
-
-  if(hasRuntime){
-    const el = $("rtlog");
-    if(el){ el.textContent = ""; el.style.display = "block"; }
-    const h = $("starthint");
-    if(h) h.textContent = "正在用内置运行时启动…";
-    toast(B.startRuntime ? B.startRuntime() : "启动中");
-    return;
-  }
-
-  // 3) 手机装了 Termux → 复制命令 + 打开 Termux
-  let hasTermux = false;
-  try{ hasTermux = B && B.termuxInstalled ? B.termuxInstalled() : false; }catch(e){}
-
-  if(hasTermux){
-    if(B && B.copyText) B.copyText(START_CMD);
-    if(B && B.openTermux) B.openTermux();
-    const h = $("starthint");
-    if(h) h.textContent = "已复制 " + START_CMD + "，在 Termux 里长按粘贴后回车";
-    toast("命令已复制，去 Termux 粘贴回车");
-  }else{
-    const h = $("starthint");
-    if(h) h.textContent = "没检测到 Termux —— 用电脑一键部署，或按引导页手机直装";
-    toast("这台手机还没有运行环境");
-  }
-};
-
-$("open").onclick = () => {
-  if(B && B.openConsole) B.openConsole();
-  else toast("控制台需要本地服务启动");
-};
-
-// 从无障碍设置页回来时刷新
-document.addEventListener("visibilitychange", () => {
-  if(!document.hidden){ setTimeout(refreshAll, 400); }
-});
+/* ---------- 启动 ---------- */
+(function boot(){
+  let cfg = {};
+  try { cfg = JSON.parse(call("getConfig") || "{}") || {}; } catch(e){}
+  if ($("qq") && cfg.qq) $("qq").value = cfg.qq;
+  let saved = 0;
+  try { saved = parseInt(localStorage.getItem("wz3") || "0", 10) || 0; } catch(e){}
+  show(saved >= 0 && saved < TOTAL ? saved : 0);
+  refreshPkg();
+  setInterval(function(){
+    if (step === 1) refreshPerm();
+    if (step === 2) refreshFinal();
+  }, 4000);
+})();
 </script>
 </body>
 </html>

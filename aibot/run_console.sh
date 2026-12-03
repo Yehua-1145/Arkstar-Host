@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# 启动 PhoneAgent 本地控制台
+# 启动 Arkstar 本地控制台
 export HOME=/data/data/com.termux/files/home
 export PATH=/data/data/com.termux/files/usr/bin:$PATH
 export LD_LIBRARY_PATH=/data/data/com.termux/files/usr/lib

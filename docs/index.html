@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta http-equiv="Cache-Control" content="no-store">
-<title>Botagent 手机直装（不用电脑）</title>
+<title>Arkstar · 会用手机的 AI 助手 手机直装（不用电脑）</title>
 <style>
   :root{
     --bg:#0b0f14; --card:#141b24; --line:#26313d; --fg:#e6edf3;
@@ -88,7 +88,8 @@
 <div class="wrap">
 
   <header>
-    <h1>手机直装 Botagent</h1>
+    <h1>手机直装 Arkstar</h1>
+<p>把闲置手机变成会用手机的 AI 助手 —— 不用电脑、不用 root、全程本机</p>
     <div class="sub">不用电脑 · 不用 root · 一台闲置安卓机</div>
     <div class="badge" id="dev">检测中…</div>
     <div class="sub" style="margin-top:10px">两条路：懒人版走上面「单 APK」，稳妥版走下面四步</div>
@@ -108,12 +109,12 @@
       装完只需要填 <b>QQ 号 + API Key</b>，点一下「启动」就能跑。
     </div>
     <a class="btn" style="background:#238636"
-       href="https://github.com/Yehua-1145/-QQbot-/releases/tag/v2.0.0-beta"
+       href="https://github.com/Yehua-1145/phone-botagent/releases/tag/v2.0.0-beta"
        target="_blank" rel="noopener">
-      下载 Botagent-v2.0-beta.apk（18 MB）
+      下载 Botagent-v2.0-beta.apk（52 MB，内置运行时 + NapCat）
     </a>
     <a class="btn ghost"
-       href="https://github.com/Yehua-1145/-QQbot-/blob/v2-embedded-runtime/README-v2.md"
+       href="https://github.com/Yehua-1145/phone-botagent/blob/v2-embedded-runtime/README-v2.md"
        target="_blank" rel="noopener">
       看 v2 使用说明
     </a>
@@ -164,7 +165,7 @@
       在 Termux 里长按屏幕 → Paste（或音量键 + V）粘贴下面这条，回车。
       <b>大约 3~8 分钟</b>，中途会问几个问题（QQ 号、API Key）。
     </div>
-    <pre id="cmd">pkg install -y curl && bash -c "$(curl -sL https://cdn.jsdelivr.net/gh/Yehua-1145/-QQbot-@main/install_phone.sh)"</pre>
+    <pre id="cmd">pkg install -y curl && bash -c "$(curl -sL https://cdn.jsdelivr.net/gh/Yehua-1145/phone-botagent@main/install_phone.sh)"</pre>
     <button class="btn" id="copy">复制命令</button>
     <div class="note">
       如果卡住不动：按 <b>Ctrl</b>+<b>C</b> 停掉，先单独跑 <code>pkg install curl</code> 看看有没有报错。
@@ -215,8 +216,8 @@ apt update && pkg install -y python</pre>
 
   <details>
     <summary>想让 AI 替你点屏幕（可选）</summary>
-    <p>解压包里有 <code>手机端手动部署/Botagent.apk</code>，装上，去
-       <b>设置 → 无障碍 → 已下载的服务 → Botagent</b> 打开。之后在 QQ 里说
+    <p>解压包里有 <code>手机端手动部署/Arkstar.apk</code>，装上，去
+       <b>设置 → 无障碍 → 已下载的服务 → Arkstar</b> 打开。之后在 QQ 里说
        「帮我把设置里的护眼模式关掉」它就能自己点了。</p>
     <p>注意：重装 App 后无障碍会被系统关掉，需要重新开一次。</p>
   </details>
@@ -242,7 +243,7 @@ bash ~/aibot/status.sh    # 看状态</pre>
   </div>
 
   <footer>
-    <a href="https://github.com/Yehua-1145/-QQbot-" target="_blank" rel="noopener">GitHub 仓库</a>
+    <a href="https://github.com/Yehua-1145/phone-botagent" target="_blank" rel="noopener">GitHub 仓库</a>
     ·
     <a href="https://wwbxc.lanzoub.com/b011mly7ud" target="_blank" rel="noopener">备用下载（蓝奏云）</a>
     <br>
@@ -306,5 +307,6 @@ document.getElementById("copy").addEventListener("click", async () => {
   else el.textContent = "建议用手机打开本页";
 })();
 </script>
+<p style='color:#8b949e;font-size:13px'>首次部署约 10 分钟（需自备 QQ 安装包），之后开机即用。</p>
 </body>
 </html>

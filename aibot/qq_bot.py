@@ -1,9 +1,21 @@
 #!/usr/bin/env python3
-# PhoneAgent QQ entry - handles text, images and file messages
+# Arkstar QQ entry - handles text, images and file messages
 # Messages are queued and answered with a minimum interval to avoid spam-bans.
 # ---- 路径根（内置运行时用环境变量指过来，Termux 下保持默认）----
 import os as _os_paths
-_HOME_ROOT = _os_paths.environ.get("BOTAGENT_HOME_ROOT") or "/data/data/com.termux/files/home"
+import sys
+def _detect_home_root():
+    """aibot 目录的上一级（v1.1=termux home，v2=files/），不写死路径。"""
+    _env = _os_paths.environ.get("BOTAGENT_HOME_ROOT")
+    if _env:
+        return _env
+    try:
+        return _os_path.dirname(_os_path.dirname(_os_path.abspath(__file__)))
+    except Exception:
+        return "/data/data/com.termux/files/home"
+
+
+_HOME_ROOT = _detect_home_root()
 _PREFIX_ROOT = _os_paths.environ.get("BOTAGENT_PREFIX") or "/data/data/com.termux/files/usr"
 
 import base64
@@ -40,6 +52,13 @@ try:
         _BOT_CFG = _d
 except Exception:
     _BOT_CFG = {}
+
+# 协议端地址与令牌：config.json 里的 proto_ws / proto_token（环境变量优先级最高）
+# 这样协议端可以是 NapCat、AstrBot 自带的那个，或者任何 OneBot v11 实现
+if _BOT_CFG.get("proto_ws") and not os.environ.get("PHONEAGENT_NAPCAT_WS"):
+    NAPCAT_WS = str(_BOT_CFG["proto_ws"]).strip()
+if _BOT_CFG.get("proto_token") and not os.environ.get("PHONEAGENT_NAPCAT_TOKEN"):
+    NAPCAT_TOKEN = str(_BOT_CFG["proto_token"]).strip()
 
 OWNER_UID = int(_BOT_CFG.get("owner_uid")
                 or os.environ.get("PHONEAGENT_OWNER_UID") or 0)
@@ -124,6 +143,36 @@ def _load_perms():
         return d
 
 
+def _claim_owner(uid):
+    """还没设过真正的主人时，第一个私聊的人接管（只写 owner_uid 和白名单）。
+
+    背景：出厂配置里 owner_uid 是个占位数字（10001），
+    不接管的话真人私聊全部被白名单静默丢弃 —— 用户只会看到"没回消息"。
+    """
+    global OWNER_UID, ALLOWED_PRIVATE_UIDS
+    try:
+        cfg = _json.load(open(_HOME_ROOT + "/aibot/config.json", encoding="utf-8"))
+    except Exception:
+        return False
+    cfg["owner_uid"] = int(uid)
+    uids = [int(x) for x in (cfg.get("allowed_private_uids") or []) if int(x) >= 100000]
+    if int(uid) not in uids:
+        uids.append(int(uid))
+    cfg["allowed_private_uids"] = uids
+    try:
+        tmp = _HOME_ROOT + "/aibot/config.json.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            _json.dump(cfg, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, _HOME_ROOT + "/aibot/config.json")
+    except Exception as e:
+        log("claim owner: 写配置失败 %s" % e)
+        return False
+    OWNER_UID = int(uid)
+    ALLOWED_PRIVATE_UIDS = set(uids)
+    log("claimed owner: %s（自动接管，之后只有白名单能私聊）" % uid)
+    return True
+
+
 def _save_perms(d):
     import json as _json
     try:
@@ -136,18 +185,61 @@ def _save_perms(d):
         return False
 
 
+_R18_WL_CACHE = {"ts": None, "uids": set(), "groups": set()}
+
+
+def _r18_whitelist():
+    """读「深度抓图」的共享白名单（每次配置变化自动生效）。
+
+    控制台写的是 r18_allowed_uids / r18_allowed_groups；
+    老配置里可能叫 adult_uids / adult_groups。两个都认。
+    """
+    import json as _json
+    cfg_path = os.path.join(_HOME_ROOT, "aibot", "config.json")
+    try:
+        ts = os.path.getmtime(cfg_path)
+    except Exception:
+        ts = None
+    if ts is not None and _R18_WL_CACHE["ts"] == ts:
+        return _R18_WL_CACHE["uids"], _R18_WL_CACHE["groups"]
+    uids, groups = set(), set()
+    try:
+        with open(cfg_path, encoding="utf-8") as f:
+            c = _json.load(f)
+        for k in ("r18_allowed_uids", "adult_uids"):
+            for x in (c.get(k) or []):
+                try:
+                    uids.add(int(x))
+                except Exception:
+                    pass
+        for k in ("r18_allowed_groups", "adult_groups"):
+            for x in (c.get(k) or []):
+                try:
+                    groups.add(int(x))
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    _R18_WL_CACHE["ts"] = ts
+    _R18_WL_CACHE["uids"] = uids
+    _R18_WL_CACHE["groups"] = groups
+    return uids, groups
+
+
 def _adult_uids():
     """能用成人图源的账号。深度抓图关着时恒为空集。"""
     if not _r18_master_on():
         return set()
-    return set(ADULT_UIDS) | set(_load_perms()["adult_uids"])
+    wl_uids, _ = _r18_whitelist()
+    return set(ADULT_UIDS) | wl_uids | set(_load_perms()["adult_uids"])
 
 
 def _adult_groups():
     """能用成人图源的群。深度抓图关着时恒为空集。"""
     if not _r18_master_on():
         return set()
-    return set(ADULT_GROUPS) | set(_load_perms()["adult_groups"])
+    _, wl_groups = _r18_whitelist()
+    return set(ADULT_GROUPS) | wl_groups | set(_load_perms()["adult_groups"])
 
 
 def _r18_blocked_reason(uid, gid, mtype):
@@ -351,6 +443,9 @@ _LAST_RELOGIN = [0.0]
 _LAST_ALERT = [0.0]
 
 
+_offline_since = {"ts": 0}
+
+
 def _notify_android(title, text):
     """在手机通知栏弹一条提示（掉登录/发送通道坏了，别默默失败）。"""
     try:
@@ -432,7 +527,7 @@ def _send_images(ws, mtype, uid, group_id, text, images):
             header = _with_at(header)
         nodes = []
         if header:
-            nodes.append({"type": "node", "data": {"name": "PhoneAgent", "uin": bot_uin, "content": header}})
+            nodes.append({"type": "node", "data": {"name": "Arkstar", "uin": bot_uin, "content": header}})
         for item in chunk:
             # 本地文件走 file://，其它（base64/data）走 base64://
             if isinstance(item, str) and item.startswith("file://"):
@@ -442,7 +537,7 @@ def _send_images(ws, mtype, uid, group_id, text, images):
             else:
                 cq = "[CQ:image,file=base64://%s]" % item
             nodes.append({"type": "node", "data": {
-                "name": "PhoneAgent", "uin": bot_uin, "content": cq}})
+                "name": "Arkstar", "uin": bot_uin, "content": cq}})
         if mtype == "group":
             action = {"action": "send_group_forward_msg",
                       "params": {"group_id": group_id, "messages": nodes}}
@@ -545,7 +640,7 @@ def _sanitize_for(uid, text):
     try:
         if time.time() - _LAST_ERR_DM[0] > 60:
             _LAST_ERR_DM[0] = time.time()
-            _notify_android("PhoneAgent：有访客触发了报错", "已隐藏细节，原文见 qq_bot.log")
+            _notify_android("Arkstar：有访客触发了报错", "已隐藏细节，原文见 qq_bot.log")
     except Exception:
         pass
     return ERR_SAFE_REPLY
@@ -603,9 +698,9 @@ def _send_text(ws, mtype, uid, group_id, text, timeout=15):
         _DEAD_FAILS[0] = 0
     if _SEND_FAILS[0] >= 2 and (time.time() - _LAST_ALERT[0]) > 600:
         _LAST_ALERT[0] = time.time()
-        _notify_android("PhoneAgent：QQ 消息发不出去",
+        _notify_android("Arkstar：QQ 消息发不出去",
                         "连续 %d 次发送失败（%s）。多半是 QQ 掉登录或 NapCat 卡死，"
-                        "打开 PhoneAgent 看一眼。" % (_SEND_FAILS[0], str(msg)[:70]))
+                        "打开 Arkstar 看一眼。" % (_SEND_FAILS[0], str(msg)[:70]))
     return False
 
 
@@ -615,7 +710,17 @@ def _pace():
         wait = REPLY_INTERVAL - (time.time() - _LAST_REPLY[0])
         _LAST_REPLY[0] = time.time() + max(wait, 0.0)
     if wait > 0:
-        time.sleep(wait)
+        # 分片等待：期间协议端一恢复就立刻重连，不用干等 5 分钟
+        _slept = 0
+        while _slept < wait:
+            time.sleep(3)
+            _slept += 3
+            try:
+                if _ws_port_alive():
+                    log("协议端已恢复，立即重连（省下 %ds 等待）" % (wait - _slept))
+                    break
+            except Exception:
+                pass
 
 
 class QQStream:
@@ -640,7 +745,7 @@ class QQStream:
 
     @classmethod
     def _cut_point(cls, body, target):
-        """硬切之前先往回找自然断点（逗号/括号），别把 "PhoneAgent" 劈成两半。"""
+        """硬切之前先往回找自然断点（逗号/括号），别把 "Arkstar" 劈成两半。"""
         target = min(target, len(body))
         lo = max(0, target - 24)
         for i in range(target - 1, lo - 1, -1):
@@ -1076,12 +1181,25 @@ def _flush_images(force=False, text=""):
 def _image_sender(url):
     """Collect an image (URL or data:image;base64) so it can be merged into the
     next reply as a chat-transcript style bubble (text + images)."""
-    # 本地文件路径：直接交给 QQ 用 file:// 读取，省掉 base64 编解码
+    # 本地文件：读成 base64 再发。
+    # 不能用 file:// —— 协议端跑在 proot 容器里，容器里没有 /sdcard，
+    # 拿不到宿主机路径，会直接发失败（这就是"发图不行"的原因）。
     if url and url.startswith("/") and os.path.isfile(url):
-        _turn().setdefault("pending_images", []).append("file://" + url)
-        log("image queued (local file) %s" % os.path.basename(url))
-        _flush_images()
-        return
+        try:
+            with open(url, "rb") as f:
+                raw = f.read(8 * 1024 * 1024)
+            raw2 = _shrink_image(raw)
+            if len(raw2) != len(raw):
+                log("image shrunk %d -> %d bytes" % (len(raw), len(raw2)))
+            b64 = base64.b64encode(raw2).decode("ascii")
+            _turn().setdefault("pending_images", []).append(b64)
+            log("image queued (local->base64) %s %d bytes"
+                % (os.path.basename(url), len(raw2)))
+            _flush_images()
+            return
+        except Exception as e:
+            log("local image read failed %s: %s" % (url, e))
+            return
     if url.startswith("data:image;base64,"):
         b64 = url.split(",", 1)[1]
         try:
@@ -1357,7 +1475,15 @@ def on_message(ws, message):
         if _nt in ("notify", "poke") and (_nst == "poke" or _nt == "poke"):
             _puid = data.get("user_id")
             _pgid = data.get("group_id")
-            _SELF = int(_ctx().get("self_id") or 0)
+            _target = int(data.get("target_id") or 0)
+            _SELF = int(_ctx().get("self_id") or 0) or int(BOT_UIN or 0)
+            # 只看「拍的是谁」：群里 A 拍 B 时不要插话，只回应拍到机器人自己的
+            if _SELF and _puid == _SELF:
+                log("poke: 自己拍别人（%s），跳过" % _target)
+                return
+            if _SELF and _target and _target != _SELF:
+                log("poke: %s 拍的是 %s，不是拍我，跳过" % (_puid, _target))
+                return
             if _puid and _puid != _SELF:
                 import threading as _pth
                 import random as _pr
@@ -1436,7 +1562,17 @@ def on_message(ws, message):
     if mtype == "private":
         # 私聊白名单（主人 + 授权用户 + 运行时授权）
         if uid not in ALLOWED_PRIVATE_UIDS and uid not in _adult_uids():
-            return
+            # 出厂占位主人（<100000）时，第一个真人私聊自动接管
+            if (OWNER_UID or 0) < 100000 and uid and int(uid) >= 100000:
+                if _claim_owner(uid):
+                    _reply(ws, mtype, uid, None,
+                           "已把你设为主人（原配置里没有真人账号）。"
+                           "以后只有你的私聊会得到回复。")
+                else:
+                    return
+            else:
+                log("drop private from %s (not in whitelist; add to allowed_private_uids)" % uid)
+                return
     elif mtype == "group":
         # only whitelisted groups, and only when the bot is @mentioned
         if gid not in ALLOWED_GROUPS:
@@ -1945,13 +2081,21 @@ def on_error(ws, error):
 
 def on_close(ws, code, msg):
     # 记下关闭码/原因：被 NapCat 踢、QQ 掉线、端口关了，能区分开
-    log("ws closed code=%s reason=%s" % (code, str(msg)[:120]))
+    global _drops, _last_drop
+    _drops += 1
+    _last_drop = {"ts": int(time.time()), "code": code, "msg": str(msg)[:100]}
+    log("ws closed code=%s reason=%s (累计掉线 %d 次)"
+        % (code, str(msg)[:120], _drops))
 
 
 def on_open(ws):
     global _WS
     _WS = ws
     _ctx()["ws"] = ws
+    try:
+        _backoff_reset()
+    except Exception:
+        pass
     log("connected to NapCat")
 
 
@@ -2028,7 +2172,8 @@ def _health_loop():
         try:
             with open(AIBOT_DIR + "/qq_state.json", "w", encoding="utf-8") as _f:
                 json.dump({"ts": int(time.time()), "online": online,
-                           "napcat_ok": bool(ok)}, _f)
+                           "napcat_ok": bool(ok),
+                           "drops": _drops, "last_drop": _last_drop}, _f)
         except Exception:
             pass
 
@@ -2053,6 +2198,14 @@ def _health_loop():
                     log("QQ offline for 3 min -> notify + restart napcat to force re-login")
                     _notify_android("QQ 账号离线了",
                                     "NapCat 正常但 QQ 已离线，需要重新扫码登录（正在自动重拉）")
+                    # 邮件告警（可关；失败只记日志）
+                    try:
+                        import alerts
+                        alerts.notify_offline("QQ 账号离线（NapCat 正常，需要重新登录）",
+                                              "已尝试自动重拉协议端")
+                        _offline_since["ts"] = time.time()
+                    except Exception as _e:
+                        log("alert mail failed: %s" % _e)
                     try:
                         os.system("sh /data/local/tmp/napcat_quick.sh >/dev/null 2>&1 &")
                     except Exception:
@@ -2062,6 +2215,15 @@ def _health_loop():
             if offline >= 3:
                 log("QQ account back online")
                 _notify_android("QQ 已重新上线", "账号恢复在线")
+                try:
+                    import alerts
+                    _mins = 0
+                    if _offline_since.get("ts"):
+                        _mins = int((time.time() - _offline_since["ts"]) / 60)
+                        _offline_since["ts"] = 0
+                    alerts.notify_recovered(_mins)
+                except Exception as _e:
+                    log("alert mail failed: %s" % _e)
             offline = 0
 
         # 晚安自检：到点主动发一条，确认链路活着
@@ -2171,8 +2333,13 @@ def _task_fire(t):
     if action == "shell":
         try:
             import subprocess as _sp
-            pr = _sp.run(["su", "-c", content], capture_output=True,
-                         text=True, timeout=120)
+            import shutil as _shp
+            _env = dict(os.environ)
+            _env["PATH"] = "/system/bin:/system/xbin:" + _env.get("PATH", "")
+            _su = _shp.which("su")
+            _argv = ([_su, "-c", content] if _su else ["sh", "-c", content])
+            pr = _sp.run(_argv, capture_output=True,
+                         text=True, timeout=120, env=_env)
             out = ((pr.stdout or "") + (pr.stderr or "")).strip()
             log("task shell rc=%s out=%s" % (pr.returncode, out[:200]))
 
@@ -2321,12 +2488,148 @@ def _task_loop():
 
 
 
+# ---------------- OneBot ws:3001 自动补齐 ----------------
+# NapCat 首次登录后才生成 onebot11_<uin>.json，默认 websocketServers 是空数组，
+# 不补这一条 3001 永远不会监听 —— 用户会卡在"登录成功但连不上"。
+_ONEBOT_CFG_DIR = (_HOME_ROOT + "/ubuntu/opt/QQ/resources/app/napcat/config")
+_ONEBOT_WS = {
+    "name": "ws", "enable": True, "host": "127.0.0.1", "port": 3001,
+    "messagePostFormat": "array", "reportSelfMessage": False, "token": "",
+    "enableForcePushEvent": True, "debug": False, "heartInterval": 30000,
+}
+
+
+def _onebot_cfg_files():
+    try:
+        return [f for f in os.listdir(_ONEBOT_CFG_DIR)
+                if f.startswith("onebot11_") and f.endswith(".json")]
+    except Exception:
+        return []
+
+
+def _ensure_onebot_ws(verbose=True):
+    """检查并补齐 3001。返回 True 表示这次真的改了（调用方据此重连）。"""
+    changed = False
+    for fn in _onebot_cfg_files():
+        p = os.path.join(_ONEBOT_CFG_DIR, fn)
+        try:
+            with open(p, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except Exception:
+            continue
+        net = cfg.get("network")
+        if not isinstance(net, dict):
+            continue
+        servers = net.get("websocketServers")
+        if not isinstance(servers, list):
+            servers = []
+        ok = any(isinstance(x, dict) and int(x.get("port") or 0) == 3001 for x in servers)
+        if ok:
+            continue
+        servers.append(dict(_ONEBOT_WS))
+        net["websocketServers"] = servers
+        cfg["network"] = net
+        try:
+            tmp = p + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, p)
+            changed = True
+            if verbose:
+                _log("[onebot] 已给 %s 补上 ws:3001，重启协议端后生效" % fn)
+        except Exception as e:
+            if verbose:
+                _log("[onebot] 写 %s 失败：%s" % (fn, e))
+    return changed
+
+
+def _onebot_watch():
+    """后台线程：每 5 秒检查一次，首次补齐后退出。"""
+    for _ in range(180):
+        if _ensure_onebot_ws() and _port_open("127.0.0.1", 3001):
+            return
+        time.sleep(5)
+
+
+def _port_open(host, port, timeout=0.4):
+    import socket
+    s = None
+    try:
+        s = socket.socket()
+        s.settimeout(timeout)
+        s.connect((host, port))
+        return True
+    except Exception:
+        return False
+    finally:
+        try:
+            if s:
+                s.close()
+        except Exception:
+            pass
+
+
+# ===== 重连退避：别用固定 5 秒狂刷，容易被腾讯判异常 =====
+_drops = 0                # 本次运行累计掉线次数
+_last_drop = None         # 最近一次掉线的关闭码
+_BACKOFF = [5, 15, 30, 60, 120, 300]
+_backoff_i = 0
+_backoff_next = _BACKOFF[0]
+_backoff_since = 0.0      # 这一次断线开始的时间
+_last_online = 0.0        # 上次确认在线的时间
+
+
+def _backoff_reset():
+    global _backoff_i, _backoff_next, _backoff_since
+    _backoff_i = 0
+    _backoff_next = _BACKOFF[0]
+    _backoff_since = 0.0
+
+
+def _backoff_bump():
+    """断线一次，退避时间加长一档，返回本档秒数。"""
+    global _backoff_i, _backoff_next, _backoff_since
+    if not _backoff_since:
+        _backoff_since = time.time()
+    _backoff_next = _BACKOFF[min(_backoff_i, len(_BACKOFF) - 1)]
+    _backoff_i += 1
+    return _backoff_next
+
+
+def _ws_port_alive():
+    """协议端 ws 端口是不是已经能连上（用来提前结束退避）。"""
+    import socket as _sk
+    try:
+        _pr = urllib.parse.urlparse(NAPCAT_WS)
+        _host = _pr.hostname or "127.0.0.1"
+        _port = _pr.port or 3001
+        _t = _sk.create_connection((_host, _port), timeout=0.6)
+        _t.close()
+        return True
+    except Exception:
+        return False
+
+
+def _down_seconds():
+    return (time.time() - _backoff_since) if _backoff_since else 0
+
+
 def main():
     other = _take_pidfile("qq_bot")
     if other:
         log("another qq_bot already running (pid %d), exit" % other)
         return
-    log("=== PhoneAgent QQ bot starting ===")
+    _backend = str(_BOT_CFG.get("proto_backend") or "napcat").strip().lower()
+    if _backend == "a11y":
+        # 兜底模式：只主动发（webui → a11y_backend），不连 ws 3001，
+        # 也不跑健康检查/协议端自愈，免得一直掉线重连刷屏。
+        log("proto backend: a11y（兜底模式，仅能主动发送）")
+        log("ws 已跳过：不连接 %s，发送走 GET /api/a11y + POST /api/a11y_send"
+            % NAPCAT_WS)
+        while True:
+            time.sleep(3600)
+    log("=== Arkstar QQ bot starting ===")
+    log("proto backend: %s" % _backend)
     log("napcat ws: %s%s" % (NAPCAT_WS, "  (token set)" if NAPCAT_TOKEN else ""))
     for i in range(max(1, WORKERS)):
         threading.Thread(target=_worker, daemon=True).start()
@@ -2336,6 +2639,81 @@ def main():
     threading.Thread(target=_task_loop, daemon=True).start()
     log("task loop started (每 20 秒检查一次自动任务)")
     log("health loop started (night ping at %s)" % NIGHT_PING)
+    # 每小时轮换 50 张图：抓图 → 轮换 → 同步到 App 私有图库
+    # 校园网不稳，失败就等下一轮，不删旧图
+    def _prefetch_hourly():
+        import subprocess as _sp
+        script = os.path.dirname(os.path.abspath(__file__)) + "/prefetch.py"
+        env = dict(os.environ)
+        env["BOTAGENT_HOME_ROOT"] = _HOME_ROOT
+        env["BOTAGENT_PREFIX"] = _PREFIX_ROOT
+        time.sleep(45)                      # 先让机器人自己连上协议端
+        while True:
+            try:
+                pr = _sp.run([sys.executable, script, "--hourly"], env=env,
+                             capture_output=True, text=True, timeout=1800)
+                tail = ((pr.stdout or "") + (pr.stderr or "")).strip().splitlines()
+                log("图库轮换完成: %s" % (tail[-1] if tail else "无输出"))
+            except Exception as e:
+                log("图库轮换失败: %s" % e)
+            time.sleep(3600)                # 每小时一次
+
+    import sys as _sys_o
+    threading.Thread(target=_prefetch_hourly, daemon=True).start()
+    log("图库每小时轮换已启动（50 张/小时）")
+
+    # 系统级通道：靠通知读消息 + 无障碍发消息（不碰协议）
+    _sys_on = bool(_BOT_CFG.get("system_channel")) or _backend == "system"
+    if _sys_on:
+        def _sys_handle(ev):
+            """通知里只有昵称/内容，没 uin；这里只在「私聊、且昵称=主人」时回。"""
+            text = (ev.get("text") or "").strip()
+            if not text:
+                return None
+
+            # 抓图指令：直接截图发过去（不经过模型）
+            _t = text.lower()
+            if any(k in _t for k in ("截图", "截屏", "看屏幕", "拍屏", "抓图")):
+                try:
+                    import qq_system as _qs
+                    ok, msg = _qs.screenshot_and_send(ev.get("title") or "")
+                    log("抓图结果: %s（%s）" % (msg, "ok" if ok else "fail"))
+                    if ok:
+                        return None          # 图已经发了，不再回文字
+                    return {"nick": ev.get("title") or "",
+                            "text": "截图失败：%s" % msg}
+                except Exception as e:
+                    log("抓图异常: %s" % e)
+                    return {"nick": ev.get("title") or "",
+                            "text": "截图异常：%s" % e}
+
+            try:
+                reply = agent.run_agent(text, verbose=False, mode="normal")
+            except Exception as e:
+                log("system channel agent fail: %s" % e)
+                return None
+            if not reply:
+                return None
+            # 群消息就回群，私聊就回人
+            if ev.get("is_group") and ev.get("group_uin"):
+                return {"group_uin": ev["group_uin"],
+                        "nick": ev.get("title") or "",
+                        "text": str(reply)[:1500]}
+            return {"nick": ev.get("title") or "", "text": str(reply)[:1500]}
+
+        def _sys_run():
+            try:
+                import qq_system
+                qq_system.pump(_sys_handle)
+            except Exception as e:
+                log("system channel exit: %s" % e)
+
+        threading.Thread(target=_sys_run, daemon=True).start()
+        log("系统通道已开启（通知收 + 无障碍发）")
+
+    if _backend != "system":
+        # NapCat 登录后自动补 ws:3001（没这条 3001 不会监听）
+        threading.Thread(target=_onebot_watch, daemon=True).start()
     while True:
         try:
             hdr = (["Authorization: Bearer " + NAPCAT_TOKEN] if NAPCAT_TOKEN else None)
@@ -2345,8 +2723,14 @@ def main():
             ws.run_forever(ping_interval=None)
         except Exception as e:
             log("exception: %s" % e)
-        log("reconnect in 5s...")
-        time.sleep(5)
+        wait = _backoff_bump()
+        down = _down_seconds()
+        log("reconnect in %ds... (已断 %ds，第 %d 次)"
+            % (wait, int(down), _backoff_i))
+        if int(down) >= 300:
+            log("已经断了 %d 分钟。可能被顶号或在风控，"
+                "建议检查其它设备是否登录同一账号" % int(down // 60))
+        time.sleep(wait)
 
 
 if __name__ == "__main__":
