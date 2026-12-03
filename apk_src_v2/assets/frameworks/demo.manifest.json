@@ -1,0 +1,45 @@
+{
+  "id": "demo",
+  "name": "Demo 框架",
+  "version": "1.0",
+  "kind": "python",
+  "install": {
+    "steps": [
+      {
+        "run": "apt-get update -qq >/dev/null 2>&1 || true",
+        "timeout": 240
+      },
+      {
+        "run": "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 >/dev/null 2>&1; /usr/bin/python3 -V",
+        "timeout": 600
+      }
+    ]
+  },
+  "run": {
+    "workdir": "/opt/demo",
+    "cmd": "/usr/bin/python3 server.py",
+    "env": {
+      "PORT": "${PORT}"
+    }
+  },
+  "ports": [
+    {
+      "name": "webui",
+      "default": 6190,
+      "probe": "/"
+    }
+  ],
+  "health": {
+    "type": "http",
+    "port": "webui",
+    "path": "/",
+    "expect": 200,
+    "interval": 10,
+    "timeout": 3
+  },
+  "requires": {
+    "memory_mb": 32,
+    "disk_mb": 5
+  },
+  "tools": []
+}

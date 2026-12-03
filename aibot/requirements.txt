@@ -1,0 +1,16 @@
+# 版本以 Termux 上 python3.14 的 site-packages 为准；编译型扩展必须与 CPython 版本一致。
+
+# --- JM 客户端 ---
+curl_cffi            # HTTP / TLS 指纹伪装
+cffi
+pycryptodome         # import Crypto
+pyyaml
+
+# --- 其他 ---
+pillow               # import PIL
+certifi              # CA 证书（配合 SSL_CERT_FILE）
+websocket-client     # OneBot v11 ws
+requests
+beautifulsoup4
+lxml
+# 注：与特定图源相关的可选依赖不随仓库分发（见私有说明）

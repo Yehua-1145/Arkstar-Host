@@ -1,0 +1,54 @@
+# ==== 敏感文件（绝对不要提交）====
+config.json
+config.json.tmp
+webui_token.txt
+feedback.jsonl
+sent_albums.json
+perms.json
+*.log
+*.pid
+
+# ==== 个人素材（你的头像/动图，别人不需要）====
+aibot/assets/bili_avatar.png
+aibot/assets/welcome.gif
+aibot/assets/welcome.webp
+
+# ==== 运行时产物 ====
+__pycache__/
+*.pyc
+*.apk.idsig
+PhoneAgent.apk
+
+# ==== 手机侧脚本里可能含本机路径/账号 ====
+aux_phone/scripts/run_qq_root_mi6.sh
+/data/local/tmp/
+
+# ==== 本地详细文档（含成人图源细节，不进公开仓库）====
+README.local.md
+docs/*.local.md
+
+# ===== 系统级通道（个人使用，不公开）=====
+aibot/qq_system.py
+apk_src_v2/src/com/botagent/QqNotifyService.java
+private/
+
+# ==== 加密后的抓图模块（不进仓库；打包前用 tools/inject_prefetch.py 注入）====
+aibot/prefetch.bin
+
+# ==== 打包产物 / 大二进制（不进仓库）====
+*.apk
+*.apk.idsig
+apk_src_v2/assets/runtime.zip
+apk_src_v2/assets/rootfs.tar.gz
+apk_src_v2/napcat_assets/
+apk_src_v2/assets/frameworks/*.fwpkg
+apk_src_v2/assets/frameworks/*.tar.gz
+aibot/prefetch.bin
+
+# ==== 私有说明（本地使用，不发布）====
+README.local.md
+README-v2.md
+private/
+
+# ������ .so������ʱ�� rootfs ȡ������⣩
+apk_src_v2/assets/libshim/

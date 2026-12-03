@@ -1,0 +1,23 @@
+# 文档索引
+
+## 先看这两篇
+- [定位与路线](positioning-and-roadmap.md) —— 我们做什么、不做什么、接下来做什么
+- [框架接入规范](framework-spec.md) —— 一个新的机器人框架怎么装进来
+
+## 架构与实现
+- [通信通道](communication-channels.md)
+- [OneBot 端口约定](onebot-port.md)
+- [协议端后端（NapCat / 无障碍兜底）](proto-backends.md)
+- [离线与热更新](offline-and-hotupdate.md)
+- [NapCat 注入说明](napcat-inject.md)
+
+## 运维与排错
+- [已知问题](v2-known-issues.md)
+- [迁移检查清单](migration-checklist.md)
+- [抓图模块打包说明](prefetch-packaging.md)
+
+## 历史与规划
+- [下一轮计划](roadmap-next.md)
+- [UX 升级方案](ux-upgrade-plan.md)
+- [v3 设计](v3-design.md)
+- [上游风险记录](upstream-risk.md)

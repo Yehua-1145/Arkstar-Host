@@ -1,0 +1,37 @@
+{
+  "id": "astrbot",
+  "name": "AstrBot",
+  "version": "3.5.x",
+  "kind": "python",
+
+  "install": {
+    "steps": []
+  },
+
+  "run": {
+    "workdir": "/opt/astrbot",
+    "cmd": "python3 main.py",
+    "env": { "ASTRBOT_PORT": "${PORT}" }
+  },
+
+  "ports": [
+    { "name": "webui", "default": 6185, "probe": "/" }
+  ],
+
+  "health": {
+    "type": "http",
+    "port": "webui",
+    "path": "/",
+    "expect": 200,
+    "interval": 10,
+    "timeout": 3
+  },
+
+  "requires": {
+    "rootfs": "ubuntu-22.04",
+    "memory_mb": 512,
+    "disk_mb": 900
+  },
+
+  "tools": ["grab_image", "send_qq", "device_status"]
+}
