@@ -1,21 +1,33 @@
-MIT License
+Arkstar Host 非商业许可 1.0（Arkstar Host Noncommercial License 1.0）
 
-Copyright (c) 2026 <你的名字或昵称>
+Copyright (c) 2026 Yehua-1145
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+本软件（Arkstar Host）源代码可见，但**不是** OSI 定义的开源软件。
+在遵守下列条件的前提下，允许个人、学习、研究与自用目的的使用、复制、修改与分发。
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+= 允许 =
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+1. 个人学习、研究、技术交流。
+2. 在自己或家人的设备上自用（含你自己搭建的机器人服务）。
+3. 修改源代码，并将修改后的版本用于上述目的。
+4. 在保留本许可证与版权声明的前提下分发本软件或其修改版。
+5. 出于说明、评论、新闻报道或教学目的引用本软件的部分内容。
+
+= 禁止 =
+
+1. 任何形式的商业使用，包括但不限于：销售、租赁、收费下载、
+   收费部署/代部署、付费托管服务、随硬件或服务捆绑销售。
+2. 将本软件或其修改版用于提供收费的机器人托管、SaaS 或代运营服务。
+3. 移除或修改本许可证与版权声明后分发。
+4. 用 "open source"（开源）或 OSI 认证等表述对外宣传本软件。
+5. 任何违反所在地法律法规的用途。
+
+= 其他 =
+
+1. 本软件按 "AS IS" 提供，不附带任何明示或暗示担保，作者不对使用后果负责。
+2. 本软件内置/分发的第三方组件（如 Linux QQ、NapCat、各机器人框架）
+   遵循其各自许可证，本许可证不影响这些组件原有的许可条款。
+3. 若需商业授权，请联系作者单独协商。
+4. 若本许可证与所在地法律冲突，以法律为准，其余条款仍然有效。
+
+项目地址：https://github.com/Yehua-1145/Arkstar-Host
