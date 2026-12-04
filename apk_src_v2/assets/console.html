@@ -284,6 +284,24 @@
 
     <div class="view" id="v-status">
       <div class="card"><h3>运行状态</h3><div id="st-run">读取中…</div></div>
+
+      <div class="card">
+        <h3>快捷操作</h3>
+        <div class="hint" style="margin-top:0">常用动作都放这里，不用来回翻页。</div>
+        <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+          <button class="ghost" id="c-qr" style="flex:1;min-width:96px">扫码 / 换码</button>
+          <button class="ghost" id="c-restart" style="flex:1;min-width:96px">重启协议端</button>
+          <button class="ghost" id="c-test" style="flex:1;min-width:96px">测当前模型</button>
+        </div>
+        <div class="hint" id="c-msg" style="margin-top:8px"></div>
+      </div>
+
+      <div class="card">
+        <h3>框架</h3>
+        <div class="hint" style="margin-top:0">在这里安装/启动机器人框架（.fwpkg 包）。点「设置」可直接改框架配置，不用跳框架自己的 WebUI。</div>
+        <div id="fw-list" style="margin-top:10px"></div>
+      </div>
+
       <div class="card"><h3>保活</h3><div id="st-keepalive">读取中…</div></div>
       <div class="card"><h3>模型</h3><div id="st-model">读取中…</div></div>
       <div class="card"><h3>图库</h3><div id="st-gallery">读取中…</div></div>
@@ -478,7 +496,7 @@
 
   <div class="tabs">
     <div class="tab on" data-v="chat">对话</div>
-    <div class="tab" data-v="status">状态</div>
+    <div class="tab" data-v="status">控制</div>
     <div class="tab" data-v="log">日志</div>
     <div class="tab" data-v="tasks">任务</div>
     <div class="tab" data-v="settings">设置</div>
@@ -776,7 +794,7 @@ function show(v){
 
   clearInterval(logTimer);
   if (v === "log"){ loadLog(); logTimer = setInterval(function () { if (followLog) loadLog(); }, 4000); }
-  if (v === "status") statusStart();
+  if (v === "status") { statusStart(); try { fwEnter(); } catch (e) {} }
   else statusStop();
   if (v === "tasks") loadTasks();
   if (v === "settings") { loadSettings(); loadMoreSettings(); mailLoad(); modelLoad(); fwEnter(); }
@@ -1376,6 +1394,28 @@ bindIf("addMask", "click", function (e) {
   el.addEventListener("blur", function(){ if (MODEL_SAVE_T) { clearTimeout(MODEL_SAVE_T); MODEL_SAVE_T = null; modelSave(); } });
 });
 
+
+/* ---------------- 控制页快捷操作 ---------------- */
+bindIf("c-qr", "click", function(){ try{ openQr(); }catch(e){ toast("扫码入口未就绪"); } });
+bindIf("c-restart", "click", async function(){
+  if ($("c-msg")) $("c-msg").textContent = "正在重启协议端…（约 40~90 秒）";
+  try{
+    var r = fwJson(call("restartProtocol"));
+    if ($("c-msg")) $("c-msg").textContent =
+      (r && r.msg) ? String(r.msg) : "已触发重启，稍等后点「扫码」出码";
+  }catch(e){
+    if ($("c-msg")) $("c-msg").textContent = "重启失败：" + e;
+  }
+});
+bindIf("c-test", "click", function(){
+  if ($("c-msg")) $("c-msg").textContent = "测试中…";
+  try{
+    if (typeof mTest === "function"){ mTest(); return; }
+    if ($("c-msg")) $("c-msg").textContent = "测试入口不可用";
+  }catch(e){
+    if ($("c-msg")) $("c-msg").textContent = "测试失败：" + e;
+  }
+});
 bindIf("mail-sw", "click", function(){ mailToggle(); });
 bindIf("btn-mail-test", "click", function(){ mailTest(); });
 bindIf("btn-mail-save", "click", function(){ mailSave(); });
