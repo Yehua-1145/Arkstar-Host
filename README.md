@@ -1,80 +1,125 @@
 # Arkstar Host
 
 > 让好用的机器人框架，跑在一台闲置的低端安卓手机上。
-> 一个 APK，装完即用，不需要 root，不需要常开的电脑。
+> 一个 APK，装完即用：不需要 root，不需要 Shizuku，不需要常开的电脑。
 
-> **非商业授权**：源码可见，但**禁止任何商业使用**（详见 [LICENSE](LICENSE)）。
-> 它**不是** OSI 开源项目，请勿用 "open source" 宣传。
+> **非商业授权**：源码可见，但禁止任何商业使用（详见 [LICENSE](LICENSE)）。
+> 它不是 OSI 开源项目，请勿用 "open source" 宣传。
 
-[![Release](https://img.shields.io/github/v/release/Yehua-1145/arkstar?style=flat-square&label=release&color=2ad4c6)](https://github.com/Yehua-1145/Arkstar-Host/releases)
+[![Release](https://img.shields.io/github/v/release/Yehua-1145/Arkstar-Host?style=flat-square&label=release&color=2ad4c6)](https://github.com/Yehua-1145/Arkstar-Host/releases)
 [![Platform](https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/Yehua-1145/Arkstar-Host)
 [![License](https://img.shields.io/badge/license-NonCommercial-orange?style=flat-square)](LICENSE)
 
 ## 我们解决什么问题
 
 ```
-好用的机器人框架（AstrBot 等）默认要一台常开的电脑或 VPS
-旧手机性能够、还省电，却因为"环境装不上 / 装完跑不动"被白白闲置
+好用的机器人框架（AstrBot / NoneBot2 / Koishi / Yunzai）默认要一台常开的电脑或 VPS
+旧手机性能够、还省电，却因为"环境装不上 / 装完跑不动 / 不会保活"被白白闲置
 ```
 
-Arkstar Host 就是这中间那一层：**不自己实现机器人逻辑，而是当宿主**——
-做好容器、运行时、保活、日志、扫码、备份，让框架专心做框架。
+Arkstar Host 是中间那一层：**它不实现机器人逻辑，只当宿主**——
+把容器、运行时、保活、自愈、扫码、配置、远程都做好，让框架专心做框架；
+框架全挂的时候，内置机器人还能顶上。
 
 ```
-┌──────────────────────────────────────────┐
-│ Arkstar Host（本 APK）                    │
-│  · 容器：内置 PRoot Ubuntu 22.04           │
-│  · 运行时：内置 Python 3 + 依赖，装完不联网  │
-│  · 保活：前台服务 + 唤醒锁 + 电池白名单      │
-│  · 控制台：状态/日志/任务/设置/扫码          │
-│  · 内置能力：抓图、发消息、设备状态、截图     │
-├──────────────────────────────────────────┤
-│ 框架（可插拔）                             │
-│  · 本版内置：Linux QQ + NapCat + 机器人服务  │
-│  · 下一版：AstrBot 等以"框架包"方式接入      │
-└──────────────────────────────────────────┘
+┌────────────────────────────────────────────────┐
+│ Arkstar Host（本 APK）                          │
+│  · 容器：内置 PRoot Ubuntu，免 root / 免 Shizuku  │
+│  · 运行时：内置 Python / rootfs，首装可离线       │
+│  · 保活：前台服务 + 唤醒锁 + 电池白名单 + 看门狗   │
+│  · 自愈：协议端掉线自动拉起，框架崩溃自动重启       │
+│  · 控制台：状态 / 扫码 / 框架 / 插件 / 模型 / 日志 │
+│  · 兜底：内置 QQ 机器人（不依赖任何框架）          │
+├────────────────────────────────────────────────┤
+│ 协议端：Linux QQ + NapCat（OneBot v11 :3001）    │
+├────────────────────────────────────────────────┤
+│ 框架（manifest 驱动，可插拔）                     │
+│  AstrBot · NoneBot2 · Koishi · Trss-Yunzai       │
+└────────────────────────────────────────────────┘
 ```
 
-## 当前版本（2.2.x）
+## 下载（1.0 Beta）
 
-这一版是**内置 QQ 机器人的完整版**：装完就能扫码登录、群里对话、看图、查电量、定提醒。
+👉 **[发布页](https://github.com/Yehua-1145/Arkstar-Host/releases/tag/arkstar-host-v1.0-beta)**
 
-| 能力 | 说明 |
-|---|---|
-| 内置 QQ 协议端 | Linux QQ + NapCat，全在 APK 内，无需自建 |
-| 一键准备 | 选 QQ 安装包 → 自动建容器、装依赖、装协议端、启动 |
-| 扫码登录 | 协议端没跑会自动拉起；码过期自动换（最多 3 次） |
-| 保活 | 前台服务 + 唤醒锁 + 电池白名单 + 子进程上限自检 |
-| 掉线自愈 | 检测到离线自动重连；可配邮件通知 |
-| 内置能力 | 抓图、发消息、设备状态、截图、图库轮换 |
-| 老机型适配 | 见下节 |
+| 文件 | 说明 | 体积 |
+|---|---|---|
+| `Arkstar-Host-2.2.142-lite.apk` | **单机版**：内置机器人 + 控制台，不含框架包 | 358.8 MB |
+| `Arkstar-Host-2.2.142-full.apk` | **全内置版**：内置上面三个 + 4 个框架包 | 383.3 MB |
+| `Arkstar-Frameworks-2.2.142.zip` | 框架包：单机版按需解压导入 | 24.5 MB |
+| `Arkstar-2.2.142-SHA256SUMS.txt` | 校验值 | — |
+
+两个版本的区别：
+
+```
+单机版  = 装完就能用（扫码 + 填 Key），需要框架时再导入
+全内置版 = 装完还能直接启动 AstrBot/NoneBot2/Koishi/Yunzai
+```
+
+## 支持哪些框架（真机验证）
+
+| 框架 | 安装 | 启动到健康 | 端口 | 备注 |
+|---|---|---|---|---|
+| 内置机器人 | 开箱 | 秒级 | — | 默认方案，不依赖框架 |
+| AstrBot 4.26.7 | 7~8 分钟 | ~80 s | 6185 | 功能最全，配置可在本控制台改 |
+| NoneBot2 2.5.0 | 1~3 分钟 | ~7 s | 6187 | 最轻，适合低端机 |
+| Koishi 4.18 | 首装 55 s | ~4 s | 6186 | 预置反注入/刷屏防护、192 MB 上限 |
+| Trss-Yunzai 3.1.3 | 首装 56 s | ~10 s | 6230 | 走 OneBot v11（不用 icqq） |
+
+所有框架都**只连 `127.0.0.1:3001`**（NapCat 的 OneBot v11），不会自己登录 QQ——
+同一个 QQ 只应有一个机器人接管，避免双回复。
+
+## 快速开始
+
+```
+1. 装 APK（Android 7.0+ / arm64 / 建议 3 GB 内存 / 约 2 GB 可用空间）
+2. 准备一个 arm64 的 Linux QQ 安装包（.deb）—— 版权原因不随包分发，App 内有跳转
+3. 打开 App → 准备容器 → 扫码登录 → 等「QQ 在线」（首次 40~90 秒）
+4. 控制 → 模型：填 OpenAI 兼容的 Key，点「测当前模型」
+5. 群聊：设置群白名单（群里需 @ 机器人）
+```
+
+需要框架时：`控制 → 框架 → ＋导入框架包`，选 `.fwpkg` 文件（或解压框架包 zip 后导入）。
+
+## 控制台能做什么
+
+```
+控制页（日常操作）
+  运行状态 / 性能 / 快捷操作（扫码·换码·重启协议端·测模型·停框架）
+  机器人接管 / 模型 / 人设 / 群权限 / 白名单 / 框架 / 插件 / 图库 / 保活 / 通知
+  顶部有快捷跳转，13 张卡不用长滚动
+
+设置页（只放系统级）
+  关于 / Root / 备份与恢复 / 抓图模式
+
+插件入口
+  每个已安装框架都有「插件管理」（进框架自己的面板）和「插件商店」
+  AstrBot · Koishi · NoneBot2 · Trss-Yunzai 四家仓库地址已内置
+```
+
+## 自动做的事（代替你跑重复步骤）
+
+```
+· 协议端没跑 → 自动拉起；4 分钟不通 → 看门狗重拉
+· 二维码过期 → 自动换码（最多 3 次）
+· 框架崩溃 → 宿主重启它；全挂 → 内置机器人继续回消息
+· 页面切到后台 → 停止轮询，省电省 CPU
+· 过夜采样：电量 / 内存 / 进程 / 掉线，每 5 分钟一条
+```
 
 ## 为什么能跑在老机型上
 
 ```
 · PRoot 以原生库方式运行，绕开 Android 链接器命名空间限制
-· 纯 Java 解 tar（自己处理符号链接），不依赖系统 tar 的差异
-· 首次安装零联网：rootfs 与依赖都在包内，弱网/小存储也能一次装完
-· 状态判定用"标记 + 一次试跑"，不再周期性真跑 proot
-· 取码/重启避免全盘 IO；出码期间保留上一张图，不闪断
-· 唤醒锁 + 电池白名单 + phantom process 上限自检
+· 纯 Java 解 tar（自己处理符号链接），不依赖系统 tar 差异
+· 首装可离线：rootfs 与运行时都在包内（框架依赖才需联网）
+· 状态判定用"标记 + 一次试跑"，不周期性真跑 proot
+· 唤醒锁 + 电池白名单 + phantom process 自检
 ```
-
-## 快速开始
-
-```
-1. 准备一个 arm64 的 Linux QQ 安装包（.deb）—— 版权原因不能随包分发
-   —— 下载地址在 App 内「下载 Linux 版 QQ」里有跳转
-2. 安装 APK，打开，填 QQ 号、选 .deb、点「开始准备」（首次约 4~6 分钟）
-3. 下一步 → 权限（自动申请）→ 下一步 → 进入控制台
-4. 右上「扫码」→ 手机 QQ 扫码确认 → 机器人上线
-```
-
-要求：Android 7.0+ / arm64 / 建议 3 GB 内存以上 / 约 1.5 GB 可用空间。
 
 ## 内置能力（框架可共享）
 
-框架不需要 import 我们的代码，直接调本机 HTTP 即可（同一个 WebUI token 鉴权，按框架包的 `tools` 白名单授权）：
+框架不需要 import 我们的代码，直接调本机 HTTP（同一个 WebUI token 鉴权）：
 
 | 能力 | 接口 |
 |---|---|
@@ -88,41 +133,47 @@ Arkstar Host 就是这中间那一层：**不自己实现机器人逻辑，而�
 
 ## 接入新框架
 
-一个框架 = 一个 `tar.gz` + 一个 `manifest.json`（启动命令、端口、健康检查、依赖步骤）。
-规范见 [docs/framework-spec.md](docs/framework-spec.md)，定位与路线见 [docs/positioning-and-roadmap.md](docs/positioning-and-roadmap.md)。
+一个框架 = 一个 `tar.gz` + 一个 `manifest.json`（启动命令、端口、健康检查、安装步骤），
+可选 `console.json` 让它的配置出现在本控制台。
 
-```
-安装：解包 → 跑 install.steps → 标记 installed
-启动：分配端口 → 后台启动 → HTTP 健康探测
-停止：按 pid 杀进程组
-升级：保留 data/，替换 root/
-```
+- 规范：[docs/framework-spec.md](docs/framework-spec.md)
+- 控制台配置：[docs/framework-spec.md](docs/framework-spec.md)（「控制台配置」章节）
+- 信息架构：[docs/ux-layout.md](docs/ux-layout.md)
 
 ## 和常见方案的区别
 
 | | 常见手机 bot | Arkstar Host |
 |---|---|---|
-| 要 root 吗 | 部分要 | **不要** |
-| 首次部署 | 要电脑配合 | **一个 APK，手机上完成** |
-| 掉登录 | 等人工发现 | **自动换码 + 通知通道** |
-| 框架可换吗 | 绑定单一框架 | **manifest 驱动，可插拔** |
-| 数据去哪 | 常走第三方中转 | **全在本机** |
+| 要 root 吗 | 部分要 | 不要 |
+| 要 Shizuku 吗 | 部分要 | 不要 |
+| 首次部署 | 要电脑配合 | 一个 APK，手机上完成 |
+| 掉登录 | 等人工发现 | 自动换码 + 自愈 + 通知 |
+| 框架可换吗 | 绑定单一框架 | manifest 驱动，4 个已真机验证 |
+| 插件入口 | 各自找 | 控制台内置各家仓库与面板入口 |
+| 数据去哪 | 常走第三方中转 | 全在本机（Key 只存手机） |
 
-说明：
+## 诚实说明（已知限制）
 
 ```
-· 首次部署不是"一键"：QQ 客户端要你自己准备（版权原因）
-· 无 root / 无 Shizuku 时，App 被系统冻结，协议端仍会掉（会自愈，但会短暂离线）
-· phantom process 上限在非 shell 身份下读不到，只能显示子进程数
-. AI太好用了你们知道吗？。
+1. QQ 协议端上游已停止更新（NapCat 2026-11 清库）：
+   已装版本仍可用，但风控/踢号风险存在；协议端可插拔是下一版重点
+2. 首次部署不是"一键"：QQ 客户端要你自己准备（版权原因不能随包分发）
+3. 无 root / 无 Shizuku 时，App 被系统冻结协议端仍会掉（会自愈，但会短暂离线）
+4. 框架内存成本真实：NoneBot2 ≈ +300 MB，AstrBot 常驻 ≈ +235 MB
+5. 同一 QQ 只能有一个机器人接管（内置或某个框架），不能并行
+6. 框架包遵循各自许可证（AGPL/GPL/MIT），详见各框架包内说明
 ```
 
 ## 文档
 
 - [定位与路线](docs/positioning-and-roadmap.md)
 - [框架接入规范](docs/framework-spec.md)
-- [下一轮计划](docs/roadmap-next.md)
+- [部署指南](docs/deploy-guide.md)
+- [控制台布局规范](docs/ux-layout.md)
+- [生态位调研](docs/research-ecosystem-position.md)
+- [插件通用化调研](docs/research-plugin-standard.md)
 
-## License
+## 许可
 
-源码可见，**禁止商业使用**。详见 [LICENSE](LICENSE)。
+非商业许可：源码可见、可自行修改使用，**禁止任何商业用途**。
+详见 [LICENSE](LICENSE)。
