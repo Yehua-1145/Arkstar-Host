@@ -95,7 +95,7 @@ Arkstar Host 是中间那一层：**它不实现机器人逻辑，只当宿主**
 
 插件入口
   每个已安装框架都有「插件管理」（进框架自己的面板）和「插件商店」
-  AstrBot · Koishi · NoneBot2 · Trss-Yunzai 四家仓库地址已内置
+  AstrBot · Koishi · NoneBot2 · Trss-Yunzai 四家仓库地址已内置，可能需要魔法
 ```
 
 ## 自动做的事（代替你跑重复步骤）
