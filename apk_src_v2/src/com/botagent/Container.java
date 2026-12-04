@@ -358,6 +358,11 @@ public class Container {
 
     /** proot 启动参数（容器用）。包内可见：Frameworks 起常驻进程时复用。 */
     java.util.List<String> prootCmd() {
+        return prootCmd("/");
+    }
+
+    /** 指定 proot 的初始工作目录（安装步骤靠它，避免 cd 后相对路径解析失败）。 */
+    java.util.List<String> prootCmd(String wd) {
         File rt = new File(ctx.getFilesDir(), "rt");
         java.util.List<String> cmd = new java.util.ArrayList<>();
         java.io.File np = new java.io.File(
@@ -369,7 +374,7 @@ public class Container {
         cmd.add("-r");
         cmd.add(dir().getAbsolutePath());
         cmd.add("-w");
-        cmd.add("/");
+        cmd.add((wd == null || wd.length() == 0) ? "/" : wd);
         cmd.add("-0");
         cmd.add("-b");
         cmd.add("/dev");
@@ -490,8 +495,15 @@ public class Container {
      */
     public String run(String[] argv, int timeoutSec, MainActivity ui,
                       java.util.List<String> extraBinds) {
+        return run(argv, timeoutSec, ui, extraBinds, null);
+    }
+
+    /** 同上，额外指定 proot 的工作目录（-w）。 */
+    public String run(String[] argv, int timeoutSec, MainActivity ui,
+                      java.util.List<String> extraBinds, String workdir) {
         try {
-            java.util.List<String> cmd = prootCmd();
+            java.util.List<String> cmd = prootCmd(
+                    (workdir == null || workdir.length() == 0) ? "/" : workdir);
             if (extraBinds != null) {
                 for (String b : extraBinds) {
                     if (b == null || b.length() == 0) {

@@ -21,6 +21,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -122,6 +123,7 @@ public final class Frameworks {
                     o.put("status", status);
                     o.put("port", st.optInt("port", 0));
                     o.put("installed", true);
+                    o.put("hasConfig", hasConfig(mf));
                     out.put(o);
                 } catch (Throwable ignored) {
                     // 单个坏目录不能影响整个列表
@@ -134,8 +136,96 @@ public final class Frameworks {
 
     // ---------------------------------------------------------------- 安装
 
+
+
+
+    /** 递归复制目录（安装时把 root/ 铺到容器真实路径）。 */
+    static void copyTree(java.io.File src, java.io.File dst) throws java.io.IOException {
+        if (src == null || !src.exists()) {
+            return;
+        }
+        if (src.isDirectory()) {
+            dst.mkdirs();
+            java.io.File[] fs = src.listFiles();
+            if (fs != null) {
+                for (java.io.File f : fs) {
+                    copyTree(f, new java.io.File(dst, f.getName()));
+                }
+            }
+        } else {
+            dst.getParentFile().mkdirs();
+            java.nio.file.Files.copy(src.toPath(), dst.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /** 诊断用：把框架 root 绑到 /opt/bindprobe，看容器里是否真的挂上。 */
+    public static String bindTest(android.content.Context ctx, String id, Container c) {
+        StringBuilder sb = new StringBuilder();
+        try {
+            java.io.File root = rootDir(ctx, id);
+            sb.append("host=").append(root.getAbsolutePath())
+              .append(" isDir=").append(root.isDirectory())
+              .append(" children=");
+            java.io.File[] fs = root.listFiles();
+            sb.append(fs == null ? -1 : fs.length).append("\n");
+            String wd = "/opt/astrbot";
+            java.util.List<String> binds = bindsFor(ctx, id, c, wd);
+            sb.append("binds=").append(binds).append("\n");
+            String out = c.run(new String[]{"/bin/sh", "-c",
+                    "echo PWD=$(pwd); ls -ld /opt/astrbot 2>&1; "
+                    + "ls /opt/astrbot 2>&1 | head -5; "
+                    + "ls -l /opt/astrbot/requirements-min.txt 2>&1; "
+                    + "ls -ld /opt/astrbot/data 2>&1"}, 60, null, binds);
+            sb.append(out);
+        } catch (Throwable t) {
+            sb.append("ERR ").append(t);
+        }
+        return sb.toString();
+    }
+
+    /** 诊断用：框架 root 目录的条目统计（不含子目录内容）。 */
+    public static org.json.JSONObject listRoot(android.content.Context ctx, String id) {
+        org.json.JSONObject o = new org.json.JSONObject();
+        try {
+            java.io.File root = rootDir(ctx, id);
+            o.put("id", id);
+            o.put("path", root.getAbsolutePath());
+            o.put("exists", root.isDirectory());
+            java.io.File[] fs = root.listFiles();
+            o.put("count", fs == null ? 0 : fs.length);
+            org.json.JSONArray a = new org.json.JSONArray();
+            if (fs != null) {
+                int n = 0;
+                for (java.io.File f : fs) {
+                    if (n++ >= 20) {
+                        break;
+                    }
+                    a.put(f.getName() + (f.isDirectory() ? "/" : ""));
+                }
+            }
+            o.put("sample", a);
+            o.put("has_requirements",
+                    new java.io.File(root, "requirements-min.txt").isFile());
+            o.put("wheels",
+                    new java.io.File(root, "wheels").isDirectory());
+        } catch (Throwable t) {
+            try {
+                o.put("error", String.valueOf(t));
+            } catch (Throwable ignored) {
+            }
+        }
+        return o;
+    }
+
     /** 解包 assets/frameworks/&lt;id&gt;.tar.gz → root/，再执行 manifest.install.steps[]。 */
     public static String install(Context ctx, String id, Container c) {
+        return install(ctx, id, c, null);
+    }
+
+    /** 同上，但把每一步的容器输出写进界面日志（排障用）。 */
+    public static String install(Context ctx, String id, Container c,
+                                 MainActivity ui) {
         try {
             if (!safeId(id)) {
                 return "安装失败：无效的框架 id";
@@ -225,7 +315,17 @@ public final class Frameworks {
                 setErrorState(ctx, id, err);
                 return "安装失败：" + err;
             }
-            List<String> binds = bindsFor(ctx, id, c, workdir);
+            // 先把解包结果复制到容器真实路径，安装步骤就不依赖 proot bind
+            try {
+                java.io.File guestWd = new java.io.File(c.dir(),
+                        workdir.replaceFirst("^/", ""));
+                deleteTree(guestWd);
+                copyTree(root, guestWd);
+                android.util.Log.i("botagent", "FW 已铺到容器路径 " + guestWd);
+            } catch (Throwable t) {
+                android.util.Log.i("botagent", "FW 铺到容器路径失败 " + t);
+            }
+            List<String> binds = new java.util.ArrayList<String>();
             JSONArray steps = installSteps(mf);
             if (steps.length() > 0 && !c.ready()) {
                 String err = "容器还没创建，先创建容器再安装";
@@ -250,7 +350,8 @@ public final class Frameworks {
                 // 外层 timeout 保证命令一定会返回；标记里带退出码，c.run 本身不给码。
                 String wrapped = "timeout " + sec + " /bin/sh -c " + shq(step)
                         + "; __fwrc=$?; echo \"[FW_RC]$__fwrc\"";
-                String out = c.run(new String[]{"/bin/sh", "-c", wrapped}, sec + 20, null, binds);
+                String out = c.run(new String[]{"/bin/sh", "-c", wrapped},
+                        sec + 20, ui, binds, workdir);
                 int rc = parseRc(out);
                 boolean bad = rc != 0
                         || out == null
@@ -709,6 +810,15 @@ public final class Frameworks {
                 List<String> cmd = c.prootCmd();
                 cmd.add("-b");
                 cmd.add(root.getAbsolutePath() + ":" + workdir);
+                // data 目录单独绑：配置写在宿主侧，框架运行时能读到
+                try {
+                    File dData = dataDir(ctx, id);
+                    dData.mkdirs();
+                    new File(guest, "data").mkdirs();
+                    cmd.add("-b");
+                    cmd.add(dData.getAbsolutePath() + ":" + workdir + "/data");
+                } catch (Throwable ignored) {
+                }
                 cmd.add("/bin/sh");
                 cmd.add("-c");
                 cmd.add("echo $$ > /tmp/.fw_" + id + ".pid; exec /bin/sh /tmp/fw_" + id + ".sh");
@@ -865,6 +975,15 @@ public final class Frameworks {
             File guest = new File(c.dir(), workdir.replaceFirst("^/", ""));
             guest.mkdirs();      // 挂载点（容器里是 rootfs 内的空目录）
             binds.add(root.getAbsolutePath() + ":" + workdir);
+            // 数据目录单独挂：升级替换 root/ 时 data 不丢
+            try {
+                File data = dataDir(ctx, id);
+                data.mkdirs();
+                File dataGuest = new File(guest, "data");
+                dataGuest.mkdirs();
+                binds.add(data.getAbsolutePath() + ":" + workdir + "/data");
+            } catch (Throwable ignored) {
+            }
         } catch (Throwable ignored) {
         }
         return binds;
@@ -963,6 +1082,396 @@ public final class Frameworks {
             st.put("lastError", tail(msg, 400));
             writeState(ctx, id, st);
         } catch (Throwable ignored) {
+        }
+    }
+
+    // ---------------------------------------------------------------- 配置项
+
+    /** manifest 里是否有可渲染的 config（file + 至少一个 field）。 */
+    static boolean hasConfig(JSONObject mf) {
+        try {
+            JSONObject cfg = mf == null ? null : mf.optJSONObject("config");
+            if (cfg == null) {
+                return false;
+            }
+            JSONArray fields = cfg.optJSONArray("fields");
+            return strOf(cfg.opt("file")).trim().length() > 0
+                    && fields != null && fields.length() > 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * 读 manifest 的 config 节，返回给页面的表单结构：
+     * {"ok":true,"file":"data/demo.json","fields":[...]}。
+     * 没有 config（或 file/fields 不完整）时返回 {"ok":false,"err":"该框架没有配置项"}。
+     */
+    public static JSONObject configSchema(Context ctx, String id) {
+        JSONObject out = new JSONObject();
+        try {
+            out.put("ok", false);
+            if (!safeId(id)) {
+                out.put("err", "无效的框架 id");
+                return out;
+            }
+            JSONObject mf = readJson(manifestFile(ctx, id));
+            if (mf == null) {
+                out.put("err", "还没安装，读不到 manifest.json");
+                return out;
+            }
+            JSONObject cfg = mf.optJSONObject("config");
+            JSONArray fields = cfg == null ? null : cfg.optJSONArray("fields");
+            String rel = cfg == null ? "" : strOf(cfg.opt("file")).trim();
+            if (cfg == null || rel.length() == 0 || fields == null || fields.length() == 0) {
+                out.put("err", "该框架没有配置项");
+                return out;
+            }
+            resolveConfigFile(ctx, id, rel);   // 只做路径校验，文件不存在也允许
+            out.put("ok", true);
+            out.put("file", rel);
+            out.put("fields", fields);
+        } catch (Throwable t) {
+            try {
+                out.put("ok", false);
+                out.put("err", "读取配置结构失败：" + msgOf(t));
+            } catch (Throwable ignored) {
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 读 config.file；文件不存在时用 fields[].default 拼 values。
+     * password 只回 {"__set__":true/false}，不回明文。
+     */
+    public static JSONObject configGet(Context ctx, String id) {
+        JSONObject out = new JSONObject();
+        try {
+            out.put("ok", false);
+            if (!safeId(id)) {
+                out.put("err", "无效的框架 id");
+                return out;
+            }
+            JSONObject mf = readJson(manifestFile(ctx, id));
+            if (mf == null) {
+                out.put("err", "还没安装，读不到 manifest.json");
+                return out;
+            }
+            JSONObject cfg = mf.optJSONObject("config");
+            JSONArray fields = cfg == null ? null : cfg.optJSONArray("fields");
+            String rel = cfg == null ? "" : strOf(cfg.opt("file")).trim();
+            if (cfg == null || rel.length() == 0 || fields == null || fields.length() == 0) {
+                out.put("err", "该框架没有配置项");
+                return out;
+            }
+            File f = resolveConfigFile(ctx, id, rel);
+            boolean exists = f.isFile();
+            JSONObject saved = null;
+            if (exists) {
+                String txt = readText(f).trim();
+                if (txt.length() > 0) {
+                    try {
+                        saved = new JSONObject(txt);
+                    } catch (Throwable t) {
+                        out.put("err", "配置文件不是合法 JSON（" + rel + "）：" + msgOf(t));
+                        return out;
+                    }
+                }
+            }
+            JSONObject values = new JSONObject();
+            for (int i = 0; i < fields.length(); i++) {
+                JSONObject fd = fields.optJSONObject(i);
+                if (fd == null) {
+                    continue;
+                }
+                String key = strOf(fd.opt("key")).trim();
+                if (key.length() == 0) {
+                    continue;
+                }
+                String type = normType(strOf(fd.opt("type")));
+                boolean hasSaved = saved != null && saved.has(key);
+                Object raw = hasSaved ? saved.opt(key) : fd.opt("default");
+                if ("password".equals(type)) {
+                    JSONObject pv = new JSONObject();
+                    // 只有配置文件里明确写了非空值才算"已设置"
+                    pv.put("__set__", hasSaved && strOf(raw).length() > 0);
+                    values.put(key, pv);
+                } else if ("number".equals(type)) {
+                    values.put(key, numberOf(raw, fd.opt("default")));
+                } else if ("switch".equals(type)) {
+                    values.put(key, boolOf(raw, fd.opt("default")));
+                } else {
+                    values.put(key, strOf(raw));
+                }
+            }
+            out.put("ok", true);
+            out.put("values", values);
+            out.put("file", rel);
+            out.put("exists", exists);
+        } catch (Throwable t) {
+            try {
+                out.put("ok", false);
+                out.put("err", "读取配置失败：" + msgOf(t));
+            } catch (Throwable ignored) {
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 只接受 schema 里声明过的 key：number 转数字、switch 转布尔、
+     * 空 password 视为"不修改"；未声明的 key 直接忽略。
+     */
+    public static JSONObject configSet(Context ctx, String id, String json) {
+        JSONObject out = new JSONObject();
+        try {
+            out.put("ok", false);
+            if (!safeId(id)) {
+                out.put("err", "无效的框架 id");
+                return out;
+            }
+            JSONObject mf = readJson(manifestFile(ctx, id));
+            if (mf == null) {
+                out.put("err", "还没安装，读不到 manifest.json");
+                return out;
+            }
+            JSONObject cfg = mf.optJSONObject("config");
+            JSONArray fields = cfg == null ? null : cfg.optJSONArray("fields");
+            String rel = cfg == null ? "" : strOf(cfg.opt("file")).trim();
+            if (cfg == null || rel.length() == 0 || fields == null || fields.length() == 0) {
+                out.put("err", "该框架没有配置项");
+                return out;
+            }
+            JSONObject input;
+            try {
+                input = new JSONObject(json == null ? "" : json);
+            } catch (Throwable t) {
+                out.put("err", "提交的配置不是合法 JSON");
+                return out;
+            }
+            File f = resolveConfigFile(ctx, id, rel);
+            JSONObject next = new JSONObject();
+            if (f.isFile() && f.length() > 0) {
+                String old = readText(f).trim();
+                if (old.length() > 0) {
+                    try {
+                        next = new JSONObject(old);
+                    } catch (Throwable t) {
+                        out.put("err", "现有配置文件不是合法 JSON，先修好 " + rel + " 再保存");
+                        return out;
+                    }
+                }
+            }
+            for (int i = 0; i < fields.length(); i++) {
+                JSONObject fd = fields.optJSONObject(i);
+                if (fd == null) {
+                    continue;
+                }
+                String key = strOf(fd.opt("key")).trim();
+                if (key.length() == 0 || !input.has(key)) {
+                    continue;
+                }
+                String type = normType(strOf(fd.opt("type")));
+                String label = strOf(fd.opt("label")).trim();
+                if (label.length() == 0) {
+                    label = key;
+                }
+                Object raw = input.opt(key);
+                if ("password".equals(type)) {
+                    String s = strOf(raw);
+                    if (s.length() == 0) {
+                        continue;      // 空 = 不修改
+                    }
+                    next.put(key, s);
+                } else if ("number".equals(type)) {
+                    Number n = tryNumber(raw);
+                    if (n == null) {
+                        out.put("err", "「" + label + "」必须是数字");
+                        return out;
+                    }
+                    next.put(key, n);
+                } else if ("switch".equals(type)) {
+                    Boolean b = tryBool(raw);
+                    if (b == null) {
+                        out.put("err", "「" + label + "」必须是开关值");
+                        return out;
+                    }
+                    next.put(key, b.booleanValue());
+                } else if ("select".equals(type)) {
+                    next.put(key, strOf(raw));
+                } else {
+                    next.put(key, strOf(raw));
+                }
+            }
+            writeConfigAtomic(f, next.toString(2));
+            out.put("ok", true);
+            out.put("file", rel);
+            out.put("msg", "已保存，重启框架后生效");
+        } catch (Throwable t) {
+            try {
+                out.put("ok", false);
+                out.put("err", "保存配置失败：" + msgOf(t));
+            } catch (Throwable ignored) {
+            }
+        }
+        return out;
+    }
+
+    /** 规范化并校验 config.file，返回落在 &lt;框架目录&gt; 内的绝对文件。 */
+    static File resolveConfigFile(Context ctx, String id, String rel) throws Exception {
+        String p = rel == null ? "" : rel.trim().replace('\\', '/');
+        if (p.length() == 0) {
+            throw new Exception("manifest 没有声明 config.file");
+        }
+        if (p.startsWith("/") || p.matches("^[A-Za-z]:.*")) {
+            throw new Exception("config.file 不能是绝对路径");
+        }
+        String[] segs = p.split("/");
+        for (int i = 0; i < segs.length; i++) {
+            if ("..".equals(segs[i])) {
+                throw new Exception("config.file 不能包含 ..");
+            }
+        }
+        File base = dir(ctx, id).getCanonicalFile();
+        File target = new File(base, p).getCanonicalFile();
+        String bp = base.getPath();
+        String tp = target.getPath();
+        if (!tp.equals(bp) && !tp.startsWith(bp + File.separator)) {
+            throw new Exception("config.file 越出了框架目录");
+        }
+        return target;
+    }
+
+    /** 原子写：同目录 tmp + rename，失败再直接写；任何一步失败都抛异常给调用方。 */
+    static void writeConfigAtomic(File f, String text) throws Exception {
+        File parent = f.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
+            throw new Exception("建不了目录 " + parent.getName());
+        }
+        byte[] data = text == null ? new byte[0] : text.getBytes(StandardCharsets.UTF_8);
+        File tmp = new File(parent, f.getName() + ".tmp");
+        FileOutputStream out = null;
+        try {
+            out = new FileOutputStream(tmp);
+            out.write(data);
+            out.flush();
+        } finally {
+            closeQuietly(out);
+        }
+        if (!tmp.renameTo(f)) {
+            FileOutputStream direct = null;
+            try {
+                direct = new FileOutputStream(f);
+                direct.write(data);
+                direct.flush();
+            } finally {
+                closeQuietly(direct);
+            }
+            tmp.delete();
+        }
+    }
+
+    static String normType(String type) {
+        String t = type == null ? "" : type.trim().toLowerCase(Locale.US);
+        if ("password".equals(t) || "number".equals(t) || "switch".equals(t)
+                || "select".equals(t)) {
+            return t;
+        }
+        return "text";
+    }
+
+    static String strOf(Object v) {
+        if (v == null || v == JSONObject.NULL) {
+            return "";
+        }
+        return String.valueOf(v);
+    }
+
+    static Number tryNumber(Object v) {
+        if (v == null || v == JSONObject.NULL) {
+            return null;
+        }
+        double d;
+        if (v instanceof Number) {
+            d = ((Number) v).doubleValue();
+        } else {
+            String s = String.valueOf(v).trim();
+            if (s.length() == 0) {
+                return null;
+            }
+            try {
+                d = Double.parseDouble(s);
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+        if (Double.isNaN(d) || Double.isInfinite(d)) {
+            return null;
+        }
+        if (d == Math.rint(d) && Math.abs(d) <= 9007199254740992.0d) {
+            return Long.valueOf((long) d);
+        }
+        return Double.valueOf(d);
+    }
+
+    static Number numberOf(Object v, Object def) {
+        Number n = tryNumber(v);
+        if (n == null) {
+            n = tryNumber(def);
+        }
+        return n == null ? Long.valueOf(0) : n;
+    }
+
+    static Boolean tryBool(Object v) {
+        if (v == null || v == JSONObject.NULL) {
+            return null;
+        }
+        if (v instanceof Boolean) {
+            return (Boolean) v;
+        }
+        if (v instanceof Number) {
+            return Boolean.valueOf(((Number) v).doubleValue() != 0);
+        }
+        String s = String.valueOf(v).trim().toLowerCase(Locale.US);
+        if ("true".equals(s) || "1".equals(s) || "on".equals(s) || "yes".equals(s)
+                || "是".equals(s)) {
+            return Boolean.TRUE;
+        }
+        if ("false".equals(s) || "0".equals(s) || "off".equals(s) || "no".equals(s)
+                || "否".equals(s)) {
+            return Boolean.FALSE;
+        }
+        return null;
+    }
+
+    static boolean boolOf(Object v, Object def) {
+        Boolean b = tryBool(v);
+        if (b == null) {
+            b = tryBool(def);
+        }
+        return b != null && b.booleanValue();
+    }
+
+    static String msgOf(Throwable t) {
+        if (t == null) {
+            return "未知错误";
+        }
+        String m = t.getMessage();
+        if (m == null || m.trim().length() == 0) {
+            m = t.getClass().getSimpleName();
+        }
+        return m;
+    }
+
+    public static String errJson(String msg) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("ok", false);
+            o.put("err", msg == null ? "操作失败" : msg);
+            return o.toString();
+        } catch (Throwable t) {
+            return "{\"ok\":false,\"err\":\"操作失败\"}";
         }
     }
 
