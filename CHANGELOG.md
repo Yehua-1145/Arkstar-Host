@@ -3,6 +3,43 @@
 > 只记录对使用者有感知的变化。更早的历史见 `git log`。
 > 当前主线：**Arkstar Host 2.2.x**（内置 QQ 机器人的完整版）
 
+## v2.2.117（2026-12-04）
+
+### AstrBot 框架在真机跑通（安装 → 启动 → 健康）
+
+真机上把 AstrBot v4.26.7 完整装起来并启动，`6185` 返回 200，控制台显示「运行中 · 健康」。
+
+过程中修掉 4 个真问题：
+
+1. **proot 下 `cd` 后相对路径解析失败（ENOTDIR）**
+   - 现象：`cd /opt/astrbot && uv pip install -r requirements-min.txt` 报
+     `File not found` / `Not a directory`，但绝对路径 `ls /opt/astrbot/xxx` 正常
+   - 原因：proot 的 cwd 是 guest 路径，内核 cwd 仍指向 host 路径，相对路径走错
+   - 修：`Container` 支持 `proot -w <workdir>`；安装步骤改用绝对路径 + `-w`
+
+2. **安装步骤日志不可见**
+   - 以前 `c.run(..., null, binds)`，出错只能看 400 字错误尾巴
+   - 现在把 ui 传进去，每一步的容器输出都进日志（排障成本大幅下降）
+
+3. **安装不再依赖 proot bind**
+   - 解包后先把 `root/` 复制到容器真实路径 `files/ubuntu/<workdir>`，步骤直接用真实路径跑
+   - 绕开安装期 bind 的路径问题；运行期仍然保留 `root/` + `data/` 的挂载语义
+
+4. **依赖安装从 uv 改为 pip**
+   - uv 对 `--find-links` 目录报 ENOTDIR（相对路径解析问题）
+   - 改为 `python3 -m pip install --break-system-packages -r /opt/astrbot/requirements-min.txt`
+     + 单独装 `aiocqhttp` wheel，全绝对路径，稳定可复现
+
+### 真机数据
+
+```
+安装：约 7~8 分钟（约 300 MB 依赖，走清华源），日志可见每一步
+启动：约 80 秒后 6185 开始监听
+健康：GET http://127.0.0.1:6185/ → 200（4122 字节页面）
+控制台：AstrBot v4.26.7 · 运行中 · :6185 · 健康
+内置 QQ 机器人同时在线，互不影响
+```
+
 ## v2.2.98（2026-12-04）
 
 ### 模型上限可改，并且改完自动生效

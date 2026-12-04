@@ -3,6 +3,36 @@
 > 只记"做过什么验证、用什么命令、看到什么结果"。每条都可在真机/容器复现。
 > 环境：小米 6（3ed565aa，无 root）、Ubuntu 24.04 rootfs（python 3.12.3）。
 
+## 2026-12-04 · 2.2.117（AstrBot 框架真机装 + 启 + 健康）
+
+```
+安装：fw install:astrbot → 约 7~8 分钟（pip 走清华源，约 300 MB）
+      日志末尾：Successfully installed APScheduler-3.11.3 ... 
+               FW[install:astrbot] 安装完成
+启动：fw start:astrbot → 约 80 秒后 6185 开始监听
+健康：adb forward 6185；GET http://127.0.0.1:6185/ → 200（4122 字节）
+控制台：AstrBot v4.26.7 · 运行中 · :6185 · 健康
+并行：内置 QQ 机器人同时在线（3001 / 6099 / 8080 均正常）
+```
+
+### 期间定位并修掉的 4 个问题
+
+```
+1. proot 下 cd 后相对路径解析失败（ENOTDIR）
+   证据：cd /opt/astrbot && ls requirements-min.txt → "Not a directory"，
+        但 ls /opt/astrbot/requirements-min.txt 正常
+   修：Container 支持 proot -w <workdir>；安装步骤全程绝对路径
+
+2. 安装步骤输出不可见（c.run 传 null 作 ui）
+   修：Frameworks.install 增加带 MainActivity 的重载，步骤输出进日志
+
+3. 安装期依赖 proot bind（失败无提示）
+   修：解包后先 copyTree(root → 容器真实路径)，步骤不再传 binds
+
+4. uv 对 --find-links 目录报 ENOTDIR
+   修：改用 python3 -m pip install --break-system-packages + 绝对路径 -r
+```
+
 ## 2026-12-04 · 2.2.95（过夜挂机 + 工程规范落地）
 
 ### 过夜数据（手机侧采样，10 小时 124 行）

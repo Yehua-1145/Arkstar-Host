@@ -2359,13 +2359,17 @@ class FwJob implements Runnable {
             if ("list".equals(action)) {
                 out = Frameworks.list(act).toString();
             } else if ("install".equals(action)) {
-                out = Frameworks.install(act, id, c);
+                out = Frameworks.install(act, id, c, act);
             } else if ("start".equals(action)) {
                 out = Frameworks.start(act, id, c);
             } else if ("stop".equals(action)) {
                 out = Frameworks.stop(act, id, c);
             } else if ("status".equals(action)) {
                 out = Frameworks.status(act, id).toString();
+            } else if ("dir".equals(action)) {
+                out = Frameworks.listRoot(act, id).toString();
+            } else if ("bindtest".equals(action)) {
+                out = Frameworks.bindTest(act, id, c);
             } else if ("cfgschema".equals(action)) {
                 out = Frameworks.configSchema(act, id).toString();
             } else if ("cfgget".equals(action)) {
