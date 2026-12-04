@@ -366,6 +366,7 @@ public final class Frameworks {
                 }
             }
 
+            applyHostModel(ctx, id, mf);
             JSONObject ok = freshState();
             ok.put("status", "stopped");
             writeState(ctx, id, ok);
@@ -391,6 +392,7 @@ public final class Frameworks {
             if (mf == null) {
                 return "启动失败：还没安装";
             }
+            applyHostModel(ctx, id, mf);
             File root = rootDir(ctx, id);
             if (!root.isDirectory()) {
                 return "启动失败：还没安装（缺 root/）";
@@ -1085,6 +1087,78 @@ public final class Frameworks {
         }
     }
 
+
+
+    /** 把宿主的模型配置写进框架配置（框架用 inherit_model 声明映射路径）。 */
+    static void applyHostModel(android.content.Context ctx, String id, JSONObject mf) {
+        try {
+            JSONObject cfg = configBlock(ctx, id, mf);
+            if (cfg == null) {
+                return;
+            }
+            JSONObject map = cfg.optJSONObject("inherit_model");
+            if (map == null) {
+                return;
+            }
+            String rel = strOf(cfg.opt("file")).trim();
+            if (rel.length() == 0) {
+                return;
+            }
+            File f = resolveConfigFile(ctx, id, rel);
+            JSONObject target = new JSONObject();
+            if (f.isFile() && f.length() > 0) {
+                String old = readText(f).trim();
+                if (old.length() > 0) {
+                    try {
+                        target = new JSONObject(old);
+                    } catch (Throwable t) {
+                        return;      // 配置文件坏了就别乱写，交给用户处理
+                    }
+                }
+            }
+            // 用户手动关闭"跟随宿主"时不注入
+            Object follow = getPath(target, "arkstar.follow_host_model");
+            if (follow instanceof Boolean && !((Boolean) follow).booleanValue()) {
+                android.util.Log.i("botagent", "FW 模型：用户选择自定义，跳过注入 " + id);
+                return;
+            }
+            JSONObject host = readJson(new File(ctx.getFilesDir(), "aibot/config.json"));
+            if (host == null) {
+                return;
+            }
+            String hBase = strOf(host.opt("base_url")).trim();
+            String hKey = strOf(host.opt("api_key")).trim();
+            String hModel = strOf(host.opt("model")).trim();
+            if (hBase.endsWith("/chat/completions")) {
+                hBase = hBase.substring(0, hBase.length() - "/chat/completions".length());
+            }
+            if (hBase.endsWith("/")) {
+                hBase = hBase.substring(0, hBase.length() - 1);
+            }
+            int n = 0;
+            String pBase = strOf(map.opt("base_url")).trim();
+            String pKey = strOf(map.opt("api_key")).trim();
+            String pModel = strOf(map.opt("model")).trim();
+            if (pBase.length() > 0 && hBase.length() > 0) {
+                putPath(target, pBase, hBase);
+                n++;
+            }
+            if (pKey.length() > 0 && hKey.length() > 0) {
+                putPath(target, pKey, hKey);
+                n++;
+            }
+            if (pModel.length() > 0 && hModel.length() > 0) {
+                putPath(target, pModel, hModel);
+                n++;
+            }
+            if (n > 0) {
+                writeConfigAtomic(f, target.toString(2));
+                android.util.Log.i("botagent", "FW 模型已跟随宿主：" + id + "（" + n + " 项）");
+            }
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "FW 注入宿主模型失败 " + t);
+        }
+    }
 
     // ---------------------------------------------------------------- 路径读写
 
