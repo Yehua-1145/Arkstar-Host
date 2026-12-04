@@ -1898,6 +1898,25 @@ def _restart_qq_bot_process():
     return killed
 
 
+
+def _bot_mode_read():
+    """当前机器人接管模式：builtin（内置，默认）| astrbot。"""
+    try:
+        p = _HOME_ROOT + "/aibot/bot_mode.txt"
+        with open(p, encoding="utf-8") as f:
+            v = f.read().strip().lower()
+        return "astrbot" if v == "astrbot" else "builtin"
+    except Exception:
+        return "builtin"
+
+
+def _bot_mode_write(mode):
+    mode = "astrbot" if str(mode).strip().lower() == "astrbot" else "builtin"
+    with open(_HOME_ROOT + "/aibot/bot_mode.txt", "w", encoding="utf-8") as f:
+        f.write(mode)
+    return mode
+
+
 def _model_status():
     """读取 agent 的运行期状态；agent 未加载时给出配置文件里的值。"""
     cfg = _cfg_read()
@@ -2591,6 +2610,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "rotate_count": int(cfg.get("rotate_count") or 40),
                 "allowed_groups": list(cfg.get("allowed_groups") or []),
                 "safe_groups": list(cfg.get("safe_groups") or []),
+                "bot_mode": _bot_mode_read(),
             })
             return
 
@@ -3079,6 +3099,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     except Exception as e:
                         self._json({"ok": False, "error": str(e)})
                         return
+            if "bot_mode" in body:
+                try:
+                    _mv = _bot_mode_write(body.get("bot_mode"))
+                    cfg["bot_mode"] = _mv
+                    if _mv == "astrbot":
+                        # 立刻停掉内置机器人，避免和 AstrBot 双回复
+                        _restart_qq_bot_process()
+                except Exception as e:
+                    self._json({"ok": False, "error": "写 bot_mode 失败: %s" % e})
+                    return
             if "r18_prefetch" in body:
                 cfg["r18_prefetch"] = bool(body["r18_prefetch"])
                 # 关闭时立刻把模式降回 normal，避免界面显示 r18 但其实不可用

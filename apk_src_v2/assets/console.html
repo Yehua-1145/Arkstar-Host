@@ -297,6 +297,17 @@
       </div>
 
       <div class="card">
+        <h3>机器人接管</h3>
+        <div class="hint" style="margin-top:0">同一个 QQ 只能有一个机器人在回消息，否则会双回复。</div>
+        <div id="c-mode" class="hint" style="margin-top:6px">读取中…</div>
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <button class="ghost" id="c-mode-builtin" style="flex:1">内置机器人</button>
+          <button class="ghost" id="c-mode-astrbot" style="flex:1">AstrBot</button>
+        </div>
+        <div class="hint" id="c-mode-msg" style="margin-top:8px"></div>
+      </div>
+
+      <div class="card">
         <h3>框架</h3>
         <div class="hint" style="margin-top:0">在这里安装/启动机器人框架（.fwpkg 包）。点「设置」可直接改框架配置，不用跳框架自己的 WebUI。</div>
         <div id="fw-list" style="margin-top:10px"></div>
@@ -794,7 +805,7 @@ function show(v){
 
   clearInterval(logTimer);
   if (v === "log"){ loadLog(); logTimer = setInterval(function () { if (followLog) loadLog(); }, 4000); }
-  if (v === "status") { statusStart(); try { fwEnter(); } catch (e) {} }
+  if (v === "status") { statusStart(); try { fwEnter(); } catch (e) {} try { cModeLoad(); } catch (e) {} }
   else statusStop();
   if (v === "tasks") loadTasks();
   if (v === "settings") { loadSettings(); loadMoreSettings(); mailLoad(); modelLoad(); fwEnter(); }
@@ -1396,6 +1407,40 @@ bindIf("addMask", "click", function (e) {
 
 
 /* ---------------- 控制页快捷操作 ---------------- */
+
+/* ---------------- 机器人接管模式 ---------------- */
+function cModePaint(mode){
+  var el = $("c-mode");
+  if (!el) return;
+  el.textContent = (mode === "astrbot")
+    ? "当前：AstrBot 接管（内置机器人已停）"
+    : "当前：内置机器人接管";
+}
+async function cModeLoad(){
+  try{
+    var s = await api("/api/settings");
+    cModePaint((s && s.bot_mode) || "builtin");
+  }catch(e){
+    if ($("c-mode")) $("c-mode").textContent = "读取模式失败";
+  }
+}
+async function cModeSet(mode){
+  var msg = $("c-mode-msg");
+  if (msg) msg.textContent = "切换中…";
+  try{
+    await api("/api/settings", {method:"POST", headers:{"Content-Type":"application/json"},
+                                body: JSON.stringify({bot_mode: mode})});
+    cModePaint(mode);
+    if (msg) msg.textContent = (mode === "astrbot")
+      ? "已切到 AstrBot：内置机器人已停止；请确认 AstrBot 已配好 QQ 接入并已启动"
+      : "已切回内置机器人：几秒内会自动重新连接";
+  }catch(e){
+    if (msg) msg.textContent = "切换失败：" + e.message;
+  }
+}
+bindIf("c-mode-builtin", "click", function(){ cModeSet("builtin"); });
+bindIf("c-mode-astrbot", "click", function(){ cModeSet("astrbot"); });
+
 bindIf("c-qr", "click", function(){ try{ openQr(); }catch(e){ toast("扫码入口未就绪"); } });
 bindIf("c-restart", "click", async function(){
   if ($("c-msg")) $("c-msg").textContent = "正在重启协议端…（约 40~90 秒）";

@@ -411,8 +411,13 @@ class Supervisor implements Runnable {
                 }
                 boolean webOk = RuntimeManager.webuiProc != null
                         && RuntimeManager.isAlive(RuntimeManager.webuiProc);
-                boolean botOk = RuntimeManager.botProc != null
-                        && RuntimeManager.isAlive(RuntimeManager.botProc);
+                boolean builtinOn = RuntimeManager.builtinEnabled(svc);
+                if (!builtinOn && RuntimeManager.botProc != null) {
+                    Log.i("botagent", "模式=astrbot：停掉内置机器人");
+                    RuntimeManager.stopBot();
+                }
+                boolean botOk = !builtinOn || (RuntimeManager.botProc != null
+                        && RuntimeManager.isAlive(RuntimeManager.botProc));
                 if (!webOk || !botOk) {
                     fails++;
                     svc.updateState("重启中（" + fails + "/5）");

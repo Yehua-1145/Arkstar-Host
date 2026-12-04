@@ -3,6 +3,36 @@
 > 只记录对使用者有感知的变化。更早的历史见 `git log`。
 > 当前主线：**Arkstar Host 2.2.x**（内置 QQ 机器人的完整版）
 
+## v2.2.126（2026-12-04）
+
+### 新增「机器人接管」模式：内置机器人 / AstrBot 二选一
+
+同一个 QQ 只能由一个机器人回消息，否则会双回复。现在控制台里可以一键切换：
+
+```
+控制 → 机器人接管
+  当前模式：内置机器人接管 / AstrBot 接管
+  按钮：内置机器人 ｜ AstrBot
+```
+
+实现方式：
+
+- 模式写 `files/aibot/bot_mode.txt`（`builtin` 默认 / `astrbot`）
+- 切到 AstrBot：立刻停掉内置 `qq_bot` 进程，前台服务监督循环**不再把它拉起**
+- 切回内置：监督循环检测到进程缺失，自动重新启动 `qq_bot`（约 5~15 秒恢复）
+- 状态接口 `/api/settings` 增加 `bot_mode` 字段，控制页进入时自动读取
+
+### 实测
+
+```
+初始        bot_mode=builtin  qq_bot 进程=1  /api/qq bot=1
+切 astrbot  bot_mode=astrbot  qq_bot 进程=0  bot=0（等 20 秒仍为 0，确认不会被拉起）
+切 builtin  bot_mode=builtin  qq_bot 进程=1  bot=1（约 25 秒内恢复）
+```
+
+> 注意：切到 AstrBot 后，需要先在 AstrBot 面板里配好 QQ 接入（aiocqhttp 指向 127.0.0.1:3001）
+> 并启动 AstrBot，QQ 消息才会有人回。
+
 ## v2.2.125（2026-12-04）
 
 ### 框架可以「跟随宿主模型」，不用重复填 Key

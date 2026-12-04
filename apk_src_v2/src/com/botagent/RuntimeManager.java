@@ -299,6 +299,38 @@ public class RuntimeManager implements Runnable {
         }
     }
 
+
+    /** 当前机器人接管模式：builtin（内置，默认）| astrbot。 */
+    public static String botMode(android.content.Context ctx) {
+        try {
+            java.io.File f = new java.io.File(ctx.getFilesDir(), "aibot/bot_mode.txt");
+            if (!f.isFile()) {
+                return "builtin";
+            }
+            String s = new String(java.nio.file.Files.readAllBytes(f.toPath()),
+                    "UTF-8").trim().toLowerCase();
+            return "astrbot".equals(s) ? "astrbot" : "builtin";
+        } catch (Throwable t) {
+            return "builtin";
+        }
+    }
+
+    /** 内置机器人是否应该运行。 */
+    public static boolean builtinEnabled(android.content.Context ctx) {
+        return !"astrbot".equals(botMode(ctx));
+    }
+
+    /** 停掉内置机器人的子进程（切到 AstrBot 接管时用）。 */
+    public static void stopBot() {
+        try {
+            if (botProc != null) {
+                botProc.destroy();
+                botProc = null;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** 只重启挂掉的进程。 */
     public void restartDead(boolean webAlive, boolean botAlive) {
         try {
