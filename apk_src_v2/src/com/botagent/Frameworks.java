@@ -123,7 +123,7 @@ public final class Frameworks {
                     o.put("status", status);
                     o.put("port", st.optInt("port", 0));
                     o.put("installed", true);
-                    o.put("hasConfig", hasConfig(mf));
+                    o.put("hasConfig", hasConfig(ctx, id, mf));
                     out.put(o);
                 } catch (Throwable ignored) {
                     // 单个坏目录不能影响整个列表
@@ -1085,18 +1085,142 @@ public final class Frameworks {
         }
     }
 
+
+    // ---------------------------------------------------------------- 路径读写
+
+    /** 取配置块：manifest.config，或框架包内的 console.json（更灵活，随框架升级）。 */
+    static JSONObject configBlock(Context ctx, String id, JSONObject mf) {
+        try {
+            JSONObject cfg = mf == null ? null : mf.optJSONObject("config");
+            if (cfg != null && strOf(cfg.opt("file")).trim().length() > 0) {
+                return cfg;
+            }
+            File alt = new File(rootDir(ctx, id), "console.json");
+            if (alt.isFile()) {
+                JSONObject altCfg = readJson(alt);
+                if (altCfg != null && strOf(altCfg.opt("file")).trim().length() > 0) {
+                    return altCfg;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** 把 groups 或 fields 统一摊平成 fields 数组（groups 优先）。 */
+    static JSONArray flatFields(JSONObject cfg) {
+        JSONArray out = new JSONArray();
+        if (cfg == null) {
+            return out;
+        }
+        JSONArray groups = cfg.optJSONArray("groups");
+        if (groups != null && groups.length() > 0) {
+            for (int i = 0; i < groups.length(); i++) {
+                JSONObject g = groups.optJSONObject(i);
+                JSONArray fs = g == null ? null : g.optJSONArray("fields");
+                if (fs == null) {
+                    continue;
+                }
+                for (int j = 0; j < fs.length(); j++) {
+                    JSONObject f = fs.optJSONObject(j);
+                    if (f != null) {
+                        out.put(f);
+                    }
+                }
+            }
+            return out;
+        }
+        JSONArray fields = cfg.optJSONArray("fields");
+        return fields == null ? out : fields;
+    }
+
+    /** 按 "a.b.0.c" 取值。 */
+    static Object getPath(JSONObject root, String path) {
+        try {
+            Object cur = root;
+            for (String seg : path.split("\\.")) {
+                if (cur instanceof JSONObject) {
+                    JSONObject o = (JSONObject) cur;
+                    if (!o.has(seg)) {
+                        return null;
+                    }
+                    cur = o.opt(seg);
+                } else if (cur instanceof JSONArray) {
+                    int idx = Integer.parseInt(seg);
+                    JSONArray a = (JSONArray) cur;
+                    if (idx < 0 || idx >= a.length()) {
+                        return null;
+                    }
+                    cur = a.opt(idx);
+                } else {
+                    return null;
+                }
+            }
+            return cur;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 按 "a.b.0.c" 写入；中间缺失的对象/数组自动创建。 */
+    static void putPath(JSONObject root, String path, Object val) throws Exception {
+        String[] segs = path.split("\\.");
+        Object cur = root;
+        for (int i = 0; i < segs.length - 1; i++) {
+            String seg = segs[i];
+            boolean nextIsIndex = segs[i + 1].matches("\\d+");
+            if (cur instanceof JSONObject) {
+                JSONObject o = (JSONObject) cur;
+                if (!o.has(seg)) {
+                    o.put(seg, nextIsIndex ? new JSONArray() : new JSONObject());
+                }
+                Object nxt = o.opt(seg);
+                if (!(nxt instanceof JSONObject) && !(nxt instanceof JSONArray)) {
+                    o.put(seg, nextIsIndex ? new JSONArray() : new JSONObject());
+                }
+                cur = o.opt(seg);
+            } else if (cur instanceof JSONArray) {
+                JSONArray a = (JSONArray) cur;
+                int idx = Integer.parseInt(seg);
+                while (a.length() <= idx) {
+                    a.put(JSONObject.NULL);
+                }
+                Object nxt = a.opt(idx);
+                if (!(nxt instanceof JSONObject) && !(nxt instanceof JSONArray)) {
+                    nxt = nextIsIndex ? new JSONArray() : new JSONObject();
+                    a.put(idx, nxt);
+                }
+                cur = nxt;
+            } else {
+                throw new Exception("路径中间段不是对象/数组：" + path);
+            }
+        }
+        String last = segs[segs.length - 1];
+        if (cur instanceof JSONObject) {
+            ((JSONObject) cur).put(last, val);
+        } else if (cur instanceof JSONArray) {
+            JSONArray a = (JSONArray) cur;
+            int idx = Integer.parseInt(last);
+            while (a.length() <= idx) {
+                a.put(JSONObject.NULL);
+            }
+            a.put(idx, val);
+        } else {
+            throw new Exception("路径最后一段无法写入：" + path);
+        }
+    }
+
     // ---------------------------------------------------------------- 配置项
 
     /** manifest 里是否有可渲染的 config（file + 至少一个 field）。 */
-    static boolean hasConfig(JSONObject mf) {
+    static boolean hasConfig(android.content.Context ctx, String id, JSONObject mf) {
         try {
-            JSONObject cfg = mf == null ? null : mf.optJSONObject("config");
+            JSONObject cfg = configBlock(ctx, id, mf);
             if (cfg == null) {
                 return false;
             }
-            JSONArray fields = cfg.optJSONArray("fields");
-            return strOf(cfg.opt("file")).trim().length() > 0
-                    && fields != null && fields.length() > 0;
+            JSONArray fields = flatFields(cfg);
+            return strOf(cfg.opt("file")).trim().length() > 0 && fields.length() > 0;
         } catch (Throwable t) {
             return false;
         }
@@ -1120,10 +1244,10 @@ public final class Frameworks {
                 out.put("err", "还没安装，读不到 manifest.json");
                 return out;
             }
-            JSONObject cfg = mf.optJSONObject("config");
-            JSONArray fields = cfg == null ? null : cfg.optJSONArray("fields");
+            JSONObject cfg = configBlock(ctx, id, mf);
+            JSONArray fields = flatFields(cfg);
             String rel = cfg == null ? "" : strOf(cfg.opt("file")).trim();
-            if (cfg == null || rel.length() == 0 || fields == null || fields.length() == 0) {
+            if (cfg == null || rel.length() == 0 || fields.length() == 0) {
                 out.put("err", "该框架没有配置项");
                 return out;
             }
@@ -1131,6 +1255,10 @@ public final class Frameworks {
             out.put("ok", true);
             out.put("file", rel);
             out.put("fields", fields);
+            JSONArray groups = cfg.optJSONArray("groups");
+            if (groups != null && groups.length() > 0) {
+                out.put("groups", groups);
+            }
         } catch (Throwable t) {
             try {
                 out.put("ok", false);
@@ -1158,10 +1286,10 @@ public final class Frameworks {
                 out.put("err", "还没安装，读不到 manifest.json");
                 return out;
             }
-            JSONObject cfg = mf.optJSONObject("config");
-            JSONArray fields = cfg == null ? null : cfg.optJSONArray("fields");
+            JSONObject cfg = configBlock(ctx, id, mf);
+            JSONArray fields = flatFields(cfg);
             String rel = cfg == null ? "" : strOf(cfg.opt("file")).trim();
-            if (cfg == null || rel.length() == 0 || fields == null || fields.length() == 0) {
+            if (cfg == null || rel.length() == 0 || fields.length() == 0) {
                 out.put("err", "该框架没有配置项");
                 return out;
             }
@@ -1190,8 +1318,9 @@ public final class Frameworks {
                     continue;
                 }
                 String type = normType(strOf(fd.opt("type")));
-                boolean hasSaved = saved != null && saved.has(key);
-                Object raw = hasSaved ? saved.opt(key) : fd.opt("default");
+                Object rawSaved = saved == null ? null : getPath(saved, key);
+                boolean hasSaved = rawSaved != null;
+                Object raw = hasSaved ? rawSaved : fd.opt("default");
                 if ("password".equals(type)) {
                     JSONObject pv = new JSONObject();
                     // 只有配置文件里明确写了非空值才算"已设置"
@@ -1236,10 +1365,10 @@ public final class Frameworks {
                 out.put("err", "还没安装，读不到 manifest.json");
                 return out;
             }
-            JSONObject cfg = mf.optJSONObject("config");
-            JSONArray fields = cfg == null ? null : cfg.optJSONArray("fields");
+            JSONObject cfg = configBlock(ctx, id, mf);
+            JSONArray fields = flatFields(cfg);
             String rel = cfg == null ? "" : strOf(cfg.opt("file")).trim();
-            if (cfg == null || rel.length() == 0 || fields == null || fields.length() == 0) {
+            if (cfg == null || rel.length() == 0 || fields.length() == 0) {
                 out.put("err", "该框架没有配置项");
                 return out;
             }
@@ -1277,31 +1406,35 @@ public final class Frameworks {
                 if (label.length() == 0) {
                     label = key;
                 }
-                Object raw = input.opt(key);
+                // 控制台提交的是扁平 map（键=点路径）；也兼容嵌套提交
+                Object raw = input.has(key) ? input.opt(key) : getPath(input, key);
+                if (raw == null) {
+                    continue;
+                }
                 if ("password".equals(type)) {
                     String s = strOf(raw);
                     if (s.length() == 0) {
                         continue;      // 空 = 不修改
                     }
-                    next.put(key, s);
+                    putPath(next, key, s);
                 } else if ("number".equals(type)) {
                     Number n = tryNumber(raw);
                     if (n == null) {
                         out.put("err", "「" + label + "」必须是数字");
                         return out;
                     }
-                    next.put(key, n);
+                    putPath(next, key, n);
                 } else if ("switch".equals(type)) {
                     Boolean b = tryBool(raw);
                     if (b == null) {
                         out.put("err", "「" + label + "」必须是开关值");
                         return out;
                     }
-                    next.put(key, b.booleanValue());
+                    putPath(next, key, b.booleanValue());
                 } else if ("select".equals(type)) {
-                    next.put(key, strOf(raw));
+                    putPath(next, key, strOf(raw));
                 } else {
-                    next.put(key, strOf(raw));
+                    putPath(next, key, strOf(raw));
                 }
             }
             writeConfigAtomic(f, next.toString(2));

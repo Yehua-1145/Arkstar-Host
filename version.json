@@ -1,10 +1,10 @@
 {
-  "version": "2.2.117",
+  "version": "2.2.120",
   "code": 222,
   "name": "Arkstar Host",
   "notes": "改名 Arkstar Host；框架宿主骨架（manifest + 安装/启停/健康探测）；二维码过期自动换码；设置页新增邮件通知；保活自检（唤醒锁/电池白名单/子进程）；抓图模块改为加密注入，仓库内不含明文",
   "apk": "https://github.com/Yehua-1145/Arkstar-Host/releases",
   "hot": "",
   "page": "https://github.com/Yehua-1145/Arkstar-Host/releases",
-  "versionCode": 286
+  "versionCode": 289
 }
