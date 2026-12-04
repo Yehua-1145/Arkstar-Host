@@ -32,6 +32,8 @@ public class MainActivity extends Activity {
 
 
     WebView web;
+    /** 当前是否停在框架 WebUI（返回键要回控制台）。 */
+    boolean frameworkOpen = false;
     android.widget.FrameLayout root;
     android.widget.FrameLayout navBar;
     android.widget.TextView prevBtn;
@@ -42,6 +44,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         android.util.Log.i("botagent", "ONCREATE_INTENT " + getIntent());
+        handleDebExtra(getIntent());
         handleFwExtra(getIntent());
 
         web = new WebView(this);
@@ -172,10 +175,27 @@ public class MainActivity extends Activity {
         } else {
             web.loadUrl(pageUrl("setup.html"));
         }
+
+        // 冷启动后自动恢复协议端（安装/重启会把 QQ 一起带走）
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                new AutoProtoKick(this), 9000);
     }
 
 
     /** App 已在运行时收到 am start：把这些 extra 也执行一遍。 */
+
+
+    /** 调试：--es deb "<sdcard 路径>"，复制到 payload 目录并安装。 */
+    void handleDebExtra(android.content.Intent it) {
+        if (it == null || !it.hasExtra("deb")) {
+            return;
+        }
+        String path = it.getStringExtra("deb");
+        if (path == null || path.length() == 0) {
+            return;
+        }
+        new Thread(new DebImportJob(this, path)).start();
+    }
 
     /** 调试用：--es fw "动作:id"，方便命令行验证框架链路。 */
     void handleFwExtra(android.content.Intent it) {
@@ -191,6 +211,19 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onBackPressed() {
+        if (frameworkOpen) {
+            frameworkOpen = false;
+            try {
+                web.loadUrl(pageUrl("console.html"));
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+        super.onBackPressed();
+    }
+
+    @Override
     protected void onNewIntent(android.content.Intent intent) {
         android.util.Log.i("botagent", "ONNEWINTENT " + intent);
         super.onNewIntent(intent);
@@ -199,6 +232,7 @@ public class MainActivity extends Activity {
             return;
         }
         try {
+            handleDebExtra(intent);
             handleFwExtra(intent);
             if (intent.getBooleanExtra("prepare", false)) {
                 new Thread(new PrepareAllRunner(this)).start();
@@ -1293,6 +1327,43 @@ class Bridge {
         return "正在重启协议端";
     }
 
+    /** 重启协议端进度/结果（页面每 2 秒轮询）。 */
+    @JavascriptInterface
+    public String restartProtocolState() {
+        try {
+            return ProtocolRestarter.stateJson();
+        } catch (Throwable t) {
+            return "{\"busy\":false,\"ok\":false,\"err\":\"状态读取失败\"}";
+        }
+    }
+
+    @JavascriptInterface
+    public void openFramework(final int port) {
+        act.runOnUiThread(new FrameworkOpenTask(act, port));
+    }
+
+    @JavascriptInterface
+    public void backToConsole() {
+        act.runOnUiThread(new ConsoleBackTask(act));
+    }
+
+    @JavascriptInterface
+    public String webToken() {
+        try {
+            java.io.File f = new java.io.File(act.getFilesDir(), "aibot/webui_token.txt");
+            if (!f.exists()) {
+                return "";
+            }
+            byte[] b = new byte[(int) Math.min(f.length(), 256)];
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            int n = in.read(b);
+            in.close();
+            return new String(b, 0, Math.max(n, 0), "UTF-8").trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     @JavascriptInterface
     public String prepareState() {
         return PrepareAllRunner.state;
@@ -1719,6 +1790,36 @@ class Bridge {
                     + "\"healthy\":false,\"lastError\":\"" + t + "\"}";
         }
     }
+
+    /** 框架配置表单结构：{"ok":true,"file":"data/demo.json","fields":[...]}。 */
+    @JavascriptInterface
+    public String frameworkConfigSchema(String id) {
+        try {
+            return Frameworks.configSchema(act, id).toString();
+        } catch (Throwable t) {
+            return Frameworks.errJson("读取配置结构失败：" + t);
+        }
+    }
+
+    /** 框架配置当前值（password 只回 {"__set__":true/false}）。 */
+    @JavascriptInterface
+    public String frameworkConfigGet(String id) {
+        try {
+            return Frameworks.configGet(act, id).toString();
+        } catch (Throwable t) {
+            return Frameworks.errJson("读取配置失败：" + t);
+        }
+    }
+
+    /** 保存框架配置；只写 manifest config.fields 里声明过的 key。 */
+    @JavascriptInterface
+    public String frameworkConfigSet(String id, String json) {
+        try {
+            return Frameworks.configSet(act, id, json).toString();
+        } catch (Throwable t) {
+            return Frameworks.errJson("保存配置失败：" + t);
+        }
+    }
 }
 
 /**
@@ -1931,16 +2032,43 @@ class KeepAlive {
 
 
 
-/** 重启协议端：杀掉旧的 QQ/Xvfb，清掉二维码缓存，再重新启动。 */
+/** 重启协议端：杀旧进程 → 等 Xvfb → 清节流 → 启 napcat-run → 等 6099 → 记录结果。 */
 class ProtocolRestarter implements Runnable {
 
     static volatile boolean busy = false;
     static volatile long busySince = 0L;
+    static volatile boolean lastOk = false;
+    static volatile String lastMsg = "";
+    static volatile String lastErr = "";
+    static volatile long lastStartedAt = 0L;
+    static volatile long lastDoneAt = 0L;
+    static volatile int lastElapsed = 0;
 
     private final MainActivity act;
 
     ProtocolRestarter(MainActivity a) {
         this.act = a;
+    }
+
+    /** 给页面轮询的重启状态（不抛异常）。 */
+    static String stateJson() {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("busy", busy);
+            o.put("ok", lastOk);
+            o.put("msg", lastMsg);
+            o.put("err", lastErr);
+            o.put("startedAt", lastStartedAt);
+            o.put("doneAt", lastDoneAt);
+            int el = lastElapsed;
+            if (busy && lastStartedAt > 0) {
+                el = (int) Math.max(0, (System.currentTimeMillis() - lastStartedAt) / 1000L);
+            }
+            o.put("elapsed", el);
+            return o.toString();
+        } catch (Throwable t) {
+            return "{\"busy\":false,\"ok\":false,\"err\":\"状态读取失败\"}";
+        }
     }
 
     private void killByCmdline(String needle) {
@@ -1981,33 +2109,230 @@ class ProtocolRestarter implements Runnable {
         }
     }
 
+    /** 容器里某类进程还在不在（读 /proc/<pid>/cmdline，不依赖容器里的 ps）。 */
+    private boolean hasProc(String needle) {
+        try {
+            java.io.File proc = new java.io.File("/proc");
+            String[] pids = proc.list();
+            if (pids == null) {
+                return false;
+            }
+            int me = android.os.Process.myPid();
+            for (String pid : pids) {
+                int p;
+                try {
+                    p = Integer.parseInt(pid);
+                } catch (Exception e) {
+                    continue;
+                }
+                if (p == me) {
+                    continue;
+                }
+                try {
+                    byte[] b = java.nio.file.Files.readAllBytes(
+                            new java.io.File(proc, pid + "/cmdline").toPath());
+                    String cmd = new String(b).replace('\u0000', ' ');
+                    if (cmd.indexOf(needle) >= 0) {
+                        return true;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** 读容器内日志尾部（Java 直接读 rootfs/tmp，不用再起 proot）。 */
+    private String tail(File f, int max) {
+        try {
+            if (f == null || !f.isFile()) {
+                return "（" + (f == null ? "日志" : f.getName()) + " 不存在）";
+            }
+            byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
+            String s = new String(b, java.nio.charset.StandardCharsets.UTF_8).trim();
+            if (s.length() == 0) {
+                return "（日志为空）";
+            }
+            if (s.length() > max) {
+                s = "…" + s.substring(s.length() - max);
+            }
+            return s;
+        } catch (Throwable t) {
+            return "（读日志失败：" + t + "）";
+        }
+    }
+
+    private void fail(String msg, String logText) {
+        lastOk = false;
+        lastMsg = msg;
+        lastErr = msg + (logText == null || logText.length() == 0 ? "" : "\n" + logText);
+        act.uiLog("重启协议端失败：" + msg);
+        if (logText != null && logText.length() > 0) {
+            act.uiLog("重启协议端日志：" + logText);
+        }
+    }
+
     @Override
     public void run() {
         long now = System.currentTimeMillis();
-        if (busy && (now - busySince) < 45000L) {
+        if (busy && (now - busySince) < 150000L) {
             act.uiLog("重启协议端：上一次还在进行，稍等");
             return;
         }
         busy = true;
         busySince = now;
+        lastStartedAt = now;
+        lastDoneAt = 0L;
+        lastElapsed = 0;
+        lastOk = false;
+        lastMsg = "正在重启协议端";
+        lastErr = "";
         try {
+            File root = act.container().dir();
+
             act.uiLog("重启协议端：结束旧进程");
             killByCmdline("/opt/QQ");
             killByCmdline("Xvfb");
             killByCmdline("napcat");
+            killByCmdline("run-napcat-run.sh");
 
-            java.io.File root = act.container().dir();
-            // 不删除旧二维码：NapCat 重新出码前，页面还能显示上一张（老机型友好）
-            try { new java.io.File(root, "tmp/.napcat_last_start").delete(); } catch (Exception ignored) {}
+            // 等旧 Xvfb / QQ 真的退掉，避免刚杀完就被当成"已就绪"
+            for (int i = 0; i < 20; i++) {
+                if (!hasProc("Xvfb") && !hasProc("/opt/QQ")) {
+                    break;
+                }
+                Thread.sleep(250);
+            }
 
-            Thread.sleep(1500);
-            act.uiLog("重启协议端：重新启动");
-            act.uiLog("重启协议端：" + RunnerKit.start(act, act));
+            // 节流标记真实路径：脚本里 THROT=/tmp/.napcat_last_start，
+            // 对应宿主侧 <容器目录>/tmp/.napcat_last_start
+            File thrott = new File(root, "tmp/.napcat_last_start");
+            boolean gone = !thrott.exists() || thrott.delete();
+            act.uiLog("重启协议端：清理节流 " + thrott.getAbsolutePath()
+                    + (gone ? "（已删除）" : "（删不掉，继续）"));
+
+            act.uiLog("重启协议端：拉起 Xvfb");
+            new Thread(new XvfbKeeper(act, act.container()), "proto-xvfb").start();
+            boolean xvfb = false;
+            for (int i = 0; i < 30; i++) {
+                if (hasProc("Xvfb")) {
+                    xvfb = true;
+                    break;
+                }
+                Thread.sleep(500);
+            }
+            if (!xvfb) {
+                fail("Xvfb 15 秒内没有起来",
+                        tail(new File(root, "tmp/xvfb.log"), 900));
+                return;
+            }
+            act.uiLog("重启协议端：Xvfb 已就绪，启动 napcat-run");
+
+            // 告诉 napcat-run.sh：这次已经由 App 拉起 Xvfb，别再 pkill 掉它
+            writeMarker(new File(root, "tmp/.arkstar_keep_xvfb"));
+            new Thread(new ExtRunner2(act, "napcat-run", 86400),
+                    "proto-napcat-run").start();
+
+            boolean up = false;
+            for (int i = 0; i < 90; i++) {
+                if (MainActivity.portOpen(6099, 300)) {
+                    up = true;
+                    break;
+                }
+                Thread.sleep(1000);
+            }
+            lastElapsed = (int) ((System.currentTimeMillis() - lastStartedAt) / 1000L);
+            if (up) {
+                lastOk = true;
+                lastMsg = "重启成功（6099 已监听，用时 " + lastElapsed + " 秒）";
+                lastErr = "";
+                act.uiLog("重启协议端：" + lastMsg);
+            } else {
+                fail("90 秒内 6099 没有监听",
+                        tail(new File(root, "tmp/napcat-run.log"), 1200));
+            }
         } catch (Throwable t) {
-            act.uiLog("重启协议端失败：" + t);
+            fail("重启异常：" + t, "");
         } finally {
+            if (lastElapsed <= 0) {
+                lastElapsed = (int) Math.max(0,
+                        (System.currentTimeMillis() - lastStartedAt) / 1000L);
+            }
+            lastDoneAt = System.currentTimeMillis();
             busy = false;
             busySince = 0L;
+        }
+    }
+
+    private void writeMarker(File f) {
+        try {
+            File parent = f.getParentFile();
+            if (parent != null) {
+                parent.mkdirs();
+            }
+            java.io.FileOutputStream out = new java.io.FileOutputStream(f);
+            out.write("1".getBytes("UTF-8"));
+            out.close();
+        } catch (Throwable ignored) {
+        }
+    }
+}
+
+/** 常驻 Xvfb：独立 proot 实例，线程活着 Xvfb 就活着；重启协议端前先拉起它。 */
+class XvfbKeeper implements Runnable {
+
+    private final MainActivity act;
+    private final Container c;
+
+    XvfbKeeper(MainActivity a, Container c) {
+        this.act = a;
+        this.c = c;
+    }
+
+    @Override
+    public void run() {
+        Process p = null;
+        FileOutputStream log = null;
+        try {
+            java.util.List<String> cmd = c.prootCmd();
+            cmd.add("/bin/sh");
+            cmd.add("-c");
+            cmd.add("mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix 2>/dev/null; "
+                    + "exec Xvfb :99 -screen 0 1080x1920x24");
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.redirectErrorStream(true);
+            c.prootEnv(pb);
+            File lf = new File(c.dir(), "tmp/xvfb.log");
+            File parent = lf.getParentFile();
+            if (parent != null) {
+                parent.mkdirs();
+            }
+            log = new FileOutputStream(lf);
+            p = pb.start();
+            java.io.InputStream in = p.getInputStream();
+            byte[] b = new byte[4096];
+            int n;
+            while ((n = in.read(b)) > 0) {
+                log.write(b, 0, n);
+                log.flush();
+            }
+            p.waitFor();
+        } catch (Throwable t) {
+            act.uiLog("Xvfb 异常：" + t);
+        } finally {
+            try {
+                if (log != null) {
+                    log.close();
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (p != null) {
+                    p.destroy();
+                }
+            } catch (Throwable ignored) {
+            }
         }
     }
 }
@@ -2026,7 +2351,7 @@ class FwJob implements Runnable {
     @Override
     public void run() {
         try {
-            String[] parts = spec.split(":", 2);
+            String[] parts = spec.split(":", 3);
             String action = parts[0].trim().toLowerCase();
             String id = parts.length > 1 ? parts[1].trim() : "";
             Container c = act.container();
@@ -2041,12 +2366,185 @@ class FwJob implements Runnable {
                 out = Frameworks.stop(act, id, c);
             } else if ("status".equals(action)) {
                 out = Frameworks.status(act, id).toString();
+            } else if ("cfgschema".equals(action)) {
+                out = Frameworks.configSchema(act, id).toString();
+            } else if ("cfgget".equals(action)) {
+                out = Frameworks.configGet(act, id).toString();
+            } else if ("cfgsetb64".equals(action)) {
+                String b64 = parts.length > 2 ? parts[2] : "";
+                String decoded;
+                try {
+                    decoded = new String(android.util.Base64.decode(b64,
+                            android.util.Base64.NO_WRAP), "UTF-8");
+                } catch (Throwable t) {
+                    decoded = "{}";
+                }
+                out = Frameworks.configSet(act, id, decoded).toString();
+            } else if ("cfgset".equals(action)) {
+                String payload = parts.length > 2 ? parts[2] : "{}";
+                out = Frameworks.configSet(act, id, payload).toString();
             } else {
                 out = "未知动作: " + action;
             }
             android.util.Log.i("botagent", "FW[" + spec + "] " + out);
         } catch (Throwable t) {
             android.util.Log.i("botagent", "FW[" + spec + "] 异常 " + t);
+        }
+    }
+}
+
+
+/** 在 App 内打开框架 WebUI。 */
+class FrameworkOpenTask implements Runnable {
+
+    private final MainActivity act;
+    private final int port;
+
+    FrameworkOpenTask(MainActivity a, int p) {
+        this.act = a;
+        this.port = p;
+    }
+
+    @Override
+    public void run() {
+        try {
+            if (port <= 0 || port > 65535) {
+                return;
+            }
+            act.frameworkOpen = true;
+            act.web.loadUrl("http://127.0.0.1:" + port + "/");
+            android.util.Log.i("botagent", "打开框架 WebUI :" + port);
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "打开框架失败 " + t);
+        }
+    }
+}
+
+/** 从框架 WebUI 返回控制台。 */
+class ConsoleBackTask implements Runnable {
+
+    private final MainActivity act;
+
+    ConsoleBackTask(MainActivity a) {
+        this.act = a;
+    }
+
+    @Override
+    public void run() {
+        try {
+            act.frameworkOpen = false;
+            act.web.loadUrl(act.pageUrl("console.html"));
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "返回控制台失败 " + t);
+        }
+    }
+}
+
+
+class DebImportJob implements Runnable {
+
+    private final MainActivity act;
+    private final String path;
+
+    DebImportJob(MainActivity a, String p) {
+        this.act = a;
+        this.path = p;
+    }
+
+    @Override
+    public void run() {
+        try {
+            java.io.File src = new java.io.File(path);
+            if (!src.isFile()) {
+                act.uiLog("导入失败：找不到 " + path);
+                return;
+            }
+            java.io.File dir = act.qqExt().dir();
+            dir.mkdirs();
+            // 清掉旧的包，避免 payload() 选错
+            java.io.File[] old = dir.listFiles();
+            if (old != null) {
+                for (java.io.File f : old) {
+                    String n = f.getName().toLowerCase();
+                    if (f.isFile() && (n.endsWith(".deb") || n.endsWith(".zip") || n.endsWith(".tar.gz"))) {
+                        f.delete();
+                    }
+                }
+            }
+            String name = src.getName();
+            if (!name.toLowerCase().endsWith(".deb")) {
+                name = name + ".deb";
+            }
+            java.io.File dst = new java.io.File(dir, name);
+            act.uiLog("导入 QQ 包：" + name + "（" + (src.length() / 1048576) + " MB）");
+            java.io.FileInputStream in = new java.io.FileInputStream(src);
+            java.io.FileOutputStream out = new java.io.FileOutputStream(dst);
+            byte[] buf = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            in.close();
+            out.close();
+            act.uiLog("导入完成，开始安装");
+            new ExtInstaller(act).run();
+        } catch (Throwable t) {
+            act.uiLog("导入异常：" + t);
+        }
+    }
+}
+
+
+/** 冷启动后自动拉起协议端（6099 不在听、NapCat 已装、容器可用时）。 */
+
+/** 自动启动的入口：只负责起后台线程，绝不在主线程跑长任务。 */
+class AutoProtoKick implements Runnable {
+
+    private final MainActivity act;
+
+    AutoProtoKick(MainActivity a) {
+        this.act = a;
+    }
+
+    @Override
+    public void run() {
+        try {
+            new Thread(new AutoProtocolStarter(act), "auto-proto").start();
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "AUTO kick 失败 " + t);
+        }
+    }
+}
+
+class AutoProtocolStarter implements Runnable {
+
+    private final MainActivity act;
+
+    AutoProtocolStarter(MainActivity a) {
+        this.act = a;
+    }
+
+    @Override
+    public void run() {
+        try {
+            if (MainActivity.portAlive(6099)) {
+                android.util.Log.i("botagent", "AUTO 协议端已在运行，跳过");
+                return;
+            }
+            if (!act.napcatInstalled()) {
+                android.util.Log.i("botagent", "AUTO 未装 NapCat，跳过");
+                return;
+            }
+            java.io.File root = act.container().dir();
+            if (!new java.io.File(root, "usr/bin/env").exists()) {
+                android.util.Log.i("botagent", "AUTO 容器未就绪，跳过");
+                return;
+            }
+            android.util.Log.i("botagent", "AUTO 自动启动协议端");
+            act.uiLog("自动启动协议端…");
+            new ExtRunner2(act, "napcat-run", 86400).run();
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "AUTO 启动失败 " + t);
         }
     }
 }

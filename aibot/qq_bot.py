@@ -10,7 +10,8 @@ def _detect_home_root():
     if _env:
         return _env
     try:
-        return _os_path.dirname(_os_path.dirname(_os_path.abspath(__file__)))
+        return _os_paths.path.dirname(
+            _os_paths.path.dirname(_os_paths.path.abspath(__file__)))
     except Exception:
         return "/data/data/com.termux/files/home"
 
@@ -150,9 +151,22 @@ def _claim_owner(uid):
     不接管的话真人私聊全部被白名单静默丢弃 —— 用户只会看到"没回消息"。
     """
     global OWNER_UID, ALLOWED_PRIVATE_UIDS
-    try:
-        cfg = _json.load(open(_HOME_ROOT + "/aibot/config.json", encoding="utf-8"))
-    except Exception:
+    import json as _json          # 之前缺这行 → NameError → 接管永远失败
+    cfg = None
+    _tried = []
+    for _cp in (os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json"),
+                _HOME_ROOT + "/aibot/config.json",
+                "/data/data/com.botagent/files/aibot/config.json"):
+        _tried.append(_cp)
+        try:
+            with open(_cp, encoding="utf-8") as _f:
+                cfg = _json.load(_f)
+            log("claim owner: 用配置 %s" % _cp)
+            break
+        except Exception as _e:
+            log("claim owner: 读失败 %r (%s)" % (_e, _cp))
+    if cfg is None:
+        log("claim owner: 所有配置路径都读不到: %s" % (_tried,))
         return False
     cfg["owner_uid"] = int(uid)
     uids = [int(x) for x in (cfg.get("allowed_private_uids") or []) if int(x) >= 100000]
@@ -1438,11 +1452,31 @@ def _recent_files(limit=6):
 
 
 def on_message(ws, message):
+    """外层兜底：把内部异常打出来（否则 websocket 回调里抛错会被静默吞掉）。"""
+    try:
+        _on_message_inner(ws, message)
+    except Exception as _e:
+        try:
+            import traceback as _tb
+            log("on_message ERROR: %r | %s" % (_e, _tb.format_exc()[:500]))
+        except Exception:
+            pass
+
+
+def _on_message_inner(ws, message):
     """Parse incoming message and enqueue it (never blocks the websocket)."""
     try:
         data = json.loads(message)
     except Exception:
         return
+
+    # 诊断：任何非 echo 帧都记一行（排查"收到消息但机器人没反应"）
+    if not data.get("echo"):
+        try:
+            log("ws <= %s %s" % (data.get("post_type") or "?",
+                                 (message or "")[:120]))
+        except Exception:
+            pass
 
     # API response (e.g. get_file) - resolve a pending request
     echo = data.get("echo")
@@ -1558,6 +1592,7 @@ def on_message(ws, message):
     uid = data.get("user_id")
     gid = data.get("group_id")
     raw = data.get("raw_message", "") or ""
+    log("P1 parsed: mtype=%s uid=%s gid=%s raw=%r" % (mtype, uid, gid, raw[:80]))
 
     if mtype == "private":
         # 私聊白名单（主人 + 授权用户 + 运行时授权）
@@ -1569,7 +1604,8 @@ def on_message(ws, message):
                            "已把你设为主人（原配置里没有真人账号）。"
                            "以后只有你的私聊会得到回复。")
                 else:
-                    return
+                    # 接管失败也不能把消息丢掉：先正常回复，白名单可事后收紧
+                    log("claim failed, 先放行这一条（uid=%s）" % uid)
             else:
                 log("drop private from %s (not in whitelist; add to allowed_private_uids)" % uid)
                 return
@@ -1577,7 +1613,25 @@ def on_message(ws, message):
         # only whitelisted groups, and only when the bot is @mentioned
         if gid not in ALLOWED_GROUPS:
             return
-        _mention = ("[CQ:at,qq=%s]" % BOT_UIN) in raw
+        _self_id = data.get("self_id") or BOT_UIN
+        _mention = ("[CQ:at,qq=%s]" % _self_id) in raw
+        if not _mention:
+            # array 格式下 @ 在 message 数组里，raw_message 里没有 CQ 码
+            try:
+                _msg = data.get("message")
+                if isinstance(_msg, list):
+                    for _seg in _msg:
+                        if not isinstance(_seg, dict):
+                            continue
+                        if _seg.get("type") != "at":
+                            continue
+                        _qq = str((_seg.get("data") or {}).get("qq") or "")
+                        if _qq == str(_self_id):
+                            _mention = True
+                            break
+            except Exception:
+                pass
+        log("group mention=%s gid=%s uid=%s" % (_mention, gid, uid))
         _watched = (gid == WATCH_GROUP and uid in WATCH_UIDS)
         if not _mention and not _watched:
             return
@@ -1639,6 +1693,7 @@ def on_message(ws, message):
             return
         log("watched %s -> judge says reply (%s)" % (uid, _why))
 
+    log("P3 enqueue: uid=%s mtype=%s" % (uid, mtype))
     _Q.put({"uid": uid, "mtype": mtype, "raw": raw, "group_id": gid, "ws": ws,
             "watched": _watched_flag})
     log("queued from %s %s (queue=%d)" % (uid, ("in group %s" % gid) if gid else "", _Q.qsize()))
@@ -2536,10 +2591,10 @@ def _ensure_onebot_ws(verbose=True):
             os.replace(tmp, p)
             changed = True
             if verbose:
-                _log("[onebot] 已给 %s 补上 ws:3001，重启协议端后生效" % fn)
+                log("[onebot] 已给 %s 补上 ws:3001，重启协议端后生效" % fn)
         except Exception as e:
             if verbose:
-                _log("[onebot] 写 %s 失败：%s" % (fn, e))
+                log("[onebot] 写 %s 失败：%s" % (fn, e))
     return changed
 
 
@@ -2572,7 +2627,7 @@ def _port_open(host, port, timeout=0.4):
 # ===== 重连退避：别用固定 5 秒狂刷，容易被腾讯判异常 =====
 _drops = 0                # 本次运行累计掉线次数
 _last_drop = None         # 最近一次掉线的关闭码
-_BACKOFF = [5, 15, 30, 60, 120, 300]
+_BACKOFF = [5, 15, 30, 60, 120]
 _backoff_i = 0
 _backoff_next = _BACKOFF[0]
 _backoff_since = 0.0      # 这一次断线开始的时间
@@ -2587,13 +2642,19 @@ def _backoff_reset():
 
 
 def _backoff_bump():
-    """断线一次，退避时间加长一档，返回本档秒数。"""
+    """断线一次，退避时间加长一档；返回本档内的随机秒数（不超过 120 秒）。
+
+    用抖动而不是固定值：既不会 5 分钟才试一次，也不会每次都精确卡在同一秒。
+    """
     global _backoff_i, _backoff_next, _backoff_since
     if not _backoff_since:
         _backoff_since = time.time()
-    _backoff_next = _BACKOFF[min(_backoff_i, len(_BACKOFF) - 1)]
+    base = _BACKOFF[min(_backoff_i, len(_BACKOFF) - 1)]
     _backoff_i += 1
-    return _backoff_next
+    import random as _rnd
+    delay = int(base * _rnd.uniform(0.75, 1.0))
+    _backoff_next = delay
+    return max(4, min(120, delay))
 
 
 def _ws_port_alive():

@@ -10,12 +10,16 @@ def _detect_home_root():
     if _env:
         return _env
     try:
-        return _os_path.dirname(_os_path.dirname(_os_path.abspath(__file__)))
+        return _os_paths.path.dirname(
+            _os_paths.path.dirname(_os_paths.path.abspath(__file__)))
     except Exception:
         return "/data/data/com.termux/files/home"
 
 
 _HOME_ROOT = _detect_home_root()
+# 图库目录（默认 /sdcard/Pictures/大肥鱼图库；可用环境变量覆盖）
+_GALLERY_DIR = _os_paths.environ.get("BOTAGENT_GALLERY_DIR") or _HOME_ROOT + "/gallery"
+
 _PREFIX_ROOT = _os_paths.environ.get("BOTAGENT_PREFIX") or "/data/data/com.termux/files/usr"
 
 import http.server
@@ -445,7 +449,14 @@ def _sh(cmd, timeout=60):
         return "(error: %s)" % e
 
 
-NAP_LOG = ("/data/data/com.astrbot.astrbot_android/files/usr/var/lib/"
+# ---- 协议端状态探测用到的缓存/凭据（之前漏定义 → NameError 被 try 吞掉）----
+_nap_cache = {"ts": 0.0, "data": None}
+_nap_cred = {"token": "", "cred": "", "until": 0.0}
+# NapCat 的 WebUI 配置（容器内路径）
+NAP_WEBUI_CFG = _HOME_ROOT + "/ubuntu/opt/QQ/resources/app/napcat/config/webui.json"
+
+NAP_LOG = (_HOME_ROOT + "/ubuntu/tmp/napcat-run.log"
+           or "/data/data/com.astrbot.astrbot_android/files/usr/var/lib/"
            "proot-distro/installed-rootfs/ubuntu/root/napcat_run.log")
 
 
@@ -2557,6 +2568,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             })
             return
 
+
+        if path == "/api/stability":
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            self._json({"ok": True,
+                        "lines": _tail(_HOME_ROOT + "/aibot/stability.log", 200)})
+            return
 
         if path == "/api/login_state":
             try:
@@ -5032,6 +5052,108 @@ try{
 </script></html>"""
 
 
+# ---------------------------------------------------------------- 稳定性采样
+def _stability_sample():
+    """每 5 分钟一行：online / bot / 3001 / 进程数 / 掉线累计 / 可用内存。"""
+    import json as _j
+    import time as _t
+    import subprocess as _sp
+    path = _HOME_ROOT + "/aibot/stability.log"
+    while True:
+        try:
+            st = {}
+            try:
+                with open(_HOME_ROOT + "/aibot/qq_state.json", encoding="utf-8") as f:
+                    st = _j.load(f)
+            except Exception:
+                st = {}
+
+            def _cnt(pat):
+                try:
+                    return (_sp.run(["/system/bin/sh", "-c",
+                                     "ps -A -o ARGS | grep -c '%s'" % pat],
+                                    capture_output=True, text=True, timeout=8
+                                    ).stdout.strip() or "0")
+                except Exception:
+                    return "?"
+
+            try:
+                import socket as _s
+                sk = _s.socket()
+                sk.settimeout(0.4)
+                sk.connect(("127.0.0.1", 3001))
+                sk.close()
+                p3001 = "1"
+            except Exception:
+                p3001 = "0"
+
+            try:
+                with open("/proc/meminfo", encoding="utf-8") as f:
+                    avail = [l for l in f if l.startswith("MemAvailable")][0].split()[1]
+                mem_mb = int(avail) // 1024
+            except Exception:
+                mem_mb = -1
+
+            # Java 侧电池采样文件：epoch|capacity|charging|temp_tenth_c
+            def _bat_from_java():
+                try:
+                    with open(_HOME_ROOT + "/aibot/battery.txt", encoding="utf-8") as bf:
+                        raw = bf.read().strip()
+                    _ts, _cap, _chg, _temp = raw.split("|")
+                    return ("%s%%" % _cap, "充电" if _chg == "1" else "放电",
+                            "%.1fC" % (int(_temp) / 10.0) if _temp.isdigit() else "?")
+                except Exception:
+                    return ("?", "?", "?")
+
+            def _sysval(name):
+                for base in ("/sys/class/power_supply/battery",
+                             "/sys/class/power_supply/bms"):
+                    try:
+                        with open(base + "/" + name, encoding="utf-8") as f:
+                            return f.read().strip()
+                    except Exception:
+                        continue
+                return "?"
+
+            bat, chg, cur = _bat_from_java()
+            if bat == "?":
+                bat = _sysval("capacity")
+                chg = _sysval("status")
+                cur = _sysval("current_now")
+
+            row = ("%s online=%s bot=%s p3001=%s qq=%s webui=%s drops=%s mem_mb=%s "
+                   "bat=%s%% chg=%s cur=%s"
+                   % (_t.strftime("%Y-%m-%d %H:%M:%S"), st.get("online"),
+                      st.get("bot"), p3001, _cnt("[q]q --no-sandbox"),
+                      _cnt("[w]ebui.py"), st.get("drops"), mem_mb,
+                      bat, chg, cur))
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(row + "\n")
+            try:
+                with open(path, encoding="utf-8") as f:
+                    lines = f.readlines()
+                if len(lines) > 3000:
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.writelines(lines[-2000:])
+            except Exception:
+                pass
+        except Exception as _e:
+            try:
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write("SAMPLE ERROR %r\n" % (_e,))
+            except Exception:
+                pass
+        _t.sleep(300)
+
+
+def _start_stability_sampler():
+    try:
+        import threading as _th
+        _th.Thread(target=_stability_sample, daemon=True).start()
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
     # 单实例：端口占用就说明已有一个在跑，别再起第二个
     _pidf = _HOME_ROOT + "/aibot/webui.pid"
@@ -5055,6 +5177,7 @@ if __name__ == "__main__":
     except Exception:
         pass
     print("Arkstar WebUI on 127.0.0.1:%d  token=%s  (streaming)" % (PORT, TOKEN), flush=True)
+    _start_stability_sampler()
     print("panel: http://127.0.0.1:%d/panel" % PORT, flush=True)
     # 安全：只监听回环。控制台能下指令、能看屏幕，不能暴露到局域网。
     srv = ThreadedHTTPServer(("127.0.0.1", PORT), Handler)

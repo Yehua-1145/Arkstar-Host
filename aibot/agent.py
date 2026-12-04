@@ -9,7 +9,8 @@ def _detect_home_root():
     if _env:
         return _env
     try:
-        return _os_path.dirname(_os_path.dirname(_os_path.abspath(__file__)))
+        return _os_paths.path.dirname(
+            _os_paths.path.dirname(_os_paths.path.abspath(__file__)))
     except Exception:
         return "/data/data/com.termux/files/home"
 
@@ -3111,7 +3112,7 @@ def _model_chain():
         for it in (_CFG.get("models") or []):
             if isinstance(it, dict) and str(it.get("model") or "").strip():
                 m = str(it["model"]).strip()
-                url = _endpoint(it.get("base_url") or "") or API_URL
+                url = _normalize_base(it.get("base_url") or "") or API_URL
                 key = (it.get("api_key") or DEEPSEEK_KEY)
                 chain.append((m, url, key))
     except Exception:

@@ -18,7 +18,8 @@ def _detect_home_root():
     if _env:
         return _env
     try:
-        return _os_path.dirname(_os_path.dirname(_os_path.abspath(__file__)))
+        return _os_paths.path.dirname(
+            _os_paths.path.dirname(_os_paths.path.abspath(__file__)))
     except Exception:
         return "/data/data/com.termux/files/home"
 
