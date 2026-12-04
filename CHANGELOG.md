@@ -3,6 +3,29 @@
 > 只记录对使用者有感知的变化。更早的历史见 `git log`。
 > 当前主线：**Arkstar Host 2.2.x**（内置 QQ 机器人的完整版）
 
+## v2.2.98（2026-12-04）
+
+### 模型上限可改，并且改完自动生效
+
+- 设置 →「接入」卡片会显示**已保存**的步数上限 / Token 上限（以前这里永远显示 —）
+- 设置 →「模型接入」里两个输入框改完自动保存
+- 保存后 WebUI 主动重启 qq_bot 进程，由前台服务自动拉起 → 新参数立即生效
+  （以前提示"重启机器人后生效"，但没有任何地方会去重启它）
+- `qq_state.json` 新增 `applied_max_steps` / `applied_max_tokens`，
+  用来准确判断"配置已改但还没生效"（界面显示「重启中生效」）
+
+### 验证
+
+```
+POST /api/model {"max_steps":14,"max_tokens":2200}
+→ {"ok":true,"changed":["max_tokens","max_steps"],
+   "note":"已保存，机器人正在重启（1 个进程）以生效"}
+约 1 分钟后 GET /api/model：
+→ max_steps=14, max_tokens=2200,
+  running_max_steps=14, running_max_tokens=2200, restart_required=false
+设置页实测显示：步数上限 14 步 / Token 上限 2200 tokens
+```
+
 ## v2.2.95（2026-12-04）
 
 ### 修复：私聊/群聊"发了消息没回"（三个静默失败）

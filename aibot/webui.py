@@ -1872,6 +1872,32 @@ def _gallery_stats():
     return out
 
 
+
+def _restart_qq_bot_process():
+    """杀掉 qq_bot.py，让前台服务自动拉起（模型参数改动后立即生效）。"""
+    killed = []
+    try:
+        import subprocess as _sp
+        out = _sp.run(["/system/bin/sh", "-c",
+                       "ps -A -o PID,ARGS | grep '[q]q_bot.py'"],
+                      capture_output=True, text=True, timeout=6).stdout
+        for line in out.splitlines():
+            parts = line.split(None, 1)
+            if len(parts) != 2 or not parts[0].isdigit():
+                continue
+            pid = int(parts[0])
+            if pid == _os.getpid():
+                continue
+            try:
+                _os.kill(pid, 15)
+                killed.append(pid)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return killed
+
+
 def _model_status():
     """读取 agent 的运行期状态；agent 未加载时给出配置文件里的值。"""
     cfg = _cfg_read()
@@ -2600,6 +2626,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/model":
             _st = _model_status()
             try:
+                import json as _jj
+                _scfg = _cfg_read() or {}
+                _saved_steps = int(_scfg.get("max_steps") or 0)
+                _saved_tokens = int(_scfg.get("max_tokens") or 0)
+                _applied = {}
+                try:
+                    with open(_HOME_ROOT + "/aibot/qq_state.json", encoding="utf-8") as _qf:
+                        _applied = _jj.load(_qf) or {}
+                except Exception:
+                    _applied = {}
+                _run_steps = int(_applied.get("applied_max_steps") or 0)
+                _run_tokens = int(_applied.get("applied_max_tokens") or 0)
+                _st["running_max_steps"] = _run_steps or _st.get("max_steps")
+                _st["running_max_tokens"] = _run_tokens or _st.get("max_tokens")
+                if _saved_steps:
+                    _st["max_steps"] = _saved_steps
+                if _saved_tokens:
+                    _st["max_tokens"] = _saved_tokens
+                _st["restart_required"] = bool(
+                    (_saved_steps and _run_steps and _saved_steps != _run_steps)
+                    or (_saved_tokens and _run_tokens and _saved_tokens != _run_tokens))
+            except Exception:
+                pass
+            try:
                 import json as _j
                 with open(_HOME_ROOT + "/aibot/config.json", "r", encoding="utf-8") as _f:
                     _cfg = _j.load(_f)
@@ -3159,8 +3209,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except Exception as e:
                 self._json({"ok": False, "error": "写入失败: %s" % e})
                 return
-            self._json({"ok": True, "changed": changed,
-                        "note": "已保存，重启机器人后生效"})
+            _need = [c for c in changed
+                     if c in ("model", "base_url", "api_key", "max_steps",
+                              "max_tokens", "models")]
+            _note = "已保存"
+            if _need:
+                _killed = _restart_qq_bot_process()
+                _note = ("已保存，机器人正在重启（%d 个进程）以生效" % len(_killed)
+                         if _killed else "已保存，重启机器人后生效")
+            self._json({"ok": True, "changed": changed, "note": _note})
             return
 
         if path == "/api/console":

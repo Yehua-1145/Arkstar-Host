@@ -343,6 +343,7 @@
                           background:#08181b;color:#e6f5f3;font-size:14px">
           </div>
         </div>
+        <div class="hint" style="margin-top:6px">改上面两个数字会自动保存，机器人会自动重启一次以生效</div>
         <div class="hint" id="m-msg" style="margin-top:8px"></div>
 
         <!-- 隐藏字段：沿用原有保存逻辑 -->
@@ -2261,13 +2262,18 @@ async function loadSettings(){
   }
   try{
     const c = await api("/api/config");
+    let mLimits = null;
+    try{ mLimits = await api("/api/model"); }catch(e2){ mLimits = null; }
     const cUnset = (c.key_set === false);
+    const steps = (mLimits && mLimits.max_steps) ? (mLimits.max_steps + " 步") : "—";
+    const tokens = (mLimits && mLimits.max_tokens) ? (mLimits.max_tokens + " tokens") : "—";
+    const pend = (mLimits && mLimits.restart_required) ? "（重启中生效）" : "";
     $("st-cfg").innerHTML =
       rowHtml("模型", cUnset ? "未配置（去设置里填 Key）" : (c.model || "—"), cUnset ? "warn" : "") +
       rowHtml("Key", c.key_set ? (c.key_hint || "已配置") : "没配", c.key_set ? "ok" : "bad") +
       rowHtml("地址", c.base_url || "默认") +
-      rowHtml("步数上限", String(c.max_steps || "—")) +
-      rowHtml("Token 上限", String(c.max_tokens || "—"));
+      rowHtml("步数上限", steps + pend) +
+      rowHtml("Token 上限", tokens + pend);
   }catch(e){
     $("st-cfg").innerHTML = rowHtml("接入", "读不到", "bad");
   }

@@ -2225,10 +2225,13 @@ def _health_loop():
             last_online = online
         # 把在线状态落盘，供 WebUI 远程面板读取
         try:
+            import agent as _ag
             with open(AIBOT_DIR + "/qq_state.json", "w", encoding="utf-8") as _f:
                 json.dump({"ts": int(time.time()), "online": online,
                            "napcat_ok": bool(ok),
-                           "drops": _drops, "last_drop": _last_drop}, _f)
+                           "drops": _drops, "last_drop": _last_drop,
+                           "applied_max_steps": getattr(_ag, "MAX_STEPS", 0),
+                           "applied_max_tokens": getattr(_ag, "MAX_TOKENS", 0)}, _f)
         except Exception:
             pass
 
