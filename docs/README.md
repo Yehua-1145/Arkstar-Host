@@ -4,6 +4,10 @@
 - [定位与路线](positioning-and-roadmap.md) —— 我们做什么、不做什么、接下来做什么
 - [框架接入规范](framework-spec.md) —— 一个新的机器人框架怎么装进来
 
+## 调研
+- [插件通用化调研（跨框架插件 / 通用编译）](research-plugin-standard.md)
+- [同类项目调研](.../调研_同类项目.md)
+
 ## 架构与实现
 - [通信通道](communication-channels.md)
 - [OneBot 端口约定](onebot-port.md)
