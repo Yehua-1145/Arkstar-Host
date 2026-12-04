@@ -110,6 +110,128 @@ files/frameworks/<id>/            安装后的框架目录
 卸载：保留 data/（除非用户勾选删除）
 ```
 
+## 扩展包（extras）：先能跑，功能按需装
+
+低端机装不动"全量依赖"，所以框架的 manifest 支持把**非刚需功能拆成扩展包**。
+基础安装只保证「能启动 + WebUI 能开 + 主通道能连」，其它功能用户按需点装。
+
+```json
+"extras": [
+  {
+    "id": "voice",
+    "name": "语音与 TTS",
+    "desc": "把文字回复转语音，需要 ffmpeg 与语音合成依赖",
+    "size_mb": 180,
+    "requires_net": true,
+    "steps": [
+      { "run": "apt-get install -y -qq ffmpeg", "timeout": 900 },
+      { "run": "/usr/local/bin/uv pip install --python /usr/bin/python3 --break-system-packages -e '.[voice]'", "timeout": 1200 }
+    ],
+    "verify": { "run": "python3 -c \"import edge_tts\"", "timeout": 60 }
+  },
+  {
+    "id": "memory",
+    "name": "长期记忆（向量检索）",
+    "size_mb": 90,
+    "steps": [ { "run": "...faiss...", "timeout": 1200 } ]
+  }
+]
+```
+
+字段约定：
+
+| 字段 | 说明 |
+|---|---|
+| `id` | 扩展标识，`[a-z0-9_-]` |
+| `name` / `desc` | 控制台显示用 |
+| `size_mb` | 预估体积，装前提示用户（低端机存储紧张） |
+| `requires_net` | 是否需要联网，`false` 表示只用包内资源 |
+| `steps[]` | 与 `install.steps` 同格式，逐步执行，任一步失败即中止 |
+| `verify.run` | 装完自检，返回码 0 视为成功 |
+
+行为约定：
+
+```
+· 扩展包状态记在 .state.json 的 extras: {"voice": {"installed": true, "at": 时间戳}}
+· 默认基础安装不跑任何 extras
+· 扩展装失败：只回滚该扩展的标记，不影响框架本身运行
+· 卸载框架时，extras 一并清理；data/ 按原规则保留
+· 控制台里以"可选功能"列表呈现：名称 + 体积 + 是否需要联网 + 安装/卸载
+```
+
+对外表述（给用户看的）：
+
+```
+这不叫"阉割版"，叫"按需装"：
+  基础版 15 分钟能跑起来，语音/生图/记忆这些想要再点一下装
+  装机小的好处是老机型真能跑起来，而不是卡在装依赖那一步
+```
+
+## 控制台配置（用 Arkstar 控制台替代框架自己的面板）
+
+目标：用户只需要在 Arkstar 控制台里改配置，不需要跳到框架自己的 WebUI。
+
+### 配置结构从哪里来（二选一，后者优先）
+
+```
+1. manifest.json 里的 config 节（框架可自带的骨架）
+2. 框架包根目录的 console.json（推荐：跟着框架包升级，不用改 manifest）
+```
+
+`console.json` 示例：
+
+```json
+{
+  "file": "data/cmd_config.json",
+  "groups": [
+    {
+      "title": "模型接口",
+      "help": "改完保存，重启框架生效。",
+      "fields": [
+        {"key": "provider_sources.0.base_url", "label": "接口地址", "type": "text",
+         "default": "https://api.deepseek.com"},
+        {"key": "provider_sources.0.api_key", "label": "API Key",
+         "type": "password", "help": "留空表示不修改"},
+        {"key": "provider.0.model", "label": "模型名",
+         "type": "select", "options": ["deepseek-chat", "qwen-plus"]},
+        {"key": "platform_settings.rate_limit.count", "label": "限流条数",
+         "type": "number", "default": 30}
+      ]
+    }
+  ]
+}
+```
+
+### 字段说明
+
+| 字段 | 说明 |
+|------|------|
+| `file` | 配置文件路径，相对框架目录（如 `data/cmd_config.json`）；运行期 `data/` 会挂到 `run.workdir/data` |
+| `groups[]` | 分组（页面上分节显示）。也兼容不分组的 `fields[]` |
+| `groups[].title` / `help` | 分组标题 / 说明 |
+| `fields[].key` | 配置路径，支持嵌套与数组下标：`a.b.c`、`provider_sources.0.api_key` |
+| `fields[].type` | `text` / `number` / `switch` / `select` / `password` / `textarea` |
+| `fields[].default` | 配置文件里没有该项时的默认值 |
+| `fields[].help` | 字段下方的说明 |
+| `fields[].options` | `select` 的选项：字符串数组，或 `{"value","label"}` 数组 |
+
+### 行为约定
+
+```
+· 读：按路径从 file 里取；没有就用 default；password 只返回"是否已设置"
+· 写：只接受 schema 里声明过的字段，按路径写回 file（缺的中间层自动创建）
+· 写完提示"重启框架生效"，控制台提供「停止 / 启动」按钮
+· file 不存在时保存会自动创建（首次使用常见）
+```
+
+### 怎么做到"替代所有框架的控制台"
+
+```
+1. 框架包根目录放一份 console.json，把常用配置按分组列出来（key 用框架真实配置路径）
+2. 控制台渲染统一表单，读/写由宿主完成，框架自身不需要改代码
+3. 未被 schema 覆盖的高级项，仍然保留「打开」按钮跳框架自己的 WebUI 兜底
+```
+
 ## 最低验收标准（接一个新框架时）
 
 1. 一台 3 GB 内存的老机，装完能启动，WebUI 能打开

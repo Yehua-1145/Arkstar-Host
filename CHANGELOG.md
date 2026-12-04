@@ -3,6 +3,28 @@
 > 只记录对使用者有感知的变化。更早的历史见 `git log`。
 > 当前主线：**Arkstar Host 2.2.x**（内置 QQ 机器人的完整版）
 
+## v2.2.120（2026-12-04）
+
+### 控制台可以直接改框架配置（替代框架自己的面板）
+
+- 框架配置引擎升级：
+  - 支持**分组表单**（`groups[]`：标题 + 说明 + 字段）
+  - 支持**嵌套路径**：`provider_sources.0.api_key`、`platform_settings.rate_limit.count`
+  - 新增 `textarea` 类型；`select` 支持 `{value,label}` 选项
+  - schema 可来自框架包内的 **`console.json`**（跟着框架升级，不用改 manifest）
+- AstrBot 框架包内置 `console.json`：模型接口 / 回复行为 / 限流与分段 / 白名单 四组，
+  共 19 个字段，直接写 AstrBot 的 `data/cmd_config.json`
+- 写入为"局部合并"：只改填了的项，其它配置保持不变；文件不存在会自动创建
+
+### 实测
+
+```
+提交：{"platform_settings.rate_limit.count":45, ..., "provider.0.model":"deepseek-chat"}
+结果：{"ok":true,"file":"data/cmd_config.json"}
+回读：rate_limit.count=45 / wake_prefix=/ / model=deepseek-chat / 文件已创建
+界面：设置 → 框架 → AstrBot → 设置，显示「写入 data/cmd_config.json」+ 分组表单
+```
+
 ## v2.2.117（2026-12-04）
 
 ### AstrBot 框架在真机跑通（安装 → 启动 → 健康）

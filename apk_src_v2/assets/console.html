@@ -3047,6 +3047,7 @@ function fwCfgOpen(id){
     if (!c.open) return;
     c.loading = false;
     c.fields = schema.fields || [];
+    c.groups = schema.groups || null;
     c.file = schema.file || "";
     if (!got || got.ok !== true){
       c.err = (got && got.err) ? String(got.err) : "读取配置值失败（桥方法不可用）";
@@ -3071,53 +3072,71 @@ function fwCfgHtml(id){
     h += '<div class="fwcfglink">读取中…</div></div>';
     return h;
   }
-  var fields = c.fields || [];
-  for (var i = 0; i < fields.length; i++){
-    var f = fields[i] || {};
+  var fieldHtml = function(f){
+    var one = "";
     var key = String(f.key == null ? "" : f.key);
-    if (!key) continue;
+    if (!key) return one;
     var type = String(f.type || "text");
     var label = String(f.label == null ? key : f.label);
     var help = f.help == null ? "" : String(f.help);
     var val = c.values ? c.values[key] : null;
-    h += '<label>' + fwEsc(label) + '</label>';
+    one += '<label>' + fwEsc(label) + '</label>';
     if (type === "switch"){
       var on = val === true || val === "true" || val === 1;
-      h += '<div class="fwswrow"><span class="sw' + (on ? " on" : "") +
-           '" data-fwsw="' + fwEsc(key) + '"><i></i></span><span>' +
-           (on ? "已开启" : "已关闭") + '</span></div>';
+      one += '<div class="fwswrow"><span class="sw' + (on ? " on" : "") +
+             '" data-fwsw="' + fwEsc(key) + '"><i></i></span><span>' +
+             (on ? "已开启" : "已关闭") + '</span></div>';
     } else if (type === "select"){
       var cur = val == null ? "" : String(val);
       var opts = f.options || [];
       var matched = false;
-      h += '<select class="fwin" data-fwk="' + fwEsc(key) + '" data-fwtype="select">';
+      one += '<select class="fwin" data-fwk="' + fwEsc(key) + '" data-fwtype="select">';
       for (var j = 0; j < opts.length; j++){
         var ov = opts[j], ovv, ovl;
         if (ov && typeof ov === "object"){
           ovv = String(ov.value); ovl = String(ov.label == null ? ov.value : ov.label);
         } else { ovv = String(ov); ovl = ovv; }
         if (ovv === cur) matched = true;
-        h += '<option value="' + fwEsc(ovv) + '"' + (ovv === cur ? " selected" : "") +
-             '>' + fwEsc(ovl) + '</option>';
+        one += '<option value="' + fwEsc(ovv) + '"' + (ovv === cur ? " selected" : "") +
+               '>' + fwEsc(ovl) + '</option>';
       }
       if (cur !== "" && !matched){
-        h += '<option value="' + fwEsc(cur) + '" selected>' + fwEsc(cur) + '</option>';
+        one += '<option value="' + fwEsc(cur) + '" selected>' + fwEsc(cur) + '</option>';
       }
-      h += '</select>';
+      one += '</select>';
     } else if (type === "password"){
       var isset = !!(val && val.__set__ === true);
-      h += '<input class="fwin" type="password" data-fwk="' + fwEsc(key) +
-           '" data-fwtype="password" value="" autocomplete="new-password" placeholder="' +
-           (isset ? "已设置（留空不修改）" : "未设置") + '">';
+      one += '<input class="fwin" type="password" data-fwk="' + fwEsc(key) +
+             '" data-fwtype="password" value="" autocomplete="new-password" placeholder="' +
+             (isset ? "已设置（留空不修改）" : "未设置") + '">';
     } else if (type === "number"){
       var nv = (val == null || val === "") ? "" : String(val);
-      h += '<input class="fwin" inputmode="numeric" data-fwk="' + fwEsc(key) +
-           '" data-fwtype="number" value="' + fwEsc(nv) + '">';
+      one += '<input class="fwin" inputmode="numeric" data-fwk="' + fwEsc(key) +
+             '" data-fwtype="number" value="' + fwEsc(nv) + '">';
+    } else if (type === "textarea"){
+      one += '<textarea class="fwin" rows="3" data-fwk="' + fwEsc(key) +
+             '" data-fwtype="text">' + fwEsc(val == null ? "" : String(val)) + '</textarea>';
     } else {
-      h += '<input class="fwin" data-fwk="' + fwEsc(key) + '" data-fwtype="text" value="' +
-           fwEsc(val == null ? "" : String(val)) + '" autocomplete="off">';
+      one += '<input class="fwin" data-fwk="' + fwEsc(key) + '" data-fwtype="text" value="' +
+             fwEsc(val == null ? "" : String(val)) + '" autocomplete="off">';
     }
-    if (help) h += '<div class="fwhint">' + fwEsc(help) + '</div>';
+    if (help) one += '<div class="fwhint">' + fwEsc(help) + '</div>';
+    return one;
+  };
+  var groups = c.groups || null;
+  if (groups && groups.length){
+    for (var gi = 0; gi < groups.length; gi++){
+      var g = groups[gi] || {};
+      var gfs = g.fields || [];
+      if (!gfs.length) continue;
+      h += '<div class="fwgroup"><div class="fwgtitle">' + fwEsc(g.title || "") + '</div>';
+      if (g.help) h += '<div class="fwhint">' + fwEsc(g.help) + '</div>';
+      for (var gj = 0; gj < gfs.length; gj++) h += fieldHtml(gfs[gj]);
+      h += '</div>';
+    }
+  } else {
+    var fields = c.fields || [];
+    for (var i = 0; i < fields.length; i++) h += fieldHtml(fields[i] || {});
   }
   if (c.err) h += '<div class="fwcfgerr">' + fwEsc(c.err) + '</div>';
   h += '<div class="fwcfgbtns">';
