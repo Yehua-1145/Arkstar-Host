@@ -3,6 +3,28 @@
 > 只记录对使用者有感知的变化。更早的历史见 `git log`。
 > 当前主线：**Arkstar Host 2.2.x**（内置 QQ 机器人的完整版）
 
+## v2.2.125（2026-12-04）
+
+### 框架可以「跟随宿主模型」，不用重复填 Key
+
+- 框架的 `console.json` 新增 `inherit_model` 映射（声明把宿主模型写进自己的哪个配置路径）
+- 宿主在**安装完成**和**启动框架前**各同步一次：
+  把 Arkstar 的 `model` / `base_url` / `api_key` 写入框架自己的配置文件
+- `base_url` 自动去掉 `/chat/completions` 尾巴（各框架写法不同）
+- 框架配置里 `arkstar.follow_host_model = false` 时跳过注入（用户可手动接管）
+- AstrBot 已接入：控制台里「模型接口」组第一项就是「跟随宿主模型」开关，默认开
+
+### 实测（AstrBot）
+
+```
+安装/启动后读它的 data/cmd_config.json：
+  arkstar.follow_host_model = True
+  provider_sources.0.base_url = https://api.deepseek.com   ← 宿主值（已去掉 /chat/completions）
+  provider_sources.0.api_key  = 已设置                      ← 宿主 Key，无需在 AstrBot 里再填
+  provider.0.model           = deepseek-chat                ← 宿主模型
+启动：6185 监听，GET / → 200
+```
+
 ## v2.2.123（2026-12-04）
 
 ### 新增「控制」页：状态 + 操作 + 框架集中在一页
