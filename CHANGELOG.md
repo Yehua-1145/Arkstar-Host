@@ -3,6 +3,49 @@
 > 只记录对使用者有感知的变化。更早的历史见 `git log`。
 > 当前主线：**Arkstar Host 2.2.x**（内置 QQ 机器人的完整版）
 
+## v2.2.95（2026-12-04）
+
+### 修复：私聊/群聊"发了消息没回"（三个静默失败）
+
+- 私聊：`_claim_owner` 用了 `_json` 却没 import → NameError → 消息被静默丢弃
+  - 补 `import json`；接管失败时也放行消息，不再丢
+- 群聊白名单：`gid` 不在 `allowed_groups` 时静默 return（现在会写日志）
+- 群 @ 检测：原来用配置里的 `bot_uin`（默认 0）拼 `[CQ:at,qq=0]` 去匹配
+  - 改用事件自带的 `self_id`，且同时兼容 CQ 码与 array 消息格式
+
+### 修复：协议端状态显示不准
+
+- `webui.py` 里 `_nap_cache` / `_nap_cred` / `NAP_WEBUI_CFG` 三个名字从未定义
+  - NapCat 状态探测每次抛异常被吞 → 界面长期显示 `unknown`
+  - 现在 `/api/qq` 实测 `nap_state=online, nap_phase=ready`
+
+### 修复：5 处未定义名字（由新的自检工具抓出）
+
+- `qq_bot.py`：`_os_path`（拼错）、`_log`（应为 `log`）
+- `agent.py`：`_endpoint`（应为 `_normalize_base`）
+- `agent.py` / `console.py` / `qq_system.py`：同类路径拼写与 `_HOME_ROOT`
+
+### 新增：协议端看门狗
+
+- Java 侧每 60 秒探测 `127.0.0.1:3001`
+- 连续 4 次不通（约 4 分钟）→ 自动执行与「启动协议端」相同的脚本自愈
+- 冷启动前 4 分钟只观察不计数；单次故障最多自愈 3 轮；两次自愈间隔 ≥5 分钟
+- 起因：12-04 凌晨 NapCat 崩了 4 小时 40 分，旧版本只会重连、不会重启
+
+### 调整：重连退避
+
+- 上限 300 秒 → 120 秒，且不再固定档位：实际等待 = 档位 × random(0.75~1.0)
+
+### 新增：打包前自检 `tools/preflight.py`
+
+- 7 项检查：python 未定义名字 / JS 语法 / javac / 密钥扫描 / assets 卫生 /
+  源码与构建副本同步 / 版本号一致
+- `build.ps1` 默认先跑自检，不通过拒绝打包
+
+### 新增：`docs/engineering-rules.md`
+
+- 把这一轮的翻车事故固化成工程规则（改完必跑自检、禁止静默 except 等）
+
 ## v2.2.53（2026-12-03）
 
 ### 改名与定位
