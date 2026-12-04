@@ -200,6 +200,11 @@
   .sheet .qrbtns{display:flex;gap:10px}
   .sheet .qrbtns button{min-width:110px}
   .sheet p{color:var(--dim);font-size:13px;margin:0}
+  .qrerr{display:none;width:100%;max-width:340px;max-height:120px;overflow:auto;
+    margin:0;padding:8px 10px;border-radius:10px;text-align:left;
+    background:rgba(244,119,109,.08);border:1px solid rgba(244,119,109,.4);
+    color:#ffb3ad;font:11.5px/1.55 ui-monospace,Consolas,monospace;
+    white-space:pre-wrap;word-break:break-all}
   .sheet button{border:1px solid var(--line);background:rgba(255,255,255,.06);
     color:var(--txt);border-radius:12px;padding:11px 22px;font-size:13.5px}
 /* 隐藏左上角返回（引导已永久关闭，用不到） */
@@ -222,6 +227,44 @@
   .view.on{animation:none}
   .sheet.on,.sheet.on > *{animation:none}
 }
+/* ---- 框架管理（设置页） ---- */
+.fwrow{border:1px solid var(--line);border-radius:12px;background:var(--card2);
+  padding:11px 12px;margin-top:8px}
+.fwtop{display:flex;align-items:center;gap:8px}
+.fwname{flex:1;font-size:13.5px;font-weight:600;word-break:break-all}
+.fwname b{font-weight:400;font-size:12px;color:var(--dim)}
+.fwst{font-size:11px;line-height:1;padding:5px 8px;border-radius:9px;white-space:nowrap;
+  border:1px solid var(--line);color:var(--dim)}
+.fwst.running{color:var(--green);border-color:rgba(61,220,151,.4);background:rgba(61,220,151,.1)}
+.fwst.installing{color:var(--amber);border-color:rgba(245,196,81,.4);background:rgba(245,196,81,.1)}
+.fwst.error{color:var(--red);border-color:rgba(244,119,109,.4);background:rgba(244,119,109,.1)}
+.fwmeta{font-size:11.5px;color:var(--dim);margin-top:4px}
+.fwbtns{display:flex;gap:8px;margin-top:9px}
+.fwbtns button{flex:1;border:1px solid rgba(42,212,198,.35);background:rgba(42,212,198,.12);
+  color:var(--cyan);border-radius:9px;padding:7px 0;font-size:12px}
+.fwbtns button:disabled{opacity:.45}
+.fwdet{margin-top:9px;border-top:1px solid var(--line);padding-top:2px}
+.fwerr{color:var(--red);font-size:11.5px;line-height:1.6;margin-top:4px;word-break:break-all}
+.fwempty{font-size:12px;color:var(--dim);line-height:1.8;word-break:break-all}
+/* ---- 框架配置表单（行内展开） ---- */
+.fwcfg{margin-top:9px;border-top:1px solid var(--line);padding-top:8px}
+.fwcfg .fwcfglink{color:var(--dim);font-size:11px;line-height:1.6;margin-top:2px;word-break:break-all}
+.fwcfg label{display:block;color:#cfe9e6;font-size:12px;margin-top:9px}
+.fwcfg .fwin{width:100%;padding:9px 10px;border-radius:9px;border:1px solid rgba(42,212,198,.25);
+  background:#08181b;color:#e6f5f3;font-size:13.5px;margin-top:3px;outline:none;
+  -webkit-appearance:none;appearance:none}
+.fwcfg .fwin:focus{border-color:var(--cyan)}
+.fwcfg .fwhint{color:var(--dim);font-size:11px;line-height:1.6;margin-top:3px;word-break:break-all}
+.fwcfg .fwswrow{display:flex;align-items:center;gap:8px;margin-top:7px;font-size:12.5px}
+.fwcfg .fwswrow .sw{flex:0 0 46px}
+.fwcfg .fwcfgbtns{display:flex;gap:8px;margin-top:11px}
+.fwcfg .fwcfgbtns button{flex:1;border-radius:9px;padding:9px 0;font-size:12.5px}
+.fwcfg .fwcfgbtns .save{border:0;background:linear-gradient(135deg,#2ad4c6,#14a89b);
+  color:#04211f;font-weight:600}
+.fwcfg .fwcfgbtns .cancel{border:1px solid var(--line);background:rgba(255,255,255,.04);
+  color:var(--txt)}
+.fwcfgerr{color:var(--red);font-size:11.5px;line-height:1.6;margin-top:7px;word-break:break-all}
+.fwbtns button.fwgray{opacity:.4}
 </style>
 </head>
 <body>
@@ -307,6 +350,12 @@
         <input type="hidden" id="m-chain">
         <input type="hidden" id="m-url">
         <input type="hidden" id="m-key">
+      </div>
+
+      <div class="card">
+        <h3>框架</h3>
+        <div class="hint" style="margin-top:0">在这里安装/启动机器人框架（.fwpkg 包）。点「设置」可直接改框架配置，不用跳框架自己的 WebUI。</div>
+        <div id="fw-list" style="margin-top:10px"></div>
       </div>
 
       <div class="card">
@@ -461,6 +510,7 @@
   <div id="qrph" class="qrph">还没出码<br><span>协议端起来后会自动出现</span></div>
   <p id="qrphase" style="font-size:14px;color:#dff3f1;margin:2px 0 0">—</p>
   <p id="qrstat">加载中…</p>
+  <pre id="qrerr" class="qrerr"></pre>
   <div class="qrbtns">
     <button id="qrrefresh">换一张码</button>
     <button id="sheetclose">关闭</button>
@@ -571,6 +621,11 @@ try {
 } catch (e) {}
 let API = "http://127.0.0.1:" + PORT;
 
+/* 页面启动即拿 token：以前 TOKEN 从未赋值，导致所有 /api 请求失败 */
+let TOKEN = "";
+try { TOKEN = String(call("webToken") || ""); } catch (e) { TOKEN = ""; }
+
+
 /* 双端口自适应：首个请求失败就换另一个端口再试一次 */
 const API_ALT = "http://127.0.0.1:" + (PORT === 8080 ? 8081 : 8080);
 function apiUrl(path, alt) { return (alt ? API_ALT : API) + path; }
@@ -601,13 +656,18 @@ function svcBar(show, ok, text){
 }
 
 function svcMarkDown(){
+  /* 横幅已下线：顶栏与状态页已能准确显示服务/协议端状态，
+     横幅常驻只会制造"一直转"的假象。 */
+  try { svcBar(false, false, ""); } catch (e) {}
+  return;
+
   if (SVC_READY === false && SVC_TIMER) return;   // 已在重试
   SVC_READY = false;
   svcBar(true, false, "正在连接服务…（首次启动约需 20~40 秒）");
   if (SVC_TIMER) return;
   SVC_TIMER = setInterval(function () {
     SVC_TRIES++;
-    fetch(API + "/api/qq").then(function (r) {
+    fetch(API + "/api/qq?token=" + encodeURIComponent(TOKEN_G())).then(function (r) {
       if (!r.ok) throw new Error("bad");
       return r.json();
     }).then(function () {
@@ -615,19 +675,29 @@ function svcMarkDown(){
       SVC_READY = true;
       svcBar(true, true, "已连接");
       if (typeof show === "function") show(view);       // 连上后刷新当前页
-    }).catch(function () {
+    }).catch(function (err) {
       var tips = ["正在连接服务…（首次启动约需 20~40 秒）",
                   "服务还在启动…（可以稍等，页面会自动恢复）",
                   "连接中…（若超过 1 分钟，试试点右上角「扫码」）"];
-      svcBar(true, false, tips[Math.min(SVC_TRIES, tips.length - 1)]);
+      svcBar(true, false, tips[Math.min(SVC_TRIES, tips.length - 1)]
+             + (err ? "｜" + String(err.message || err).slice(0, 60) : ""));
     });
   }, 2500);
 }
 
 function svcMarkUp(){
   SVC_READY = true;
+  SVC_FAILS = 0;
   if (SVC_TIMER){ clearInterval(SVC_TIMER); SVC_TIMER = null; }
   SVC_TRIES = 0;
+  try{ svcBar(false, true, ""); }catch(e){}
+}
+
+/* 连续失败才亮横幅：单个接口 500 不该让整页一直"连接中" */
+let SVC_FAILS = 0;
+function svcFail(){
+  SVC_FAILS++;
+  if (SVC_FAILS >= 3) svcMarkDown();
 }
 
 function api(path, opt){
@@ -648,7 +718,7 @@ function api(path, opt){
       API = API_ALT;                 // 端口猜错了，记住可用的那个
       return d;
     }).catch(function () {
-      svcMarkDown();                 // 两个端口都不通 → 服务还没起来
+      svcFail();                     // 两个端口都不通 → 计数，连续多次才亮横幅
       throw err;
     });
   }).then(function (d) {
@@ -705,9 +775,10 @@ function show(v){
 
   clearInterval(logTimer);
   if (v === "log"){ loadLog(); logTimer = setInterval(function () { if (followLog) loadLog(); }, 4000); }
-  if (v === "status") loadStatus();
+  if (v === "status") statusStart();
+  else statusStop();
   if (v === "tasks") loadTasks();
-  if (v === "settings") { loadSettings(); loadMoreSettings(); mailLoad(); modelLoad(); }
+  if (v === "settings") { loadSettings(); loadMoreSettings(); mailLoad(); modelLoad(); fwEnter(); }
 
   // 对话页要看到最新一条；其它页从顶部开始
   if (v === "chat") chatToBottom(true);
@@ -783,13 +854,13 @@ async function refreshHead(){
   }
 }
 
-/* 在线 6 秒；未在线 3 秒 */
+/* 在线 5 秒；未在线 2 秒 */
 function headSchedule(ms){
   if (HEAD_TIMER){ clearTimeout(HEAD_TIMER); HEAD_TIMER = null; }
   HEAD_TIMER = setTimeout(function(){
     HEAD_TIMER = null;
     refreshHead().then(function(){
-      headSchedule(HEAD_ONLINE ? 6000 : 3000);
+      headSchedule(HEAD_ONLINE ? 5000 : 2000);
     });
   }, ms);
 }
@@ -797,7 +868,7 @@ function headSchedule(ms){
 function headRefreshNow(){
   if (HEAD_TIMER){ clearTimeout(HEAD_TIMER); HEAD_TIMER = null; }
   return refreshHead().then(function(){
-    headSchedule(HEAD_ONLINE ? 6000 : 3000);
+    headSchedule(HEAD_ONLINE ? 5000 : 2000);
   });
 }
 
@@ -809,8 +880,18 @@ function headKick(){
   headRefreshNow();
 }
 
+function kickAll(){
+  headKick();
+  if (view === "status" && typeof loadStatus === "function") {
+    loadStatus(true);
+  }
+}
+
 document.addEventListener("visibilitychange", function(){
-  if (!document.hidden) headKick();
+  if (!document.hidden){
+    headKick();
+    if (view === "status") statusStart();
+  }
 });
 window.addEventListener("focus", function(){ headKick(); });
 
@@ -1145,9 +1226,19 @@ function renderStatusGallery(g){
       (g.cos || 0) + " / " + (g.set || 0) + " / " + (g.manga || 0));
 }
 
-async function loadStatus(){
+var STATUS_TIMER = null, STATUS_BUSY = false;
+async function loadStatus(fast){
   // 保活是桥同步返回，不等网络
   renderKeepAlive();
+  if (fast){
+    // 2 秒轮询只刷易变的运行状态，模型/图库不重复拉
+    try{
+      renderStatusRun(await api("/api/qq"));
+    }catch(e){
+      $("st-run").innerHTML = rowHtml("服务", "读不到（没启动）", "bad");
+    }
+    return;
+  }
   // 三个接口并行，顺手用缓存先渲染一版
   await Promise.all([
     apiCached("/api/qq", "qq", renderStatusRun).catch(function(){
@@ -1160,6 +1251,24 @@ async function loadStatus(){
       $("st-gallery").innerHTML = rowHtml("图库", "读取失败", "bad");
     })
   ]);
+}
+function statusTick(){
+  if (view !== "status" || document.hidden || STATUS_BUSY) return;
+  STATUS_BUSY = true;
+  loadStatus(true).catch(function(){}).then(function(){ STATUS_BUSY = false; });
+}
+function statusStart(){
+  if (!STATUS_TIMER){
+    /* 进入状态页：先完整拉一次（含模型/图库），之后只轮询易变状态 */
+    STATUS_BUSY = true;
+    loadStatus().catch(function(){}).then(function(){ STATUS_BUSY = false; });
+    STATUS_TIMER = setInterval(statusTick, 2000);
+  } else {
+    statusTick();
+  }
+}
+function statusStop(){
+  if (STATUS_TIMER){ clearInterval(STATUS_TIMER); STATUS_TIMER = null; }
 }
 
 async function loadLog(){
@@ -2062,7 +2171,7 @@ $("btn-groups").onclick = async function () {
 $("btn-restart-bot").onclick = async function () {
   this.disabled = true;
   this.textContent = "重启中…";
-  try{ await act("restart_bot"); toast("机器人重启中（约 10 秒）"); }
+  try{ await act("restart_bot"); toast("机器人重启中（约 10 秒）"); setTimeout(kickAll, 900); }
   catch(e){ toast("调用失败"); }
   setTimeout(function () {
     $("btn-restart-bot").disabled = false;
@@ -2114,7 +2223,7 @@ $("btn-restore").onclick = async function () {
 $("btn-restart-nap").onclick = async function () {
   this.disabled = true;
   this.textContent = "重启中（约 60~75 秒）…";
-  try{ await act("restart_napcat"); toast("协议端重启中"); }
+  try{ await act("restart_napcat"); toast("协议端重启中"); setTimeout(kickAll, 900); }
   catch(e){ toast("调用失败"); }
   setTimeout(function () {
     $("btn-restart-nap").disabled = false;
@@ -2199,12 +2308,13 @@ $("psave").onclick = async function () {
 
 /* 扫码弹层状态机参数 */
 const QR_MAX_AUTO = 3;        // 一次弹层会话最多自动换码 3 次
-const QR_RESTART_GAP = 25000; // 两次自动换码最短间隔（给协议端起码留时间）
+const QR_RESTART_GAP = 95000; // 后端最多等 90 秒，期间别重复触发换码
 const QR_NOQR_LIMIT = 90000;  // 一直没码多久后提示手动换码
 
 let qrTimer = null, qrLastUrl = "", qrLastBlob = "", qrBusy = false;
 let qrAutoTried = 0, qrHasImg = false, qrTickBusy = false, qrChecking = false, qrRestartAt = 0;
 let qrOpen = false, qrLocked = false, qrNoQrAt = 0, qrBusyWhy = "";
+let qrRestarting = false, qrProgressTimer = null;
 
 /* 弹层关掉就停表，绝不留后台定时器 */
 function stopQrTimer(){
@@ -2272,6 +2382,41 @@ function qrSetImg(src){
   qrHasImg = true;
 }
 
+function qrClearErr(){
+  var el = $("qrerr");
+  if (!el) return;
+  el.textContent = "";
+  el.style.display = "none";
+}
+function qrShowErr(msg){
+  var el = $("qrerr");
+  if (!el) return;
+  var s = String(msg == null ? "" : msg).trim();
+  if (!s){ qrClearErr(); return; }
+  if (s.length > 200) s = "…" + s.slice(-199);
+  el.textContent = s;
+  el.style.display = "block";
+}
+function qrStopProgress(){
+  if (qrProgressTimer){ clearInterval(qrProgressTimer); qrProgressTimer = null; }
+}
+function qrStartProgress(){
+  qrStopProgress();
+  qrProgressTimer = setInterval(function(){
+    if (!qrOpen){ qrStopProgress(); return; }
+    var sec = Math.max(0, Math.floor((Date.now() - qrRestartAt) / 1000));
+    if ($("qrstat")) $("qrstat").textContent = "正在重启协议端…已等待 " + sec + " 秒";
+  }, 2000);
+}
+function qrRestartState(){
+  try{
+    var raw = call("restartProtocolState");
+    if (raw == null || raw === "") return null;
+    if (typeof raw === "object") return raw;
+    return JSON.parse(String(raw));
+  }catch(e){ return null; }
+}
+
 function TOKEN_G(){
   try{ return (typeof TOKEN !== "undefined" && TOKEN) ? TOKEN : ""; }catch(e){ return ""; }
 }
@@ -2299,7 +2444,7 @@ function qrPhaseLine(s){
   if (s.phase === "waiting"){
     st.textContent = n >= 0
       ? ("剩余约 " + n + " 秒 · 用要当机器人的那个 QQ 扫码")
-      : "正在等待二维码生成（约 30~60 秒）…";
+      : "正在等待二维码生成（最长约 2 分钟）…";
   } else if (s.phase === "scanned"){
     st.textContent = "已扫码，请在手机上点确认";
   } else if (s.phase === "expired"){
@@ -2336,16 +2481,28 @@ async function qrFetchImg(url){
 /* 重启协议端出码：旧图一直留着，等新 URL 到了才换 src */
 async function restartQr(why, auto){
   if (qrBusy) return;
+  var pre = qrRestartState();
+  if (pre && pre.busy){
+    qrRestarting = true;
+    qrRestartAt = Number(pre.startedAt) || Date.now();
+    qrStartProgress();
+    if ($("qrstat")) $("qrstat").textContent =
+      "正在重启协议端…已等待 " + (Number(pre.elapsed) || 0) + " 秒";
+    return;
+  }
   qrBusy = true;
   qrRestartAt = Date.now();
-  qrBusyWhy = why || "正在重启协议端并出码（约 30~60 秒）…";
+  qrRestarting = true;
+  qrBusyWhy = why || "正在重启协议端…";
+  qrClearErr();
   if (auto) qrAutoTried++;
   if ($("qrphase")) $("qrphase").textContent =
     (qrAutoTried > 0)
       ? ("正在换码 " + qrAutoTried + "/" + QR_MAX_AUTO)
       : "正在出码";
-  if ($("qrstat")) $("qrstat").textContent = qrBusyWhy;
+  if ($("qrstat")) $("qrstat").textContent = "正在重启协议端…已等待 0 秒";
   qrLastUrl = "";
+  qrStartProgress();
   /* 先让状态文字画出来，再调桥（桥调用可能同步阻塞） */
   await new Promise(function (res) { setTimeout(res, 40); });
   var ok = false;
@@ -2355,6 +2512,8 @@ async function restartQr(why, auto){
   }catch(e){ ok = false; }
   if (!ok){
     /* 桥接不可用/失败：退回后端重登接口，再靠 /api/qr_url 轮询 */
+    qrRestarting = false;
+    qrStopProgress();
     try{
       await fetch(API + "/api/relogin?token=" + encodeURIComponent(TOKEN_G()),
                   {method: "POST", cache: "no-store"});
@@ -2362,11 +2521,12 @@ async function restartQr(why, auto){
   }
   qrBusy = false;
   if (!qrOpen) return;          /* 弹层已经关了：不再往后台排轮询 */
-  headKick();
+  /* 动作后 1 秒内刷新 */
+  setTimeout(kickAll, 900);
   loginTick();
 }
 
-/* 扫码弹层状态机：每 2.5 秒拉一次 /api/login_state
+/* 扫码弹层状态机：每 2 秒拉一次 /api/login_state
    waiting        → 正常显示图 + 倒计时（剩余约 110 - qr_age 秒）
    expired / down → 自动换码一次（一次会话最多 3 次），旧图保留
    online         → 关弹层 + 刷顶栏 + toast
@@ -2387,14 +2547,76 @@ async function loginTick(){
     /* 已登录：停表、关弹层、刷顶栏、提示 */
     if (s.phase === "online"){
       stopQrTimer();
+      qrRestarting = false;
+      qrStopProgress();
+      qrClearErr();
       if ($("qrphase")) $("qrphase").textContent = "已登录 ✅";
       if ($("qrstat")) $("qrstat").textContent = "已登录，正在关闭…";
       toast("已登录");
       setTimeout(function () {
         closeQr();
-        headRefreshNow();
+        kickAll();
       }, 700);
       return;
+    }
+
+    var rs = qrRestartState();
+    var rsStarted = rs ? Number(rs.startedAt || 0) : 0;
+    var rsCurrent = rs && rsStarted >= (qrRestartAt - 3000);
+    if (rs && rs.busy){
+      qrRestarting = true;
+      var waited = Number(rs.elapsed);
+      if (!isFinite(waited) || waited < 0) {
+        waited = Math.max(0, Math.floor((Date.now() - qrRestartAt) / 1000));
+      }
+      waited = Math.floor(waited);
+      if ($("qrphase")) $("qrphase").textContent =
+        (qrAutoTried > 0) ? ("正在换码 " + qrAutoTried + "/" + QR_MAX_AUTO)
+                          : "正在重启协议端";
+      if ($("qrstat")) $("qrstat").textContent =
+        "正在重启协议端…已等待 " + waited + " 秒";
+      return;
+    }
+    if (qrRestarting && !rsCurrent){
+      var localSec = Math.max(0, Math.floor((Date.now() - qrRestartAt) / 1000));
+      if ($("qrstat")) $("qrstat").textContent =
+        "正在重启协议端…已等待 " + localSec + " 秒";
+      if (localSec > 110){
+        qrRestarting = false;
+        qrStopProgress();
+        qrShowErr("重启超时：110 秒内没有拿到后端结果");
+        qrRestartAt = Date.now() - QR_RESTART_GAP + 30000;
+        if (qrAutoTried >= QR_MAX_AUTO){
+          qrLocked = true;
+          if ($("qrphase")) $("qrphase").textContent = "换码失败";
+        }
+        return;
+      }
+      return;
+    }
+    if (qrRestarting){
+      qrRestarting = false;
+      qrStopProgress();
+      if (rs && rs.ok === true){
+        qrClearErr();
+        qrRestartAt = Date.now();       /* 给新二维码生成留时间 */
+        if ($("qrstat")) $("qrstat").textContent = "协议端已重启，正在等新二维码…";
+        kickAll();
+        /* 继续往下走 phase 判断，马上有码就立刻显示 */
+      } else {
+        var em = (rs && rs.err) ? String(rs.err) : "重启协议端失败（90 秒内未就绪）";
+        qrShowErr(em);
+        qrRestartAt = Date.now() - QR_RESTART_GAP + 30000;
+        if ($("qrphase")) $("qrphase").textContent = "换码失败";
+        if (qrAutoTried >= QR_MAX_AUTO){
+          qrLocked = true;
+          if ($("qrstat")) $("qrstat").textContent = "换码失败，点下方「换一张码」重试";
+        } else {
+          if ($("qrstat")) $("qrstat").textContent =
+            "换码失败，稍后自动重试（" + qrAutoTried + "/" + QR_MAX_AUTO + "）";
+        }
+        return;
+      }
     }
 
     /* 换码/重启进行中：图不动，只更新文字 */
@@ -2402,7 +2624,7 @@ async function loginTick(){
       if ($("qrphase")) $("qrphase").textContent =
         (qrAutoTried > 0) ? ("正在换码 " + qrAutoTried + "/" + QR_MAX_AUTO) : "正在换码";
       if ($("qrstat")) $("qrstat").textContent =
-        qrBusyWhy || "正在重启协议端换新码（约 30~60 秒）…";
+        qrBusyWhy || "正在重启协议端换新码…";
       return;
     }
 
@@ -2412,8 +2634,8 @@ async function loginTick(){
       if (!qrLocked && qrAutoTried < QR_MAX_AUTO &&
           (Date.now() - qrRestartAt) >= QR_RESTART_GAP){
         /* auto=true：计入一次会话的自动换码次数 */
-        restartQr(expired ? "二维码已过期，正在换新码（约 30~60 秒）…"
-                          : "协议端未运行，正在换新码（约 30~60 秒）…", true);
+        restartQr(expired ? "二维码已过期，正在换新码（最长约 2 分钟）…"
+                          : "协议端未运行，正在换新码（最长约 2 分钟）…", true);
         return;
       }
       if (qrLocked || qrAutoTried >= QR_MAX_AUTO){
@@ -2425,8 +2647,8 @@ async function loginTick(){
         if ($("qrphase")) $("qrphase").textContent =
           "正在换码 " + qrAutoTried + "/" + QR_MAX_AUTO;
         if ($("qrstat")) $("qrstat").textContent =
-          expired ? "二维码已过期，正在换新码（约 30~60 秒）…"
-                  : "协议端未运行，正在换新码（约 30~60 秒）…";
+          expired ? "二维码已过期，正在换新码（最长约 2 分钟）…"
+                  : "协议端未运行，正在换新码（最长约 2 分钟）…";
       }
       return;
     }
@@ -2466,7 +2688,7 @@ async function loginTick(){
       await qrFetchImg(url);
     }
     if (!qrHasImg){
-      qrPhOnly("正在出码…", "协议端正在生成二维码，约 30~60 秒");
+      qrPhOnly("正在出码…", "协议端正在生成二维码，最长约 2 分钟");
     }
   }finally{
     qrTickBusy = false;
@@ -2481,14 +2703,24 @@ async function ensureFreshQr(){
   try{
     if ($("qrphase")) $("qrphase").textContent = "检查二维码…";
     if ($("qrstat")) $("qrstat").textContent = "正在确认当前码是否新鲜";
+    var rs0 = qrRestartState();
+    if (rs0 && rs0.busy){
+      qrRestarting = true;
+      qrRestartAt = Number(rs0.startedAt) || Date.now();
+      qrStartProgress();
+      if ($("qrstat")) $("qrstat").textContent =
+        "正在重启协议端…已等待 " + (Number(rs0.elapsed) || 0) + " 秒";
+      return;
+    }
     var s = null;
     try{ s = await qrGetState(); }catch(e){ s = null; }
 
     if (s && s.phase === "online"){
+      qrClearErr();
       if ($("qrphase")) $("qrphase").textContent = "已登录 ✅";
       if ($("qrstat")) $("qrstat").textContent = "已登录，无需扫码";
       toast("已登录，无需扫码");
-      headRefreshNow();
+      kickAll();
       after = false;
       setTimeout(closeQr, 1200);
       return;
@@ -2496,18 +2728,20 @@ async function ensureFreshQr(){
 
     var qage = s ? Number(s.qr_age) : NaN;
     if (s && s.phase === "waiting" && isFinite(qage) && qage >= 0 && qage <= 25){
+      qrClearErr();
       var n = qrRemain(s);
       if ($("qrstat")) $("qrstat").textContent = "用当前二维码（剩余约 " + n + " 秒）";
       return;
     }
 
     if (s && s.phase === "scanned"){
+      qrClearErr();
       if ($("qrstat")) $("qrstat").textContent = "已扫码，请在手机上确认";
       return;
     }
 
-    var why = "正在重启协议端并出码（约 30~60 秒）";
-    if (s && s.phase === "down") why = "协议端未启动，正在启动并出码（约 30~60 秒）";
+    var why = "正在重启协议端并出码（最长约 2 分钟）";
+    if (s && s.phase === "down") why = "协议端未启动，正在启动并出码（最长约 2 分钟）";
     await restartQr(why);
   }finally{
     qrChecking = false;
@@ -2523,6 +2757,9 @@ function openQr(){
   qrLocked = false;
   qrNoQrAt = 0;
   qrBusyWhy = "";
+  qrRestarting = false;
+  qrStopProgress();
+  qrClearErr();
   stopQrTimer();
   var img = $("qrimg");
   if (qrHasImg && img && img.getAttribute("src")){
@@ -2531,7 +2768,7 @@ function openQr(){
   } else {
     qrPhOnly("还没出码", "协议端起来后会自动出现");
   }
-  qrTimer = setInterval(loginTick, 2500);
+  qrTimer = setInterval(loginTick, 2000);
   ensureFreshQr();
   headKick();
 }
@@ -2540,6 +2777,8 @@ function closeQr(){
   var sheet = $("sheet");
   if (sheet) sheet.classList.remove("on");
   qrOpen = false;
+  qrRestarting = false;
+  qrStopProgress();
   stopQrTimer();          /* 关弹层必须停表，别在后台耗电 */
 }
 
@@ -2550,7 +2789,8 @@ if ($("qrrefresh")) $("qrrefresh").onclick = function () {
   qrLocked = false;
   qrRestartAt = 0;
   qrNoQrAt = 0;
-  restartQr("正在换新码（约 30~60 秒）…", false);
+  qrClearErr();
+  restartQr("正在重启协议端换新码…", false);
 };
 if ($("sheetclose")) $("sheetclose").onclick = closeQr;
 if ($("sheet")) $("sheet").onclick = function (e) { if (e.target.id === "sheet") closeQr(); };
@@ -2558,7 +2798,7 @@ if ($("sheet")) $("sheet").onclick = function (e) { if (e.target.id === "sheet")
 /* 重启协议端 / 重启机器人后 1 秒内刷新顶栏 */
 ["btn-restart-nap", "btn-restart-bot"].forEach(function (id) {
   var b = $(id);
-  if (b) b.addEventListener("click", function () { setTimeout(headKick, 900); });
+  if (b) b.addEventListener("click", function () { setTimeout(kickAll, 900); });
 });
 
 $("back").onclick = function () {
@@ -2572,14 +2812,14 @@ $("back").onclick = function () {
 /* 冷启动：先探一次，服务没起来就进入"连接中"状态并自动重试 */
 (function svcBoot(){
   svcMarkDown();
-  fetch(API + "/api/qq").then(function (r) { return r.json(); }).then(function () {
+  fetch(API + "/api/qq?token=" + encodeURIComponent(TOKEN_G())).then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); }).then(function () {
     svcMarkUp();
     var bar = document.getElementById("svcbar");
     if (bar) bar.classList.remove("on");
   }).catch(function () { /* 保持重试 */ });
 })();
 
-/* 顶栏自适应刷新：在线 6 秒，未在线 3 秒；切回前台/动作后立即刷 */
+/* 顶栏自适应刷新：在线 5 秒，未在线 2 秒；切回前台/动作后立即刷 */
 headRefreshNow();
 /* OLD_INTRO_CLEAN_V2：清掉旧的"我是 Botagent"介绍（字段是 t） */
 try {
@@ -2631,6 +2871,372 @@ setTimeout(function () {
     }
   } catch (e) {}
 }, 600);
+
+/* ---------------- 框架管理（桥：frameworksList / frameworkInstall / frameworkStart / frameworkStop / frameworkStatus） ---------------- */
+var FW_LIST = null;      // null = 桥不可用/解析失败；[] = 没装
+var FW_ST = {};          // id -> frameworkStatus 结果
+var FW_OPEN = {};        // id -> 详情是否展开
+var FW_BUSY = {};        // "id:动作" -> 处理中
+var FW_CFG = {};         // id -> 配置表单状态 {open,loading,err,fields,values,file,exists}
+var FW_TIMER = null;
+var FW_BADGE = {
+  running:    ["运行中", "running", "ok"],
+  stopped:    ["已停止", "stopped", ""],
+  installing: ["安装中", "installing", "warn"],
+  error:      ["出错",   "error",     "bad"]
+};
+
+function fwJson(v){
+  if (v == null) return null;
+  if (typeof v === "object") return v;
+  try { return JSON.parse(String(v)); } catch (e) { return null; }
+}
+function fwEsc(s){
+  return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
+    return c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&quot;";
+  });
+}
+/* uptime 秒 → 3 秒 / 3 分钟 / 2 小时 / 1 天 */
+function fwUp(sec){
+  if (sec == null || sec === "") return "—";
+  var n = Number(sec);
+  if (!isFinite(n) || n < 0) return "—";
+  n = Math.floor(n);
+  if (n < 60) return n + " 秒";
+  if (n < 3600) return Math.floor(n / 60) + " 分钟";
+  if (n < 86400) return Math.floor(n / 3600) + " 小时";
+  return Math.floor(n / 86400) + " 天";
+}
+
+function fwPaint(){
+  var box = $("fw-list");
+  if (!box) return;
+  if (!FW_LIST){
+    box.innerHTML = '<div class="fwempty">读不到框架列表（桥方法不可用）</div>';
+    return;
+  }
+  if (!FW_LIST.length){
+    box.innerHTML = '<div class="fwempty">还没装框架。把 &lt;id&gt;.fwpkg 放进 App 的 assets/frameworks/ 后重新安装，或等待后续的"从链接安装"。</div>';
+    return;
+  }
+  var h = "", i, it, id, st, stt, b, port, meta, ver, dl, le;
+  for (i = 0; i < FW_LIST.length; i++){
+    it = FW_LIST[i] || {};
+    id = String(it.id || ("#" + i));
+    st = FW_ST[id] || {};
+    stt = String(it.status || st.status || "stopped");
+    b = FW_BADGE[stt] || FW_BADGE.stopped;
+    port = Number(st.port || it.port || 0);
+    meta = port > 0 ? ":" + port : "";
+    if (stt === "running" && st.healthy === true) meta += (meta ? " · " : "") + "健康";
+    ver = (it.version == null || it.version === "") ? "" : " <b>v" + fwEsc(it.version) + "</b>";
+    h += '<div class="fwrow" data-id="' + fwEsc(id) + '">' +
+         '<div class="fwtop"><span class="fwname">' + fwEsc(it.name || id) + ver + '</span>' +
+         '<span class="fwst ' + b[1] + '">' + b[0] + '</span></div>' +
+         (meta ? '<div class="fwmeta">' + fwEsc(meta) + '</div>' : "") +
+         '<div class="fwbtns">' +
+         (it.installed === false
+           ? '<button data-fw="install" data-id="' + fwEsc(id) + '">安装</button>'
+           : '<button data-fw="start" data-id="' + fwEsc(id) + '">启动</button>') +
+         '<button data-fw="stop" data-id="' + fwEsc(id) + '">停止</button>' +
+         (port > 0 && stt === "running"
+           ? '<button data-fw="open" data-id="' + fwEsc(id) + '" data-port="' + port + '">打开</button>'
+           : '') +
+         '<button data-fw="detail" data-id="' + fwEsc(id) + '">详情</button>' +
+         '<button data-fwcfg="' + (it.hasConfig === false ? 'none' : 'open') + '" data-id="' + fwEsc(id) + '"' +
+         (it.hasConfig === false ? ' class="fwgray" title="该框架没有可配置项"' : '') + '>设置</button>' +
+         '</div>' +
+         (it.hasConfig === false ? '<div class="fwmeta">该框架没有可配置项</div>' : '');
+    if (FW_OPEN[id]){
+      dl = '<div class="fwdet">' + rowHtml("状态", b[0], b[2]) +
+           rowHtml("端口", port > 0 ? String(port) : "—") +
+           rowHtml("运行时长", stt === "running" ? fwUp(st.uptime) : "—");
+      le = st.lastError ? String(st.lastError) : "";
+      if (le){
+        if (le.length > 300) le = le.slice(0, 300) + "…";
+        dl += '<div class="fwerr">' + fwEsc(le) + '</div>';
+      }
+      h += dl;
+    }
+    if (FW_CFG[id] && FW_CFG[id].open) h += fwCfgHtml(id);
+    h += "</div>";
+  }
+  box.innerHTML = h;
+}
+
+/* 列表 + 运行中/已展开的框架的状态（frameworksList 后对它们调 frameworkStatus） */
+function fwLoad(){
+  /* 配置表单展开时不重绘，避免把用户正在输入的内容刷掉 */
+  if (fwAnyCfgOpen()) return;
+  var arr = fwJson(call("frameworksList"));
+  if (!arr || Object.prototype.toString.call(arr) !== "[object Array]"){
+    FW_LIST = null; FW_ST = {}; fwPaint(); return;
+  }
+  FW_LIST = arr;
+  for (var i = 0; i < arr.length; i++){
+    var it = arr[i] || {};
+    var id = String(it.id || "");
+    if (!id) continue;
+    if (it.status === "running" || FW_OPEN[id]){
+      var st = fwJson(call("frameworkStatus", id));
+      if (st && typeof st === "object") FW_ST[id] = st;
+    }
+  }
+  fwPaint();
+}
+
+function fwDetail(id){
+  if (FW_OPEN[id]){ FW_OPEN[id] = false; fwPaint(); return; }
+  FW_OPEN[id] = true;
+  var st = fwJson(call("frameworkStatus", id));
+  if (st && typeof st === "object") FW_ST[id] = st;
+  fwPaint();
+}
+
+/* ---------- 框架配置表单：schema + get + set，全部行内展开 ---------- */
+function fwCfgState(id){
+  if (!FW_CFG[id]){
+    FW_CFG[id] = {open:false, loading:false, canSave:false, err:"", fields:[], values:{}, file:"", exists:false};
+  }
+  return FW_CFG[id];
+}
+function fwAnyCfgOpen(){
+  for (var k in FW_CFG){
+    if (FW_CFG[k] && FW_CFG[k].open) return true;
+  }
+  return false;
+}
+function fwCfgToggleEl(sp){
+  var on = !sp.classList.contains("on");
+  if (on) sp.classList.add("on"); else sp.classList.remove("on");
+  var lab = sp.nextSibling;
+  while (lab && lab.nodeType !== 1){ lab = lab.nextSibling; }
+  if (lab) lab.textContent = on ? "已开启" : "已关闭";
+}
+function fwCfgOpen(id){
+  var c = fwCfgState(id);
+  if (c.open){ c.open = false; fwPaint(); return; }
+  /* 同一时间只展开一个框架的配置表单 */
+  for (var k in FW_CFG){
+    if (k !== id && FW_CFG[k]) FW_CFG[k].open = false;
+  }
+  c.open = true;
+  c.loading = true;
+  c.canSave = false;
+  c.err = "";
+  c.fields = [];
+  c.values = {};
+  fwPaint();
+  setTimeout(function(){
+    if (!c.open) return;
+    var schema = fwJson(call("frameworkConfigSchema", id));
+    if (!schema || schema.ok !== true){
+      c.loading = false;
+      c.err = (schema && schema.err) ? String(schema.err) : "读取配置结构失败（桥方法不可用）";
+      fwPaint();
+      return;
+    }
+    if (!c.open) return;
+    var got = fwJson(call("frameworkConfigGet", id));
+    if (!c.open) return;
+    c.loading = false;
+    c.fields = schema.fields || [];
+    c.file = schema.file || "";
+    if (!got || got.ok !== true){
+      c.err = (got && got.err) ? String(got.err) : "读取配置值失败（桥方法不可用）";
+      fwPaint();
+      return;
+    }
+    c.values = got.values || {};
+    c.file = got.file || c.file;
+    c.exists = got.exists === true;
+    c.canSave = true;
+    c.err = "";
+    fwPaint();
+  }, 30);
+}
+function fwCfgHtml(id){
+  var c = FW_CFG[id];
+  if (!c) return "";
+  var h = '<div class="fwcfg" data-cfgid="' + fwEsc(id) + '">' +
+          '<div class="fwcfglink">' + (c.file ? "写入 " + fwEsc(c.file) : "框架配置") +
+          (c.exists ? "" : "（还没生成，保存后创建）") + '</div>';
+  if (c.loading && !c.fields.length){
+    h += '<div class="fwcfglink">读取中…</div></div>';
+    return h;
+  }
+  var fields = c.fields || [];
+  for (var i = 0; i < fields.length; i++){
+    var f = fields[i] || {};
+    var key = String(f.key == null ? "" : f.key);
+    if (!key) continue;
+    var type = String(f.type || "text");
+    var label = String(f.label == null ? key : f.label);
+    var help = f.help == null ? "" : String(f.help);
+    var val = c.values ? c.values[key] : null;
+    h += '<label>' + fwEsc(label) + '</label>';
+    if (type === "switch"){
+      var on = val === true || val === "true" || val === 1;
+      h += '<div class="fwswrow"><span class="sw' + (on ? " on" : "") +
+           '" data-fwsw="' + fwEsc(key) + '"><i></i></span><span>' +
+           (on ? "已开启" : "已关闭") + '</span></div>';
+    } else if (type === "select"){
+      var cur = val == null ? "" : String(val);
+      var opts = f.options || [];
+      var matched = false;
+      h += '<select class="fwin" data-fwk="' + fwEsc(key) + '" data-fwtype="select">';
+      for (var j = 0; j < opts.length; j++){
+        var ov = opts[j], ovv, ovl;
+        if (ov && typeof ov === "object"){
+          ovv = String(ov.value); ovl = String(ov.label == null ? ov.value : ov.label);
+        } else { ovv = String(ov); ovl = ovv; }
+        if (ovv === cur) matched = true;
+        h += '<option value="' + fwEsc(ovv) + '"' + (ovv === cur ? " selected" : "") +
+             '>' + fwEsc(ovl) + '</option>';
+      }
+      if (cur !== "" && !matched){
+        h += '<option value="' + fwEsc(cur) + '" selected>' + fwEsc(cur) + '</option>';
+      }
+      h += '</select>';
+    } else if (type === "password"){
+      var isset = !!(val && val.__set__ === true);
+      h += '<input class="fwin" type="password" data-fwk="' + fwEsc(key) +
+           '" data-fwtype="password" value="" autocomplete="new-password" placeholder="' +
+           (isset ? "已设置（留空不修改）" : "未设置") + '">';
+    } else if (type === "number"){
+      var nv = (val == null || val === "") ? "" : String(val);
+      h += '<input class="fwin" inputmode="numeric" data-fwk="' + fwEsc(key) +
+           '" data-fwtype="number" value="' + fwEsc(nv) + '">';
+    } else {
+      h += '<input class="fwin" data-fwk="' + fwEsc(key) + '" data-fwtype="text" value="' +
+           fwEsc(val == null ? "" : String(val)) + '" autocomplete="off">';
+    }
+    if (help) h += '<div class="fwhint">' + fwEsc(help) + '</div>';
+  }
+  if (c.err) h += '<div class="fwcfgerr">' + fwEsc(c.err) + '</div>';
+  h += '<div class="fwcfgbtns">';
+  if (c.canSave){
+    h += '<button class="cancel" data-fwcfg="cancel" data-id="' + fwEsc(id) + '">取消</button>' +
+         '<button class="save" data-fwcfg="save" data-id="' + fwEsc(id) + '">保存</button>';
+  } else {
+    h += '<button class="cancel" data-fwcfg="cancel" data-id="' + fwEsc(id) + '">关闭</button>';
+  }
+  h += '</div></div>';
+  return h;
+}
+function fwCfgSave(id, btn){
+  var c = FW_CFG[id];
+  if (!c) return;
+  var box = $("fw-list");
+  var form = box ? box.querySelector('.fwcfg[data-cfgid="' + id + '"]') : null;
+  if (!form){
+    c.err = "表单已失效，请重新点「设置」";
+    fwPaint();
+    return;
+  }
+  var obj = {};
+  var nodes = form.querySelectorAll("[data-fwk]");
+  for (var i = 0; i < nodes.length; i++){
+    var node = nodes[i];
+    var k = node.getAttribute("data-fwk");
+    var t = node.getAttribute("data-fwtype") || "text";
+    if (!k) continue;
+    if (t === "password" && String(node.value) === "") continue;
+    if (t === "number" && String(node.value).trim() === "") continue;
+    obj[k] = String(node.value);
+  }
+  var sws = form.querySelectorAll("[data-fwsw]");
+  for (var j = 0; j < sws.length; j++){
+    var sk = sws[j].getAttribute("data-fwsw");
+    if (sk) obj[sk] = sws[j].classList.contains("on");
+  }
+  if (btn){ btn.disabled = true; btn.textContent = "保存中…"; }
+  setTimeout(function(){
+    var r = fwJson(call("frameworkConfigSet", id, JSON.stringify(obj)));
+    if (btn && btn.parentNode){ btn.disabled = false; btn.textContent = "保存"; }
+    if (!r || r.ok !== true){
+      c.err = (r && r.err) ? String(r.err) : "保存失败（桥方法不可用）";
+      fwPaint();
+      return;
+    }
+    c.open = false;
+    c.err = "";
+    toast("已保存（重启框架后生效）");
+    fwLoad();
+  }, 30);
+}
+
+function fwAct(id, act, btn){
+  var key = id + ":" + act;
+  if (FW_BUSY[key]) return;
+  FW_BUSY[key] = true;
+  var old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "处理中…";
+  /* 让 loading 先画出来，再调同步桥方法 */
+  setTimeout(function () {
+    var r = null;
+    if (act === "open") {
+      var pt = Number(btn.getAttribute("data-port") || "0");
+      if (pt > 0) { call("openFramework", pt); }
+      FW_BUSY[key] = false;
+      if (btn.parentNode){ btn.disabled = false; btn.textContent = old; }
+      return;
+    }
+    if (act === "start") r = call("frameworkStart", id);
+    else if (act === "stop") r = call("frameworkStop", id);
+    else if (act === "install") r = call("frameworkInstall", id);
+    FW_BUSY[key] = false;
+    if (btn.parentNode){ btn.disabled = false; btn.textContent = old; }
+    toast(r == null || r === "" ? "没反应（桥方法不可用）" : String(r));
+    if (act === "start" || act === "stop" || act === "install") setTimeout(kickAll, 900);
+    fwLoad();
+  }, 50);
+}
+
+/* 唯一的轮询定时器：只在设置页且页面可见时才请求 */
+function fwPoll(){
+  if (FW_TIMER) return;
+  FW_TIMER = setInterval(function () {
+    if (view !== "settings" || document.hidden) return;
+    fwLoad();
+  }, 8000);
+}
+function fwEnter(){ fwPoll(); fwLoad(); }
+
+(function () {
+  var box = $("fw-list");
+  if (!box) return;
+  box.addEventListener("click", function (e) {
+    var el = e.target;
+    while (el && el !== box) {
+      if (el.getAttribute){
+        var sw = el.getAttribute("data-fwsw");
+        if (sw){ fwCfgToggleEl(el); return; }
+        var cfg = el.getAttribute("data-fwcfg");
+        if (cfg){
+          var cid = el.getAttribute("data-id") || "";
+          if (cfg === "open") fwCfgOpen(cid);
+          else if (cfg === "none") toast("该框架没有可配置项");
+          else if (cfg === "save") fwCfgSave(cid, el);
+          else if (cfg === "cancel"){
+            if (FW_CFG[cid]) FW_CFG[cid].open = false;
+            fwPaint();
+          }
+          return;
+        }
+      }
+      var a = el.getAttribute && el.getAttribute("data-fw");
+      if (a){
+        var id = el.getAttribute("data-id") || "";
+        if (a === "detail") fwDetail(id);
+        else fwAct(id, a, el);
+        return;
+      }
+      el = el.parentNode;
+    }
+  });
+})();
 
 show("chat");
 </script>

@@ -3,6 +3,57 @@
 > 只记"做过什么验证、用什么命令、看到什么结果"。每条都可在真机/容器复现。
 > 环境：小米 6（3ed565aa，无 root）、Ubuntu 24.04 rootfs（python 3.12.3）。
 
+## 2026-12-04 · 2.2.95（过夜挂机 + 工程规范落地）
+
+### 过夜数据（手机侧采样，10 小时 124 行）
+
+```
+电量：02:52 100% → 08:06 90%（拔电待机 5h，约 2.2%/h）→ 12:52 71%（亮屏 4.8h，约 3.9%/h）
+      结论：息屏约 45 小时、亮屏约 25 小时
+进程：webui 124/124 存活；QQ 进程 122/124 正常；可用内存 3.1~3.5 GB，无 OOM
+```
+
+### 过夜暴露的问题
+
+```
+03:22~08:06 NapCat 进程消失（3001 Connection refused），qq_bot 只会重连
+           退避涨到 300s，期间完全不可用，界面仍显示在线
+修复：① 退避上限 300s → 120s，且不再是固定档位（base × random(0.75~1.0)）
+      ② 新增 Java 侧协议端看门狗 ProtoWatchdog：
+         每 60s 探 3001，连续 4 次不通 → 执行与「启动协议端」相同的脚本自愈，
+         冷启动前 4 分钟只观察不计数，单次故障最多自愈 3 轮，两次自愈间隔 ≥5 分钟
+验证：logcat 出现 "WD 启动（每 60s 探测 3001）"，协议端由 AUTO/WD 拉起后 3001 正常
+```
+
+### pyflakes 抓出的 5 个潜在崩溃点（全部已修）
+
+```
+qq_bot.py:13    _os_path → _os_paths（拼错，_HOME_ROOT 永远走 Termux 兜底）
+qq_bot.py:2593  _log → log（verbose 分支 NameError）
+webui.py:1060   NAP_WEBUI_CFG 未定义（NapCat token 读取永远失败）
+webui.py:1095   _nap_cache/_nap_cred 未定义（协议端状态探测永远 raise → nap_state 恒为 unknown）
+agent.py:3115   _endpoint → _normalize_base（多模型链 NameError）
+```
+
+修复后 `/api/qq` 实测：`nap_state=online, nap_phase=ready`（此前长期 unknown）。
+
+### 工程规范
+
+```
+新增 tools/preflight.py：python 未定义名字/JS 语法/javac/密钥扫描/assets 卫生/
+源码-buildtest 同步/版本一致性，7 项全绿才允许打包
+build.ps1 默认先跑 preflight，未通过直接 exit 1（-SkipPreflight 可跳过）
+新增 docs/engineering-rules.md：把这一晚的 4 次自伤事故固化成规则
+```
+
+### 2.2.95 真机验收
+
+```
+版本 2.2.95 / 264    webui 8080 正常
+/api/qq: online=true bot=1 nap_state=online nap_phase=ready port3001=true
+qq_bot: connected to NapCat，QQ online state -> True
+```
+
 ## 2026-12-04 · 2.2.86（真机：私聊 + 群聊都通了）
 
 ### 三个真 bug（都表现为"发了消息没回"，而且全是静默失败）

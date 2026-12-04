@@ -301,7 +301,10 @@ public class Extension {
             + "chmod -R a+rX $QAPP/napcat 2>/dev/null\n"
             + "[ -e /opt/QQ/node_modules ] || cp -a $QAPP/napcat/node_modules /opt/QQ/node_modules 2>/dev/null\n"
             + "pkill -9 -x qq 2>/dev/null; pkill -9 -x exe 2>/dev/null\n"
-            + "pkill -9 Xvfb 2>/dev/null\n"
+            // ProtocolRestarter 会先用独立 proot 常驻拉起 Xvfb，并用这个标记
+            // 告诉本脚本"别再杀掉刚拉起的 Xvfb"；普通冷启动仍按老逻辑清理。
+            + "if [ -f /tmp/.arkstar_keep_xvfb ]; then rm -f /tmp/.arkstar_keep_xvfb; "
+            + "else pkill -9 Xvfb 2>/dev/null; fi\n"
             + "for p in $(pgrep -f '/opt/QQ' 2>/dev/null); do kill -9 $p 2>/dev/null; done\n"
             + "sleep 3\n"
             + "i=0; while (netstat -tln 2>/dev/null || ss -tln 2>/dev/null) | grep -q ':6099' && [ $i -lt 10 ]; do\n"
