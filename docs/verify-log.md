@@ -1,7 +1,7 @@
 # 验证记录
 
 > 只记"做过什么验证、用什么命令、看到什么结果"。每条都可在真机/容器复现。
-> 环境：小米 6（3ed565aa，无 root）、Ubuntu 24.04 rootfs（python 3.12.3）。
+> 环境：小米 6（SERIAL_PLACEHOLDER，无 root）、Ubuntu 24.04 rootfs（python 3.12.3）。
 
 ## 2026-12-04 · 2.2.117（AstrBot 框架真机装 + 启 + 健康）
 
@@ -99,7 +99,7 @@ qq_bot: connected to NapCat，QQ online state -> True
 
 3) 群 @ 检测：用 BOT_UIN（配置里是 0）拼 "[CQ:at,qq=0]" 去匹配
    → 永远 False → 群消息被丢弃
-   日志：raw='[CQ:at,qq=0000000000] 晚安' 但 group mention=False
+   日志：raw='[CQ:at,qq=10001] 晚安' 但 group mention=False
    修：改用事件自带的 self_id；array 与 CQ 码两种格式都判
 ```
 

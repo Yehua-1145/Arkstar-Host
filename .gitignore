@@ -50,5 +50,11 @@ README.local.md
 README-v2.md
 private/
 
-# µÚÈı·½ .so£¨¹¹½¨Ê±´Ó rootfs È¡£¬²»Èë¿â£©
+# ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ .soï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê±ï¿½ï¿½ rootfs È¡ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½â£©
 apk_src_v2/assets/libshim/
+# è¿è¡Œæ—¶ç¼“å­˜/æ—¥å¿—ï¼ˆä¸è¦æäº¤ï¼‰
+aibot/market_koishi.json
+aibot/market_astrbot.json
+aibot/broker.log
+aibot/files.log
+aibot/caps.log
