@@ -1,7 +1,7 @@
 # Arkstar Host v1.1 Beta · 发布说明
 
 > 发布：2026-12-05
-> APK 内部版本：2.2.170
+> APK 内部版本：2.2.171
 > 定位：把 QQ 协议端 + 机器人框架跑在自己手机上的**宿主**，不是机器人框架本身。
 
 ## 一、这一版新增
@@ -66,7 +66,7 @@ Koishi 堆上限按设备 192MB → 160MB（≤4.6GB 内存时）
 
 ## 一·七、框架接管修复
 
-### 7. 框架接管修复（2.2.170）
+### 7. 框架接管修复（2.2.171）
 
 ```
 · AstrBot「机器人未连接」：根因是 AstrBot 默认 platform 数组为空，
@@ -77,7 +77,7 @@ Koishi 堆上限按设备 192MB → 160MB（≤4.6GB 内存时）
 · 接管模式通用化：新增「框架接管」（framework），不再只认 AstrBot；
   控制台在框架接管时显示「框架在线：<框架名>」而不是"机器人未连接"
 
-四个框架真机连接状态（2.2.170）：
+四个框架真机连接状态（2.2.171）：
   AstrBot   ✅ 6199 连接 + 宿主模型注入后正常聊天
   NoneBot2  ✅ 3001 已连接、健康 200
   Koishi    ✅ 3001 已连接、健康 200、能力桥注册
@@ -87,7 +87,7 @@ Koishi 堆上限按设备 192MB → 160MB（≤4.6GB 内存时）
 
 ## 一·八、四框架统一聊天能力
 
-### 8. 四框架统一聊天能力（2.2.170）
+### 8. 四框架统一聊天能力（2.2.171）
 
 ```
 宿主新增轻量 Agent 接口 POST /api/agent/chat：
@@ -109,9 +109,9 @@ Koishi 内置 arkstar-ai 插件（245 行、零依赖、3 秒防抖、超时静�
 
 | 文件 | 说明 | 体积 |
 |---|---|---|
-| `Arkstar-Host-2.2.170-单机版.apk` | 内置机器人 + 控制台，不含框架包 | 359.1 MB |
-| `Arkstar-Host-2.2.170-全内置版.apk` | 上面全部 + 4 个框架包 | 383.5 MB |
-| `Arkstar-Frameworks-2.2.170-框架包.zip` | 单机版按需解压导入 | 24.5 MB |
+| `Arkstar-Host-2.2.171-单机版.apk` | 内置机器人 + 控制台，不含框架包 | 359.1 MB |
+| `Arkstar-Host-2.2.171-全内置版.apk` | 上面全部 + 4 个框架包 | 383.5 MB |
+| `Arkstar-Frameworks-2.2.171-框架包.zip` | 单机版按需解压导入 | 24.5 MB |
 | `THIRD_PARTY_NOTICES.md` | 第三方组件与许可 | — |
 
 ## 三、已知限制（务必阅读）
@@ -149,3 +149,28 @@ P3 4GB 内存守卫 + 真机长稳验收
 校验：SHA256SUMS.txt（APK/框架包）
 从 debug 签名的测试版升级：需先卸载再安装
 `
+
+### 10. 代码审查与稳定性修复（2.2.171）
+
+```
+Java P0：框架安装并发冲突（连续点多个导入导致 tar 解压互相踩踏）
+  → 安装串行锁；第二个请求返回「正在安装 X，请稍候」；安装前清理残留
+Java P0：框架运行中安装会删除正在使用的 root → 拒绝运行中安装
+Java P1：重复启动 / 协议端重启与安装抢容器 → 加锁与守卫
+Java P1：状态判定统一 livePid（cmdline/端口/宽限期）
+
+Python P1/P2：
+  技能状态跨进程写覆盖（hits 冲掉 enabled）→ 分字段合并落盘
+  GET /、/panel、/app、/qr 未鉴权注入 token → 仅本机/已鉴权注入
+  /api/qr_url、/api/qr.png、GET /api/config 补鉴权
+  事件通知线程上限 8；/api/agent/chat 并发上限 4（超限结构化 busy）
+
+JS P0：Koishi AI 回复按元素语法解析（可能变消息段注入）→ 改纯文本发送
+JS P1：三端 host 配置校验（仅 http/https）、超时 unhandledRejection、回复截断
+JS P1：guard 误杀能力桥内部重复分发 → 桥会话跳过 dropRepeat
+JS P2：动态 loader 与配置形状容错（数组/字符串/null 不崩）
+
+测试：Python 802 PASS / 0 FAIL；Koishi ai-e2e 18 PASS；NoneBot2 31 PASS；Yunzai 32 PASS
+审查报告：docs/audit/2026-12-06/（Java/Python/JS 三份）
+```
+

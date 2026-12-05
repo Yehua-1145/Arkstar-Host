@@ -52,3 +52,18 @@
 - `/api/cap/dispatch {"text":"/help"}` → astrbot:dispatch 返回命令列表 ✅
 - `/api/broker/test {"text":"/help"}` → handled_by=astrbot, chain ok ✅
 - `/api/cap/dispatch {"text":"help","prefer":"koishi"}` → koishi 帮助文本 ✅
+
+### V-2026-12-06-005 内置框架顺序导入（2.2.171）
+- 操作：扩展页依次点 AstrBot → Koishi → NoneBot2 → Yunzai「导入」（等每个完成后再点下一个）
+- 实际：4/4 安装完成（astrbot 00:54:39 / koishi 00:55:10 / nonebot2 00:55:56 / yunzai 00:56:28）✅
+- 证据：logcat `FW[import:<id>] 安装完成` ×4；扩展页截图显示 4 张已装卡片
+
+### V-2026-12-06-006 并发导入防护（2.2.171）
+- 操作：快速连点 AstrBot 导入 + Koishi 导入（间隔 0.8s）
+- 实际：AstrBot 开始安装；Koishi 返回「正在安装 astrbot，请稍候」，未产生并发解压 ✅
+- 证据：logcat `FW[import:koishi] 正在安装 astrbot，请稍候`
+
+### V-2026-12-06-007 框架启动（受阻于未登录）
+- 操作：`--es fw start:nonebot2`
+- 实际：框架进程退出 `ConnectionRefused 127.0.0.1:3001`（NapCat 未运行/未登录，预期）
+- 结论：框架启动与聊天验证需 QQ 扫码登录后进行（待办）

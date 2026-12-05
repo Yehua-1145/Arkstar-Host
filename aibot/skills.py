@@ -769,6 +769,9 @@ class SkillRuntime(object):
         self._state_mtime = 0.0
         self._state_last_save = 0.0
         self._last_sync = 0.0
+        # 本进程改过的内容（跨进程合并用）：启停与统计分开记
+        self._state_enabled_touched = set()
+        self._state_stats_touched = set()
         self._rate = {}
         self._timer_last = {}
 
@@ -879,18 +882,50 @@ class SkillRuntime(object):
             self._state_mtime = 0.0
 
     def _save_state(self, force=False):
+        """落盘运行状态（原子替换 + 节流）。
+
+        跨进程合并：_state.json 同时被 qq_bot（统计）和 webui（启停）读写。
+        本进程只覆盖自己改过的技能，其它技能以磁盘为准 —— 否则"统计落盘"会把
+        另一端刚 toggle 的 enabled 覆盖回去（反之亦然）。
+        """
         now = time.time()
         with self._lock:
             if not force and (now - self._state_last_save) < STATE_SAVE_INTERVAL:
                 return
             self._state_last_save = now
-            payload = json.dumps(
-                {"enabled": dict(self._state["enabled"]),
-                 "stats": {k: dict(v) for k, v in self._state["stats"].items()}},
-                ensure_ascii=False, indent=2)
+            touched_enabled = set(self._state_enabled_touched)
+            touched_stats = set(self._state_stats_touched)
+            self._state_enabled_touched.clear()
+            self._state_stats_touched.clear()
+            enabled = dict(self._state["enabled"])
+            stats = {k: dict(v) for k, v in self._state["stats"].items()}
         path = self._state_path()
         if not path:
             return
+        # 先读磁盘做合并（读失败就按内存写，不影响主流程）：
+        #   本进程改过的 enabled / stats 以内存为准，其余以磁盘为准。
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                disk = json.load(f)
+            if isinstance(disk, dict):
+                disk_enabled = disk.get("enabled")
+                if isinstance(disk_enabled, dict):
+                    for k, v in disk_enabled.items():
+                        k = str(k)
+                        if k not in touched_enabled:
+                            enabled[k] = bool(v)
+                disk_stats = disk.get("stats")
+                if isinstance(disk_stats, dict):
+                    for k, v in disk_stats.items():
+                        k = str(k)
+                        if k in touched_stats or not isinstance(v, dict):
+                            continue
+                        stats[k] = {"hits": int(v.get("hits") or 0),
+                                    "last_error": str(v.get("last_error") or "")[:300]}
+        except Exception:
+            pass
+        payload = json.dumps({"enabled": enabled, "stats": stats},
+                             ensure_ascii=False, indent=2)
         try:
             tmp = path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
@@ -943,6 +978,7 @@ class SkillRuntime(object):
                 st["hits"] = int(st.get("hits") or 0) + 1
             if error:
                 st["last_error"] = str(error)[:300]
+            self._state_stats_touched.add(skill_id)
         self._save_state(force=bool(error))
 
     def _enabled(self, skill):
@@ -958,6 +994,7 @@ class SkillRuntime(object):
             if sid not in self._skills:
                 return False
             self._state["enabled"][sid] = bool(enabled)
+            self._state_enabled_touched.add(sid)
         self._save_state(force=True)
         self._log("技能 %s -> %s" % (sid, "enabled" if enabled else "disabled"))
         return True

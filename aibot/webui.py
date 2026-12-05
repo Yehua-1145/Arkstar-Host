@@ -2674,7 +2674,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
         if path == "/panel":
-            self._html(PANEL.replace("__TOKEN__", TOKEN))
+            self._html(PANEL.replace("__TOKEN__", self._token_for_page()))
             return
         if path.startswith("/assets/"):
             import os as _os
@@ -2708,6 +2708,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/config" and self.command == "GET":
             # 控制台「接入」卡片读这个。以前没有 GET，请求落到面板 HTML，
             # 前端 JSON 解析失败 -> 永远显示「接入 读不到」。
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
             cfg = _cfg_read() or {}
             key = str(cfg.get("api_key") or "")
             hint = (key[:5] + "****" + key[-4:]) if len(key) > 12 else ("已配置" if key else "")
@@ -2725,13 +2729,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             _cfg_ui = _cfg_read()
             _bili = str(_cfg_ui.get("bili_url") or "https://space.bilibili.com/")
             _fem = str(_cfg_ui.get("feedback_email") or "you@example.com")
-            _page = (APP2.replace("__TOKEN__", TOKEN)
+            _page = (APP2.replace("__TOKEN__", self._token_for_page())
                           .replace("__BILI_URL__", _bili)
                           .replace("__FB_EMAIL__", _fem))
             self._html(_page)
             return
         if path == "/qr":
             html = _qr_page()
+            if not self._authorized():
+                html = html.replace(TOKEN, "")   # 未鉴权远程不给扫码页塞 token
             body = html.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -2742,6 +2748,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/qr_url":
+            # 二维码 URL 等于登录凭据：必须鉴权（本机回环免 token，远程要 token）
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
             _waited = _qr_wait_seconds()
             import json as _j
             u, age, _online = _qr_sync()
@@ -2758,6 +2769,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/qr.png":
+            # 登录二维码同样属于敏感信息：远程必须带 token
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
             # 本机直接读 NapCat 缓存，1 位灰度 PNG 放大 4 倍再返回（无需外部服务）
             # 加缓存：二维码没换就不重复放大/编码（MI 6 上这一步很吃 CPU，
             # 以前控制台每次轮询都重算一遍，扫码页面就会明显卡）
@@ -3151,7 +3167,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
         # default: agent chat page
-        self._html(PAGE.replace("__TOKEN__", TOKEN))
+        self._html(self._page_for())
+
+    def _page_for(self):
+        """默认聊天页 HTML：只对本机/已鉴权请求注入 token。
+
+        远程未带 token 时注入空串（页面照常打开但 API 全部 401），
+        避免"GET / 白送 token"。
+        """
+        return PAGE.replace("__TOKEN__", self._token_for_page())
+
+    def _token_for_page(self):
+        """页面里嵌入的 token：只给本机/已带正确 token 的请求，否则空串。"""
+        try:
+            return TOKEN if self._authorized() else ""
+        except Exception:
+            return ""
+
 
     # ---------- 流式聊天 ----------
     def _sse_start(self):
