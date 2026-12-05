@@ -34,6 +34,8 @@ public class MainActivity extends Activity {
     static final long PROCESS_START_MS = System.currentTimeMillis();
     /** 框架存活校准节流（onResume 可能频繁触发）。 */
     static volatile long LAST_FW_RECONCILE = 0L;
+    /** 预装只调度一次。 */
+    static volatile boolean provisionScheduled = false;
 
     WebView web;
     /** 当前是否停在框架 WebUI（返回键要回控制台）。 */
@@ -60,6 +62,11 @@ public class MainActivity extends Activity {
         s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         s.setSupportZoom(false);
         s.setBuiltInZoomControls(false);
+        s.setSaveFormData(false);
+        s.setGeolocationEnabled(false);
+        s.setMediaPlaybackRequiresUserGesture(true);
+        s.setUseWideViewPort(false);
+        s.setLoadWithOverviewMode(false);
         try {
             s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         } catch (Throwable ignored) {
@@ -72,6 +79,8 @@ public class MainActivity extends Activity {
         }
 
         web.setBackgroundColor(0xFF0D1117);
+        web.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null);
+        web.setOverScrollMode(android.view.View.OVER_SCROLL_NEVER);
         web.setWebViewClient(new PageClient(this));
         web.addJavascriptInterface(new Bridge(this), "Android");
         // 写一个 VERSION 文件，供 /api/update_check 比较版本
@@ -223,6 +232,14 @@ public class MainActivity extends Activity {
             if (now - LAST_FW_RECONCILE > 5000L) {
                 LAST_FW_RECONCILE = now;
                 new Thread(new FwReconcileTask(this), "fw-reconcile").start();
+            }
+            if (!provisionScheduled) {
+                provisionScheduled = true;
+                new Handler(Looper.getMainLooper())
+                        .postDelayed(new ProvisionTrigger(this), 5000L);
+            } else {
+                // 后续 onResume 继续重试未完成的依赖（provisionAsync 内部幂等/判忙）
+                                Frameworks.autoProvisionBuiltin(this);
             }
         } catch (Throwable ignored) {
         }
@@ -1150,6 +1167,47 @@ public class MainActivity extends Activity {
     }
 }
 
+/** UI 帧率采样：主线程 Choreographer 2 秒。 */
+class FpsSampler implements android.view.Choreographer.FrameCallback {
+
+    final java.util.concurrent.CountDownLatch latch =
+            new java.util.concurrent.CountDownLatch(1);
+    volatile int frames = 0;
+    volatile long startNs = 0L;
+    volatile long endNs = 0L;
+
+    void start() {
+        startNs = System.nanoTime();
+        android.view.Choreographer.getInstance().postFrameCallback(this);
+    }
+
+    @Override
+    public void doFrame(long frameTimeNanos) {
+        frames++;
+        if (frameTimeNanos - startNs >= 2000000000L) {
+            endNs = frameTimeNanos;
+            latch.countDown();
+        } else {
+            android.view.Choreographer.getInstance().postFrameCallback(this);
+        }
+    }
+}
+
+/** 把 FpsSampler.start 投递到 WebView 主线程。 */
+class FpsStart implements Runnable {
+
+    private final FpsSampler sampler;
+
+    FpsStart(FpsSampler s) {
+        this.sampler = s;
+    }
+
+    @Override
+    public void run() {
+        sampler.start();
+    }
+}
+
 /** WebView 客户端：控制台加载失败时退回向导页。 */
 class PageClient extends WebViewClient {
 
@@ -1189,6 +1247,17 @@ class PageClient extends WebViewClient {
             return handleUrl(request.getUrl().toString());
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    @Override
+    public void onPageFinished(WebView view, String url) {
+        try {
+            view.evaluateJavascript(
+                    "(function(){window.__perfFps=function(){try{"
+                    + "return JSON.parse(Android.perfFps());}catch(e){"
+                    + "return {fps:0,frames:0,error:String(e)};}};})();", null);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -1966,6 +2035,117 @@ class Bridge {
         }
     }
 
+    @JavascriptInterface
+    public String perfFps() {
+        try {
+            FpsSampler fs = new FpsSampler();
+            act.web.post(new FpsStart(fs));
+            if (!fs.latch.await(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                return "{\"fps\":0,\"frames\":" + fs.frames + ",\"timeout\":true}";
+            }
+            long elapsedNs = fs.endNs > fs.startNs ? fs.endNs - fs.startNs : 2000000000L;
+            double fps = elapsedNs <= 0 ? 0d : (fs.frames * 1000000000d / elapsedNs);
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("fps", Math.round(fps * 10d) / 10d);
+            o.put("frames", fs.frames);
+            o.put("elapsedMs", elapsedNs / 1000000L);
+            android.util.Log.i("botagent", "FW[perf] fps=" + o);
+            return o.toString();
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "perfFps 失败 " + t);
+            return "{\"fps\":0,\"frames\":0,\"error\":\"" + t + "\"}";
+        }
+    }
+
+    /** 调试：dumpsys gfxinfo 摘要，失败时返回可读 error。 */
+    public static String perfGfxSummary(String pkg) {
+        org.json.JSONObject o = new org.json.JSONObject();
+        Process p = null;
+        java.io.BufferedReader br = null;
+        try {
+            p = Runtime.getRuntime().exec(new String[]{"dumpsys", "gfxinfo", pkg});
+            boolean done = p.waitFor(8, java.util.concurrent.TimeUnit.SECONDS);
+            if (!done) {
+                p.destroy();
+            }
+            br = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+            String raw = sb.toString();
+            o.put("frames", numberAfter(raw, "Total frames rendered:"));
+            o.put("janky", textAfter(raw, "Janky frames:"));
+            o.put("p50", textAfter(raw, "50th percentile:"));
+            o.put("p90", textAfter(raw, "90th percentile:"));
+            o.put("p95", textAfter(raw, "95th percentile:"));
+            o.put("p99", textAfter(raw, "99th percentile:"));
+            if (raw.contains("Permission Denial") || raw.contains("permission")) {
+                o.put("error", "dumpsys 无权限（普通应用通常无法读取 gfxinfo）");
+            }
+            o.put("ok", o.optInt("frames", 0) > 0 || !o.has("error"));
+        } catch (Throwable t) {
+            try {
+                o.put("ok", false);
+                o.put("error", "dumpsys 失败：" + t);
+            } catch (Throwable ignored) {
+            }
+        } finally {
+            try {
+                if (br != null) {
+                    br.close();
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (p != null) {
+                    p.destroy();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        String s = o.toString();
+        android.util.Log.i("botagent", "FW[perf] " + s);
+        return s;
+    }
+
+    private static int numberAfter(String raw, String key) {
+        try {
+            int i = raw.indexOf(key);
+            if (i < 0) {
+                return 0;
+            }
+            String s = raw.substring(i + key.length()).trim();
+            StringBuilder n = new StringBuilder();
+            for (int k = 0; k < s.length(); k++) {
+                char c = s.charAt(k);
+                if (c >= '0' && c <= '9') {
+                    n.append(c);
+                } else if (n.length() > 0) {
+                    break;
+                }
+            }
+            return n.length() == 0 ? 0 : Integer.parseInt(n.toString());
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    private static String textAfter(String raw, String key) {
+        try {
+            int i = raw.indexOf(key);
+            if (i < 0) {
+                return "";
+            }
+            int nl = raw.indexOf('\n', i);
+            String s = nl > 0 ? raw.substring(i + key.length(), nl) : raw.substring(i + key.length());
+            return s.trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     /** 扫描 Download/Arkstar（或 config.json 的 import.dir）下的 .fwpkg。 */
     @JavascriptInterface
     public String frameworkScanImport() {
@@ -1976,7 +2156,7 @@ class Bridge {
         }
     }
 
-    /** 异步导入本地 .fwpkg；path 为扫描返回的绝对路径（也兼容 content://）。 */
+    /** 异步导入本地 .fwpkg；path 为扫描返回的绝对路径（也兼容 content://、builtin:）。 */
     @JavascriptInterface
     public String frameworkImport(String path) {
         try {
@@ -1984,6 +2164,29 @@ class Bridge {
             return "开始导入…";
         } catch (Throwable t) {
             return "导入失败：" + t;
+        }
+    }
+
+    /** 当前安装进度：{busy,id,phase,elapsedMs,log}。 */
+    @JavascriptInterface
+    public String frameworkImportState() {
+        try {
+            return Frameworks.importState().toString();
+        } catch (Throwable t) {
+            return "{\"busy\":false,\"id\":\"\",\"phase\":\"idle\",\"elapsedMs\":0,"
+                    + "\"log\":\"" + t + "\"}";
+        }
+    }
+
+    /** 全内置版预装/依赖准备进度：{busy,current,phase,elapsedMs,done,depsReady,error}。 */
+    @JavascriptInterface
+    public String frameworkProvisionState() {
+        try {
+            return PrebuiltProvision.state().toString();
+        } catch (Throwable t) {
+            return "{\"busy\":false,\"current\":\"\",\"phase\":\"idle\","
+                    + "\"elapsedMs\":0,\"done\":[],\"depsReady\":[],\"error\":\""
+                    + t + "\"}";
         }
     }
 
@@ -2738,6 +2941,10 @@ class ProtocolRestarter implements Runnable {
             fail("正在安装 " + installing + "，暂不重启协议端", "");
             return;
         }
+        if (PrebuiltProvision.busy()) {
+            fail("预装/依赖准备进行中，暂不重启协议端", "");
+            return;
+        }
         busy = true;
         busySince = now;
         lastStartedAt = now;
@@ -2900,6 +3107,21 @@ class XvfbKeeper implements Runnable {
 }
 
 
+/** App 启动 5 秒后触发全内置预装（无资产时内部直接返回）。 */
+class ProvisionTrigger implements Runnable {
+
+    private final MainActivity act;
+
+    ProvisionTrigger(MainActivity a) {
+        this.act = a;
+    }
+
+    @Override
+    public void run() {
+        Frameworks.autoProvisionBuiltin(act);
+    }
+}
+
 /** App 启动/恢复时后台校准框架 running 状态。 */
 class FwReconcileTask implements Runnable {
 
@@ -2965,6 +3187,18 @@ class FwJob implements Runnable {
             } else if ("scanimport".equals(action)) {
                 out = Frameworks.scanImportDir(act).toString();
                 act.uiLog("FW[scanimport] " + out);
+            } else if ("provision".equals(action)) {
+                out = PrebuiltProvision.provisionNow(act, true).toString();
+                act.uiLog("FW[provision] " + out);
+            } else if ("provisionstate".equals(action)) {
+                out = PrebuiltProvision.state().toString();
+                act.uiLog("FW[provisionstate] " + out);
+            } else if ("provisionreset".equals(action)) {
+                out = PrebuiltProvision.reset(act).toString();
+                act.uiLog("FW[provisionreset] " + out);
+            } else if ("perf".equals(action)) {
+                out = Bridge.perfGfxSummary(act.getPackageName());
+                act.uiLog("FW[perf] " + out);
             } else if ("stop".equals(action)) {
                 out = Frameworks.stop(act, id, c);
             } else if ("status".equals(action)) {

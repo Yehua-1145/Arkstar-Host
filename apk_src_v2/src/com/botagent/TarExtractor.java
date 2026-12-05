@@ -29,6 +29,7 @@ public final class TarExtractor {
 
         int files = 0;
         int links = 0;
+        int linkFallback = 0;
         String pendingLongName = null;
         String pendingPaxPath = null;
 
@@ -114,6 +115,7 @@ public final class TarExtractor {
                     // 某些文件系统不支持，退化成普通文件占位
                     try {
                         Files.write(target, new byte[0]);
+                        linkFallback++;
                     } catch (Exception ignored) {
                     }
                 }
@@ -123,9 +125,11 @@ public final class TarExtractor {
                 try {
                     Files.createLink(target, src);
                 } catch (Exception e) {
+                    // SELinux/文件系统拒绝 link（真机 avc denied），降级为读写拷贝
                     try {
                         Files.copy(src, target,
                                 java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        linkFallback++;
                     } catch (Exception ignored) {
                     }
                 }
@@ -156,13 +160,101 @@ public final class TarExtractor {
         gz.close();
 
         if (ui != null) {
-            ui.uiLog("解包完成：文件 " + files + "，链接 " + links);
+            ui.uiLog("解包完成：文件 " + files + "，链接 " + links
+                    + "，linkFallback=" + linkFallback);
         }
+        android.util.Log.i("botagent", "tar 解包完成 files=" + files + " links=" + links
+                + " linkFallback=" + linkFallback + " dst=" + dst);
         return files + links;
     }
 
-    private static void skipData(InputStream in, long size) throws Exception {
-        long left = size;
+    /**
+     * 只读 tar.gz 里的一个文件（用于扫描 fwpkg 的 manifest.json，避免整包解压）。
+     * 找不到返回 null；文件大于 4MB 视为异常返回 null。
+     */
+    public static byte[] readEntry(File tgz, String want) throws Exception {
+        if (tgz == null || want == null) {
+            return null;
+        }
+        InputStream raw = new BufferedInputStream(new FileInputStream(tgz), 1 << 16);
+        GZIPInputStream gz = new GZIPInputStream(raw, 1 << 16);
+        byte[] hdr = new byte[512];
+        String pendingLongName = null;
+        String pendingPaxPath = null;
+        try {
+            while (true) {
+                if (!readFully(gz, hdr, 512)) {
+                    return null;
+                }
+                if (isZeroBlock(hdr)) {
+                    return null;
+                }
+                String name = cstr(hdr, 0, 100);
+                String prefix = cstr(hdr, 345, 155);
+                if (prefix.length() > 0) {
+                    name = prefix + "/" + name;
+                }
+                long size = parseOctal(hdr, 124, 12);
+                char type = (char) (hdr[156] & 0xFF);
+
+                if (type == 'L' || type == 'K') {
+                    if (size > 1048576L) {
+                        skipData(gz, size);
+                        continue;
+                    }
+                    byte[] data = new byte[(int) size];
+                    readFully(gz, data, (int) size);
+                    skipPadding(gz, size);
+                    if (type == 'L') {
+                        pendingLongName = cstr(data, 0, data.length);
+                    }
+                    continue;
+                }
+                if (type == 'x' || type == 'g') {
+                    if (size > 1048576L) {
+                        skipData(gz, size);
+                        continue;
+                    }
+                    byte[] data = new byte[(int) size];
+                    readFully(gz, data, (int) size);
+                    skipPadding(gz, size);
+                    String pax = new String(data, StandardCharsets.UTF_8);
+                    int i = pax.indexOf("path=");
+                    if (i >= 0) {
+                        int nl = pax.indexOf('\n', i);
+                        pendingPaxPath = (nl > 0) ? pax.substring(i + 5, nl) : pax.substring(i + 5);
+                    }
+                    continue;
+                }
+                if (pendingLongName != null) {
+                    name = pendingLongName;
+                    pendingLongName = null;
+                }
+                if (pendingPaxPath != null) {
+                    name = pendingPaxPath;
+                    pendingPaxPath = null;
+                }
+
+                String clean = name.replaceFirst("^\\./", "");
+                if (clean.equals(want) && type != '5' && type != '2' && type != '1') {
+                    if (size < 0 || size > 4L * 1024 * 1024) {
+                        return null;
+                    }
+                    byte[] data = new byte[(int) size];
+                    readFully(gz, data, (int) size);
+                    return data;
+                }
+                skipData(gz, size);
+            }
+        } finally {
+            try {
+                gz.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static void skipData(InputStream in, long size) throws Exception {        long left = size;
         byte[] b = new byte[8192];
         while (left > 0) {
             int n = in.read(b, 0, (int) Math.min(b.length, left));

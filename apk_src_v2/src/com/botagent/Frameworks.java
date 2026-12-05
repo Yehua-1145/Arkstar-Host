@@ -398,10 +398,116 @@ public final class Frameworks {
         return o;
     }
 
+    /** App 启动 5 秒后调用：有 prebuilt_* 资产才起后台预装。 */
+    public static void autoProvisionBuiltin(Context ctx) {
+        try {
+            if (ctx instanceof MainActivity) {
+                PrebuiltProvision.provisionAsync((MainActivity) ctx);
+            }
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "FW autoProvision 失败 " + t);
+        }
+    }
+
     /** 当前正在安装的框架 id；空闲返回空串（给 ProtocolRestarter / 启动前守卫用）。 */
     public static String installingId() {
         String s = INSTALLING.get();
         return s == null ? "" : s;
+    }
+
+    /** 是否有框架正在 start 过程中（预装用来让路）。 */
+    static boolean anyStarting() {
+        return !STARTING.isEmpty();
+    }
+
+    // ---------- 安装进度（给 frameworkImportState 桥 / uiLog 用） ----------
+    private static final Object IMPORT_LOCK = new Object();
+    private static volatile boolean IMP_BUSY = false;
+    private static volatile String IMP_ID = "";
+    private static volatile String IMP_PHASE = "idle";
+    private static volatile String IMP_LOG = "";
+    private static volatile long IMP_START = 0L;
+    private static volatile long IMP_ELAPSED = 0L;
+
+    static void importBegin(String id) {
+        synchronized (IMPORT_LOCK) {
+            IMP_BUSY = true;
+            IMP_ID = id;
+            IMP_PHASE = "prepare";
+            IMP_LOG = "开始安装 " + id;
+            IMP_START = System.currentTimeMillis();
+            IMP_ELAPSED = 0L;
+        }
+    }
+
+    static void importPhase(MainActivity ui, String id, String phase) {
+        String line;
+        synchronized (IMPORT_LOCK) {
+            if (!id.equals(IMP_ID)) {
+                return;
+            }
+            IMP_PHASE = phase;
+            IMP_ELAPSED = System.currentTimeMillis() - IMP_START;
+            line = phase + "（" + (IMP_ELAPSED / 1000L) + "s）";
+            IMP_LOG = line;
+        }
+        android.util.Log.i("botagent", "FW[install:" + id + "] " + line);
+        if (ui != null) {
+            try {
+                ui.uiLog("FW[install:" + id + "] " + line);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    static void importNote(MainActivity ui, String id, String note) {
+        synchronized (IMPORT_LOCK) {
+            if (!id.equals(IMP_ID)) {
+                return;
+            }
+            IMP_ELAPSED = System.currentTimeMillis() - IMP_START;
+            IMP_LOG = note + "（" + (IMP_ELAPSED / 1000L) + "s）";
+        }
+        if (ui != null) {
+            try {
+                ui.uiLog("FW[install:" + id + "] " + note);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    static void importFinish(String id, String result) {
+        synchronized (IMPORT_LOCK) {
+            if (!id.equals(IMP_ID)) {
+                return;
+            }
+            IMP_BUSY = false;
+            IMP_ELAPSED = IMP_START > 0 ? System.currentTimeMillis() - IMP_START : 0L;
+            boolean ok = result != null && result.startsWith("安装完成");
+            IMP_PHASE = ok ? "done" : "error";
+            String r = result == null ? "未知错误" : result;
+            if (r.length() > 300) {
+                r = r.substring(r.length() - 300);
+            }
+            IMP_LOG = r;
+        }
+    }
+
+    /** {"busy","id","phase","elapsedMs","log"}；给控制台轮询。 */
+    public static JSONObject importState() {
+        JSONObject o = new JSONObject();
+        try {
+            synchronized (IMPORT_LOCK) {
+                o.put("busy", IMP_BUSY);
+                o.put("id", IMP_ID);
+                o.put("phase", IMP_PHASE);
+                o.put("elapsedMs", IMP_BUSY && IMP_START > 0
+                        ? System.currentTimeMillis() - IMP_START : IMP_ELAPSED);
+                o.put("log", IMP_LOG);
+            }
+        } catch (Throwable ignored) {
+        }
+        return o;
     }
 
     /** 从 APK assets 安装：只负责把包复制到 cache，再走统一的 installPackage。 */
@@ -418,9 +524,13 @@ public final class Frameworks {
         if (!INSTALLING.compareAndSet(null, id)) {
             return "正在安装 " + INSTALLING.get() + "，请稍候";
         }
+        importBegin(id);
+        String ret = null;
         try {
-            return installAssets(ctx, id, c, ui);
+            ret = installAssets(ctx, id, c, ui);
+            return ret;
         } finally {
+            importFinish(id, ret);
             INSTALLING.set(null);
         }
     }
@@ -492,9 +602,13 @@ public final class Frameworks {
         if (!INSTALLING.compareAndSet(null, id)) {
             return "正在安装 " + INSTALLING.get() + "，请稍候";
         }
+        importBegin(id);
+        String ret = null;
         try {
-            return installFromFileInternal(ctx, id, pkg, c, ui);
+            ret = installFromFileInternal(ctx, id, pkg, c, ui);
+            return ret;
         } finally {
+            importFinish(id, ret);
             INSTALLING.set(null);
         }
     }
@@ -978,6 +1092,7 @@ public final class Frameworks {
                 setErrorState(ctx, id, "建不了 root 目录");
                 return "安装失败：建不了 root 目录";
             }
+            importPhase(ui, id, "unpack");
             int n;
             try {
                 n = TarExtractor.extract(pkg, root, null);
@@ -1002,6 +1117,7 @@ public final class Frameworks {
             mergeInitialPlugins(ctx, id, root);
 
             // 3) 执行 install.steps[]
+            importPhase(ui, id, "deps");
             String workdir = workdirOf(mf);
             if (workdir.contains("..")) {
                 String err = "manifest 的 run.workdir 非法：" + workdir;
@@ -1040,6 +1156,7 @@ public final class Frameworks {
                     continue;
                 }
                 int sec = timeout > 0 ? Math.min(timeout, 3600) : 600;
+                importNote(ui, id, "deps 步骤 " + (i + 1) + "/" + steps.length());
                 // 外层 timeout 保证命令一定会返回；标记里带退出码，c.run 本身不给码。
                 String wrapped = "timeout " + sec + " /bin/sh -c " + shq(step)
                         + "; __fwrc=$?; echo \"[FW_RC]$__fwrc\"";
@@ -1059,10 +1176,12 @@ public final class Frameworks {
                 }
             }
 
+            importPhase(ui, id, "finalize");
             applyHostModel(ctx, id, mf);
             JSONObject ok = freshState();
             ok.put("status", "stopped");
             writeState(ctx, id, ok);
+            importPhase(ui, id, "done");
             return "安装完成";
         } catch (Throwable t) {
             try {
@@ -2268,6 +2387,10 @@ public final class Frameworks {
         if (inst != null) {
             return "正在安装 " + inst + "，请稍候";
         }
+        if (PrebuiltProvision.pending(ctx, id)) {
+            return "依赖准备中（约 60 秒），请稍候";
+        }
+        PrebuiltProvision.yieldToFramework();
         if (!STARTING.add(id)) {
             return "正在启动 " + id + "，请稍候";
         }
