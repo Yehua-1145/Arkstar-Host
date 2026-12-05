@@ -1,5 +1,18 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.180（2026-12-06）
+
+- 原生 UI（v1.2）M2/M3：对话页（ListView 气泡/发送/自动滚动/长按复制，走 `/api/stream`）
+  控制页首版（状态卡、接管切换、框架列表启停直接调 Frameworks、模型入口）
+- 设置页新增「试用原生界面（测试）」入口；经典界面保持默认
+- 已知：无 AndroidX（ListView 替 RecyclerView）、聊天不持久化、市场/设置仍占位
+
+## 2.2.179（2026-12-06）
+
+- 原生 UI 骨架：NativeMainActivity（4 tab 占位）+ NativeApi（HTTP 客户端）+ 设置页入口
+- 方案文档 docs/native-ui-plan.md
+
+
 ## 2.2.178（2026-12-06）
 
 - 性能：去 blur/大阴影/渐变、轮询合并降频、DOM diff、content-visibility、WebView 硬件层

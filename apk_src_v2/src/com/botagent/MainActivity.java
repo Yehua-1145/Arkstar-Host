@@ -1167,6 +1167,25 @@ public class MainActivity extends Activity {
     }
 }
 
+/** 打开原生界面（v1.2 测试入口）。 */
+class NativeUiOpener implements Runnable {
+
+    private final MainActivity act;
+
+    NativeUiOpener(MainActivity a) {
+        this.act = a;
+    }
+
+    @Override
+    public void run() {
+        try {
+            act.startActivity(new android.content.Intent(act, NativeMainActivity.class));
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "打开原生界面失败 " + t);
+        }
+    }
+}
+
 /** UI 帧率采样：主线程 Choreographer 2 秒。 */
 class FpsSampler implements android.view.Choreographer.FrameCallback {
 
@@ -1294,6 +1313,11 @@ class Bridge {
     @JavascriptInterface
     public String getConfig() {
         return act.readConfig();
+    }
+
+    @JavascriptInterface
+    public void openNativeUi() {
+        act.runOnUiThread(new NativeUiOpener(act));
     }
 
     @JavascriptInterface
