@@ -441,9 +441,18 @@ try:
           d3.get("cached") is True and MOCK["market_calls"] == 1,
           (d3.get("cached"), MOCK["market_calls"]))
     d4 = mk.fetch_index(force=True)
-    check("force=true 忽略 TTL 重新联网",
-          d4.get("cached") is False and MOCK["market_calls"] == 2,
+    check("force=true 仍受 60s 合规限速约束（短间隔内复用缓存）",
+          d4.get("cached") is True and MOCK["market_calls"] == 1,
           (d4.get("cached"), MOCK["market_calls"]))
+    # 模拟限速窗口已过，再 force 应真正联网
+    try:
+        mk._LAST_ATTEMPT[0] = 0.0
+    except Exception:
+        pass
+    d5 = mk.fetch_index(force=True)
+    check("限速窗口过后 force=true 重新联网",
+          d5.get("cached") is False and MOCK["market_calls"] == 2,
+          (d5.get("cached"), MOCK["market_calls"]))
 
     # =================================================================
     # 五、search / detail
