@@ -2946,6 +2946,9 @@ class FwJob implements Runnable {
             } else if ("koishiaiconf".equals(action)) {
                 out = Frameworks.ensureKoishiAiPlugin(act).toString();
                 act.uiLog("FW[koishiaiconf] " + out);
+            } else if ("nonebotaiconf".equals(action)) {
+                out = Frameworks.ensureNoneBotAiConfig(act).toString();
+                act.uiLog("FW[nonebotaiconf] " + out);
             } else if ("stop".equals(action)) {
                 out = Frameworks.stop(act, id, c);
             } else if ("status".equals(action)) {

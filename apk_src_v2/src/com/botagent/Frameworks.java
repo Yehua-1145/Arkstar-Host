@@ -1031,6 +1031,113 @@ public final class Frameworks {
     }
 
     /**
+     * 给 NoneBot2 的 ai_chat 插件写宿主配置：data/config.json 的 arkstar.host/token。
+     * 保留 arkstar 下的其它子键与 config.json 其它键；运行中拒绝写。
+     */
+    public static JSONObject ensureNoneBotAiConfig(Context ctx) {
+        JSONObject res = new JSONObject();
+        try {
+            res.put("ok", false);
+            res.put("changed", false);
+            res.put("file", "/opt/nonebot2/data/config.json");
+            res.put("token_set", false);
+            res.put("token_len", 0);
+            res.put("error", "");
+
+            JSONObject st = readState(ctx, "nonebot2");
+            if ("running".equals(normalizeStatus(st))
+                    && livePid(ctx, "nonebot2", st) > 0) {
+                res.put("error", "NoneBot2 正在运行，请先停止再修改 AI 插件配置");
+                return res;
+            }
+
+            File f = new File(dataDir(ctx, "nonebot2"), "config.json");
+            File parent = f.getParentFile();
+            if (parent != null) {
+                parent.mkdirs();
+            }
+            JSONObject cfg;
+            if (f.isFile()) {
+                cfg = readJson(f);
+                if (cfg == null) {
+                    res.put("error", "config.json 不是合法 JSON");
+                    return res;
+                }
+            } else {
+                cfg = new JSONObject();
+            }
+
+            boolean changed = !f.isFile();
+            JSONObject ark = cfg.optJSONObject("arkstar");
+            if (ark == null) {
+                ark = new JSONObject();
+                cfg.put("arkstar", ark);
+                changed = true;
+            }
+
+            String hostUrl = "http://127.0.0.1:" + RuntimeManager.port;
+            String token = hostWebToken(ctx);
+            if (!hostUrl.equals(ark.optString("host", ""))) {
+                ark.put("host", hostUrl);
+                changed = true;
+            }
+            if (token.length() > 0) {
+                if (!token.equals(ark.optString("token", ""))) {
+                    ark.put("token", token);
+                    changed = true;
+                }
+            } else if (!ark.has("token")) {
+                ark.put("token", "");
+                changed = true;
+            }
+            if (!ark.has("enabled")) {
+                ark.put("enabled", true);
+                changed = true;
+            }
+            if (!ark.has("debounce_ms")) {
+                ark.put("debounce_ms", 3000);
+                changed = true;
+            }
+
+            res.put("token_set", token.length() > 0);
+            res.put("token_len", token.length());
+            res.put("changed", changed);
+            res.put("ok", true);
+            if (!changed) {
+                return res;
+            }
+
+            if (f.isFile()) {
+                File bak = new File(parent, f.getName() + ".bak");
+                java.nio.file.Files.copy(f.toPath(), bak.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            File tmp = new File(parent, f.getName() + ".tmp");
+            writeText(tmp, cfg.toString(2));
+            boolean written = tmp.renameTo(f);
+            if (!written) {
+                writeText(f, cfg.toString(2));
+                tmp.delete();
+            }
+            if (!f.isFile()) {
+                res.put("ok", false);
+                res.put("error", "写入 config.json 失败：" + f.getAbsolutePath());
+                return res;
+            }
+            android.util.Log.i("botagent", "FW nonebot ai 配置已写入 " + f);
+            return res;
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "FW nonebot ai 配置异常 " + t);
+            try {
+                res.put("ok", false);
+                res.put("error", "NoneBot AI 配置异常：" + t);
+            } catch (Throwable ignored) {
+            }
+            return res;
+        }
+    }
+
+    /**
      * 给 Koishi 的 arkstar-ai 插件写配置：data/arkstar.json 的 plugins.extra。
      * 只补/修正 package=arkstar-ai 的 host/token，保留其它键与其它 extra 项。
      * Koishi 运行中拒绝写；备份 .bak + tmp/rename 原子写。
@@ -1806,6 +1913,14 @@ public final class Frameworks {
                 JSONObject ai = ensureKoishiAiPlugin(ctx);
                 if (!ai.optBoolean("ok", false)) {
                     android.util.Log.i("botagent", "FW koishi ai 配置失败 "
+                            + ai.optString("error", ""));
+                }
+            }
+            // NoneBot2 的 ai_chat 插件配置随启动刷新；失败不阻塞本体
+            if ("nonebot2".equals(id)) {
+                JSONObject ai = ensureNoneBotAiConfig(ctx);
+                if (!ai.optBoolean("ok", false)) {
+                    android.util.Log.i("botagent", "FW nonebot ai 配置失败 "
                             + ai.optString("error", ""));
                 }
             }
