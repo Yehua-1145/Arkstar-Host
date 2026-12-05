@@ -33,6 +33,7 @@ import subprocess
 import urllib.parse
 
 import agent
+import shared_files as _sf
 
 
 DEFAULT_PERSONA = """你叫「蓝色大肥鱼」，是主人的私人 AI 助手，说话像朋友。
@@ -92,6 +93,12 @@ def _persona_limit_chars(model):
 
 VERSION = "1.1.1"
 APP_DIR = _HOME_ROOT + "/aibot"
+# 共享文件夹（files/Shared）：跟着 webui 的 APP_DIR 走，保证 BOTAGENT_HOME_ROOT
+# 被覆盖时共享目录也跟着走；shared_files.py 里失败一律结构化返回
+try:
+    _SHARED_ROOT = _sf.init(APP_DIR)
+except Exception as _e:
+    _SHARED_ROOT = ""
 
 
 def _port_hex(port):
@@ -2105,6 +2112,83 @@ def _console_action(action):
     return False, "未知操作", {}
 
 
+# ---------------- 共享文件夹（files/Shared）宿主侧：配置 / 包装 ----------------
+def _files_limits():
+    """返回 (总配额 bytes, 单文件上限 bytes)；config.json 可覆盖。
+    配置项：files_quota_bytes / files_max_file_bytes（也认环境变量）。"""
+    q = _sf.DEFAULT_QUOTA_BYTES
+    m = _sf.MAX_FILE_BYTES
+    try:
+        v = os.environ.get("BOTAGENT_FILES_QUOTA_BYTES")
+        if v:
+            q = max(1 << 20, int(v))
+        v = os.environ.get("BOTAGENT_FILES_MAX_FILE_BYTES")
+        if v:
+            m = max(1 << 10, int(v))
+    except Exception:
+        pass
+    try:
+        cfg = _cfg_read()
+        v = cfg.get("files_quota_bytes")
+        if v:
+            q = max(1 << 20, int(v))
+        v = cfg.get("files_max_file_bytes")
+        if v:
+            m = max(1 << 10, int(v))
+    except Exception:
+        pass
+    return q, m
+
+
+def _files_list(sub=""):
+    """GET /api/files/list 的返回值：列表 + 配额。"""
+    try:
+        q, _m = _files_limits()
+        out = _sf.list_files(sub=sub)
+        if out.get("ok"):
+            out["quota"] = _sf.quota(q)
+        return out
+    except Exception as e:
+        return {"ok": False, "code": "io_error",
+                "error": "共享目录不可用: %s" % str(e)[:200]}
+
+
+def _files_upload(name, data_b64, sub=""):
+    """POST /api/files/upload 的包装：base64 解码 + 配额检查 + 落盘。"""
+    import base64
+    if not isinstance(data_b64, str):
+        return {"ok": False, "code": "bad_data", "error": "缺少 data_b64"}
+    s = data_b64.strip()
+    if not s:
+        # 空文件：b64encode(b"") == ""，属于合法输入
+        raw = b""
+    else:
+        # 兼容 data:image/png;base64,xxxx 这种写法
+        if s[:200].lower().startswith("data:") and "," in s[:200]:
+            s = s.split(",", 1)[1].strip()
+        try:
+            raw = base64.b64decode(s, validate=True)
+        except Exception:
+            try:
+                raw = base64.b64decode("".join(s.split()), validate=False)
+            except Exception:
+                return {"ok": False, "code": "bad_base64",
+                        "error": "data_b64 不是合法 base64"}
+    try:
+        q, m = _files_limits()
+        return _sf.save_upload(name, raw, sub=sub, quota_bytes=q,
+                               max_file_bytes=m)
+    except Exception as e:
+        return {"ok": False, "code": "io_error", "error": str(e)[:200]}
+
+
+def _files_raw_status(code):
+    """raw 下载失败时用哪个 HTTP 状态码（失败体仍是结构化 JSON）。"""
+    return {"not_found": 404, "not_a_file": 404, "is_dir": 400,
+            "bad_path": 400, "outside_root": 403, "forbidden": 403,
+            "too_large": 413, "io_error": 500}.get(str(code or ""), 400)
+
+
 class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     """单线程服务器会让一个长请求把 ping/控制按钮全堵死，这里改成多线程。"""
     daemon_threads = True
@@ -2138,6 +2222,46 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def _json_status(self, obj, status=200):
+        """带指定 HTTP 状态码的 JSON 响应（结构化错误用）。"""
+        import json as _j
+        data = _j.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(int(status))
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _read_json(self, limit=1024 * 1024):
+        """读 JSON 请求体；读不到/超限/坏 JSON 都返回 {}（不抛异常）。"""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except Exception:
+            n = 0
+        if n <= 0 or n > limit:
+            return {}
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8", "replace") or "{}")
+            return body if isinstance(body, dict) else {}
+        except Exception:
+            return {}
+
+    def _file_download(self, data, mime, filename):
+        """原始字节下载：Content-Type 按 mime，附件名 UTF-8 编码。"""
+        fname = urllib.parse.quote(str(filename or "file"), safe="")
+        self.send_response(200)
+        self.send_header("Content-Type", mime or "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Disposition",
+                         "attachment; filename*=UTF-8''%s" % fname)
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except Exception:
+            pass
 
     def _is_local(self):
         try:
@@ -2351,8 +2475,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # 系统通道（通知收 + 无障碍发）状态
             try:
                 with open(_HOME_ROOT + "/aibot/qq_sys_status.json",
-                          "r", encoding="utf-8") as _sf:
-                    _ss = _json.load(_sf)
+                          "r", encoding="utf-8") as _fh:
+                    _ss = _json.load(_fh)
                 out["sys"] = {
                     "enabled": bool(_ss.get("enabled")),
                     "recv": int(_ss.get("recv_count") or 0),
@@ -2568,6 +2692,62 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(big)))
             self.end_headers()
             self.wfile.write(big)
+            return
+
+        # ---------- 共享文件夹（files/Shared）：浏览 / 下载 / 配额 ----------
+        if path == "/api/files/list":
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                _fq = urllib.parse.parse_qs(
+                    urllib.parse.urlparse(self.path).query, keep_blank_values=True)
+                sub = str((_fq.get("sub") or [""])[0] or "")
+                self._json(_files_list(sub))
+            except Exception as e:
+                self._json({"ok": False, "code": "io_error",
+                            "error": str(e)[:200], "files": [], "dirs": []})
+            return
+
+        if path == "/api/files/quota":
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                _q, _m = _files_limits()
+                out = _sf.quota(_q)
+                out["ok"] = True
+                out["max_file_bytes"] = _m
+                self._json(out)
+            except Exception as e:
+                self._json({"ok": False, "code": "io_error",
+                            "error": str(e)[:200]})
+            return
+
+        if path == "/api/files/raw":
+            # 原始字节下载：GET /api/files/raw?path=<相对路径>&token=...
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                _fq = urllib.parse.parse_qs(
+                    urllib.parse.urlparse(self.path).query, keep_blank_values=True)
+                rel = str((_fq.get("path") or [""])[0] or "")
+                out = _sf.read_file(rel)
+                if isinstance(out, tuple) and len(out) == 2:
+                    data, mime = out
+                    self._file_download(data, mime, os.path.basename(rel))
+                else:
+                    err = out if isinstance(out, dict) else {"ok": False,
+                                                            "code": "io_error",
+                                                            "error": "读取失败"}
+                    self._json_status(err, _files_raw_status(err.get("code")))
+            except Exception as e:
+                self._json_status({"ok": False, "code": "io_error",
+                                   "error": str(e)[:200]}, 500)
             return
 
         if path == "/api/version":
@@ -3483,6 +3663,75 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     source=str(body.get("source") or "webui")))
             except Exception as e:
                 self._json({"ok": False, "error": str(e)[:200]})
+            return
+
+        # ---------- 共享文件夹（files/Shared）：上传 / 删除 / 清空 ----------
+        if path == "/api/files/upload":
+            if not self._guard_dangerous():
+                return
+            try:
+                _n = int(self.headers.get("Content-Length") or 0)
+            except Exception:
+                _n = 0
+            # base64 后体积约 ×4/3；单文件上限 50MB → 请求体上限放宽到 72MB
+            _hard = 72 * 1024 * 1024
+            if _n <= 0:
+                self._json({"ok": False, "code": "bad_request",
+                            "error": "请求体为空（需要 JSON: name/data_b64/sub）"})
+                return
+            if _n > _hard:
+                self.close_connection = True
+                self._json_status({"ok": False, "code": "too_large",
+                                   "error": "请求体太大（上限 %d 字节）" % _hard}, 413)
+                return
+            try:
+                _raw = self.rfile.read(_n)
+            except Exception as e:
+                self._json({"ok": False, "code": "bad_request",
+                            "error": "读取请求体失败: %s" % str(e)[:120]})
+                return
+            try:
+                _body = json.loads(_raw.decode("utf-8", "replace") or "{}")
+            except Exception:
+                _body = None
+            if not isinstance(_body, dict):
+                self._json({"ok": False, "code": "bad_json",
+                            "error": "请求体必须是 JSON 对象"})
+                return
+            out = _files_upload(_body.get("name"), _body.get("data_b64"),
+                                _body.get("sub") or "")
+            self._json(out)
+            return
+
+        if path == "/api/files/delete":
+            if not self._guard_dangerous():
+                return
+            try:
+                _fq = urllib.parse.parse_qs(
+                    urllib.parse.urlparse(self.path).query, keep_blank_values=True)
+                _rel = str((_fq.get("path") or [""])[0] or "")
+                _body = self._read_json()
+                if not _rel:
+                    _rel = str(_body.get("path") or _body.get("rel_path") or "")
+                if not _rel:
+                    self._json({"ok": False, "code": "bad_path",
+                                "error": "缺少 path"})
+                    return
+                self._json(_sf.delete(_rel))
+            except Exception as e:
+                self._json({"ok": False, "code": "io_error",
+                            "error": str(e)[:200]})
+            return
+
+        if path == "/api/files/clear":
+            # 手动清空共享目录（不动目录本身）：不做自动清理，给个按钮
+            if not self._guard_dangerous():
+                return
+            try:
+                self._json(_sf.clear_all())
+            except Exception as e:
+                self._json({"ok": False, "code": "io_error",
+                            "error": str(e)[:200]})
             return
 
         n = int(self.headers.get("Content-Length", "0") or 0)

@@ -519,7 +519,7 @@ public class RuntimeManager implements Runnable {
     /** 把 assets/aibot/ 下的程序复制到 files/aibot（写死文件名，getAssets().list 不可靠）。 */
     private static final String[] AIBOT_FILES = {
             "agent.py", "config.py", "console.py", "prefetch.py", "prefetch.bin",
-            "qq_bot.py", "webui.py", "qq_system.py", "a11y_backend.py", "skills.py", "capability.py"
+            "qq_bot.py", "webui.py", "qq_system.py", "a11y_backend.py", "skills.py", "capability.py", "shared_files.py", "alerts.py", "qq_system_ai.py"
     };
     private static final String[] AIBOT_ASSETS = {"bili_avatar.png", "welcome.gif"};
     /** 内置技能定义：assets/aibot/skills/ -> files/aibot/skills/（skills.py 里另有兜底副本） */

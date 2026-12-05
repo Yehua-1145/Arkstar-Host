@@ -391,6 +391,26 @@ public class Container {
         }
         cmd.add("-b");
         cmd.add(shm.getAbsolutePath() + ":/dev/shm");
+
+        // 共享目录：<filesDir>/Shared -> 容器内 /opt/_shared/user
+        // 目录不存在就建；建不出来/目标目录异常时跳过这条 bind，绝不让整个容器起不来。
+        try {
+            java.io.File shared = new java.io.File(ctx.getFilesDir(), "Shared");
+            if (!shared.isDirectory()) {
+                shared.mkdirs();
+            }
+            java.io.File sharedGuest = new java.io.File(dir(), "opt/_shared/user");
+            sharedGuest.mkdirs();
+            if (shared.isDirectory() && sharedGuest.isDirectory()) {
+                cmd.add("-b");
+                cmd.add(shared.getAbsolutePath() + ":/opt/_shared/user");
+            } else {
+                android.util.Log.i("botagent", "shared bind skipped: shared="
+                        + shared.isDirectory() + " guest=" + sharedGuest.isDirectory());
+            }
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "shared bind failed: " + t);
+        }
         return cmd;
     }
 
@@ -398,7 +418,12 @@ public class Container {
         File rt = new File(ctx.getFilesDir(), "rt");
         String prefix = rt.getAbsolutePath() + "/usr";
         pb.environment().put("PROOT_TMP_DIR", ctx.getCacheDir().getAbsolutePath());
-        pb.environment().put("PROOT_NO_SECCOMP", "1");
+        // 实验开关：perf.proot_no_seccomp=true 才设置；默认不设，保留系统 seccomp 行为
+        if (Extension.perfProotNoSeccomp(ctx)) {
+            pb.environment().put("PROOT_NO_SECCOMP", "1");
+        } else {
+            pb.environment().remove("PROOT_NO_SECCOMP");
+        }
         pb.environment().put("PROOT_LOADER", prefix + "/libexec/proot/loader");
         pb.environment().put("LD_LIBRARY_PATH",
                 ctx.getApplicationInfo().nativeLibraryDir

@@ -193,6 +193,10 @@ def check_sync(fix=False):
     print("\n[F] 源码 → buildtest 同步")
     pairs = [
         (os.path.join(SRC, "aibot"), os.path.join(BUILD, "aibot_assets"), [".py"]),
+        # 技能定义（JSON）也要进 assets/aibot/skills；skills.py 里有同样的内置兜底，
+        # 但磁盘版才是可编辑/可替换的那份。
+        (os.path.join(SRC, "aibot", "skills"),
+         os.path.join(BUILD, "aibot_assets", "skills"), [".json"]),
         (os.path.join(SRC, "apk_src_v2", "assets"), os.path.join(BUILD, "assets"),
          [".html", ".json"]),
         (os.path.join(SRC, "apk_src_v2", "src"), os.path.join(BUILD, "src"), [".java"]),
@@ -231,6 +235,31 @@ def check_sync(fix=False):
 
 
 # ---------------------------------------------------------------- G. 版本
+def check_aibot_manifest():
+    """检查 源码/aibot/*.py 是否都列进 RuntimeManager 的 AIBOT_FILES（漏了就会像 shared_files 那样装不上）。"""
+    rm = os.path.join(SRC, "apk_src_v2", "src", "com", "botagent", "RuntimeManager.java")
+    aibot = os.path.join(SRC, "aibot")
+    if not (os.path.isfile(rm) and os.path.isdir(aibot)):
+        return
+    txt = io.open(rm, encoding="utf-8", errors="replace").read()
+    m = re.search(r"AIBOT_FILES\s*=\s*\{(.*?)\};", txt, re.S)
+    if not m:
+        warn("无法解析 RuntimeManager.AIBOT_FILES，跳过 aibot 清单检查")
+        return
+    listed = set(re.findall(r'"([^"]+\.py)"', m.group(1)))
+    # prefetch.bin 之类非 .py 不在此检查范围
+    UNUSED = {"extdeb.py", "v3_bridge.py"}  # 历史遗留，未被引用，不打进 APK
+    missing = sorted(
+        f for f in os.listdir(aibot)
+        if f.endswith(".py") and os.path.isfile(os.path.join(aibot, f))
+        and f not in listed and f not in UNUSED
+    )
+    if missing:
+        fail("aibot/*.py 未列进 RuntimeManager.AIBOT_FILES（APK 会缺文件）: " + ", ".join(missing))
+    else:
+        ok("aibot/*.py 均已列入 RuntimeManager.AIBOT_FILES（%d 个）" % len(listed))
+
+
 def check_version():
     print("\n[G] 版本一致性")
     try:
@@ -270,6 +299,7 @@ def main():
     check_java()
     check_secrets()
     check_assets()
+    check_aibot_manifest()
     check_sync(args.fix)
     check_version()
 
