@@ -1211,10 +1211,12 @@ function headFields(q){
   var online = !!(q && q.online === true);
   var bot = !!(q && (q.bot === 1 || q.bot === true));
   if (!proot) return {text:"协议端未启动", cls:"off", online:false};
+  if (!CMODE_READY) return {text:"状态读取中…", cls:"warn", online:false};
   if (CMODE === "framework"){
     var run = cModeRunningNames();
     if (run.length){
-      return {text:"框架在线：" + run.join(" / "), cls:"on", online:true};
+      return {text:"框架在线：" + (run.length === 1 ? run[0] : run[0] + " 等 " + run.length + " 个"),
+              cls:"on", online:true};
     }
     return {text:"框架接管中（无框架运行）", cls:"warn", online:false};
   }
@@ -1317,10 +1319,27 @@ function kickAll(){
   }
 }
 
+var FW_HEAD_TIMER = null;
+function fwTopTick(){
+  if (document.hidden) return;
+  try { cModeLoad(); } catch (e) {}
+  try { fwLoad(); } catch (e) {}
+  try { headKick(); } catch (e) {}
+}
+function fwTopStart(){
+  if (document.hidden) return;
+  if (FW_HEAD_TIMER) return;
+  FW_HEAD_TIMER = setInterval(fwTopTick, 10000);
+}
+function fwTopStop(){
+  if (FW_HEAD_TIMER){ clearInterval(FW_HEAD_TIMER); FW_HEAD_TIMER = null; }
+}
+
 function pagePause(){
   headStop();
   statusStop();
   fwStop();
+  fwTopStop();
   perfStop();
   logStop();
 }
@@ -1328,6 +1347,8 @@ function pagePause(){
 function pageResume(){
   if (document.hidden) return;
   headRefreshNow();
+  fwTopStart();
+  fwTopTick();
   if (view === "status"){
     statusStart();
     try { fwEnter(); } catch (e) {}
@@ -2065,6 +2086,8 @@ bindIf("addMask", "click", function (e) {
 
 /* ---------------- 机器人接管模式 ---------------- */
 var CMODE = "builtin";
+var CMODE_READY = false;
+var CMODE_LOADING = false;
 function cModeNormalize(mode){
   var s = String(mode || "").toLowerCase();
   return s === "builtin" ? "builtin" : "framework";
@@ -2076,7 +2099,7 @@ function cModeRunningNames(){
     for (var i = 0; i < FW_LIST.length; i++){
       var it = FW_LIST[i] || {};
       var id = String(it.id || "");
-      var st = String((FW_ST[id] && FW_ST[id].status) || it.status || "");
+      var st = String(it.status || it.state || "").toLowerCase();
       if (id && st === "running") out.push(String(it.name || id));
     }
   }catch(e){}
@@ -2090,7 +2113,7 @@ function cModeHasAstrbot(){
       if (it.installed === false) continue;
       var id = String(it.id || "").toLowerCase();
       var name = String(it.name || "").toLowerCase();
-      var st = String((FW_ST[it.id] && FW_ST[it.id].status) || it.status || "");
+      var st = String(it.status || it.state || "").toLowerCase();
       if (st === "running" && (id === "astrbot" || name.indexOf("astrbot") >= 0)) return true;
     }
   }catch(e){}
@@ -2123,6 +2146,7 @@ function cModeStatusPaint(){
 }
 function cModePaint(mode){
   CMODE = cModeNormalize(mode);
+  CMODE_READY = true;
   var el = $("c-mode");
   if (el) el.textContent = (CMODE === "framework")
     ? "当前：框架接管（内置机器人已停）"
@@ -2130,13 +2154,18 @@ function cModePaint(mode){
   cModeStatusPaint();
 }
 async function cModeLoad(){
+  if (CMODE_LOADING) return;
+  CMODE_LOADING = true;
   try{
     var s = await api("/api/settings");
     cModePaint((s && s.bot_mode) || "builtin");
     try { headKick(); } catch (e) {}
   }catch(e){
-    if ($("c-mode")) $("c-mode").textContent = "读取模式失败";
+    if (!CMODE_READY && $("c-mode")) $("c-mode").textContent = "状态读取中…（稍后重试）";
     cModeStatusPaint();
+    try { headKick(); } catch (e) {}
+  }finally{
+    CMODE_LOADING = false;
   }
 }
 async function cModeSet(mode){
@@ -5806,15 +5835,19 @@ function fwPaint(){
   box.innerHTML = h;
   updateStopFwBtn();
   fwPluginPaint();
+  try { headKick(); } catch (e) {}
 }
 
 /* 列表 + 运行中/已展开的框架的状态（frameworksList 后对它们调 frameworkStatus） */
 function fwLoad(){
-  /* 配置表单展开时不重绘，避免把用户正在输入的内容刷掉 */
-  if (fwAnyCfgOpen()) return;
+  /* 配置表单展开时不重绘，避免把用户正在输入的内容刷掉；
+     但仍更新 FW_LIST，保证顶栏与卡片使用同一份最新状态。 */
+  var keepForm = fwAnyCfgOpen();
   var arr = fwJson(call("frameworksList"));
   if (!arr || Object.prototype.toString.call(arr) !== "[object Array]"){
-    FW_LIST = null; FW_ST = {}; fwPaint(); return;
+    FW_LIST = null; FW_ST = {};
+    if (!keepForm) fwPaint(); else { try { cModeStatusPaint(); } catch (e) {} }
+    return;
   }
   FW_LIST = arr;
   for (var i = 0; i < arr.length; i++){
@@ -5826,7 +5859,8 @@ function fwLoad(){
       if (st && typeof st === "object") FW_ST[id] = st;
     }
   }
-  fwPaint();
+  if (!keepForm) fwPaint();
+  else { try { cModeStatusPaint(); } catch (e) {} }
 }
 
 function fwDetail(id){
@@ -6252,6 +6286,9 @@ mergeWhiteCard();
 layoutControl();
 try { fwLoad(); } catch (e) {}
 try { cModeLoad(); } catch (e) {}
+try { fwTopStart(); } catch (e) {}
+setTimeout(function(){ try { cModeLoad(); } catch (e) {} }, 3000);
+setTimeout(function(){ try { cModeLoad(); } catch (e) {} }, 8000);
 (function(){
   var bar = $("jumpbar");
   if (bar){

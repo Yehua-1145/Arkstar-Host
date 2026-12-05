@@ -89,10 +89,11 @@ public final class Frameworks {
         return id != null && id.matches("[a-z0-9_-]{1,64}");
     }
 
-    /** 进程存活校验：优先 state.pid，其次容器内 /tmp/.fw_<id>.pid（启动线程写回前也可能命中）。 */
+    /** 进程存活校验：PID 必须存在，且 cmdline/cwd 带框架特征；否则退化为端口监听。 */
     static long livePid(Context ctx, String id, JSONObject st) {
         long pid = st == null ? 0 : st.optLong("pid", 0);
-        if (pid > 0 && alive(pid)) {
+        if (pid > 0 && alive(pid)
+                && (processMatches(ctx, pid, id) || frameworkPortListening(ctx, id, st))) {
             return pid;
         }
         try {
@@ -101,7 +102,9 @@ public final class Frameworks {
                 String s = readText(pf).trim();
                 if (s.matches("\\d{1,10}")) {
                     long p = Long.parseLong(s);
-                    if (p > 0 && alive(p)) {
+                    if (p > 0 && alive(p)
+                            && (processMatches(ctx, p, id)
+                                || frameworkPortListening(ctx, id, st))) {
                         return p;
                     }
                 }
@@ -109,6 +112,87 @@ public final class Frameworks {
         } catch (Throwable ignored) {
         }
         return 0;
+    }
+
+    /** /proc/<pid>/cmdline 或 cwd 是否带 /opt/<id>、启动脚本、run.cmd 脚本名。 */
+    static boolean processMatches(Context ctx, long pid, String id) {
+        try {
+            String cmd = readText(new File("/proc/" + pid + "/cmdline"))
+                    .replace('\0', ' ');
+            String tag = "/opt/" + id;
+            if (cmd.contains(tag) || cmd.contains("fw_" + id + ".sh")) {
+                return true;
+            }
+            try {
+                java.nio.file.Path cwd = java.nio.file.Files.readSymbolicLink(
+                        java.nio.file.Paths.get("/proc/" + pid + "/cwd"));
+                String c = cwd.toString();
+                if (c.contains(tag) || c.endsWith("/" + id)) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+            String script = runScriptName(ctx, id);
+            return script.length() >= 3 && cmd.contains(script);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** manifest run.cmd 的最后一个参数（main.py/index.js/start.sh），用作进程特征。 */
+    static String runScriptName(Context ctx, String id) {
+        try {
+            JSONObject mf = readJson(manifestFile(ctx, id));
+            JSONObject run = mf == null ? null : mf.optJSONObject("run");
+            String c = run == null ? "" : run.optString("cmd", "").trim();
+            if (c.length() == 0) {
+                return "";
+            }
+            String[] parts = c.split("\\s+");
+            String s = parts[parts.length - 1].replace("\"", "").replace("'", "");
+            if (s.indexOf('/') >= 0) {
+                s = s.substring(s.lastIndexOf('/') + 1);
+            }
+            return s;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** state.port 或 manifest 第一个端口是否在 127.0.0.1 监听。 */
+    static boolean frameworkPortListening(Context ctx, String id, JSONObject st) {
+        int port = st == null ? 0 : st.optInt("port", 0);
+        if (port <= 0) {
+            try {
+                JSONObject mf = readJson(manifestFile(ctx, id));
+                JSONArray ports = mf == null ? null : mf.optJSONArray("ports");
+                if (ports != null && ports.length() > 0) {
+                    JSONObject p = ports.optJSONObject(0);
+                    if (p != null) {
+                        port = p.optInt("default", 0);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (port <= 0 || port > 65535) {
+            return false;
+        }
+        java.net.Socket s = null;
+        try {
+            s = new java.net.Socket();
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", port), 200);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            try {
+                if (s != null) {
+                    s.close();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     /** 刚启动 15 秒内允许 pid 尚未写回，避免误杀启动中的框架。 */
@@ -172,6 +256,7 @@ public final class Frameworks {
                 return out;
             }
             Arrays.sort(names);
+            HashSet<String> seen = new HashSet<String>();
             for (String id : names) {
                 try {
                     if (!safeId(id)) {
@@ -181,6 +266,15 @@ public final class Frameworks {
                     if (mf == null) {
                         continue;
                     }
+                    String listId = mf.optString("id", id).trim();
+                    if (listId.length() == 0) {
+                        listId = id;
+                    }
+                    if (seen.contains(listId) || seen.contains(id)) {
+                        continue;
+                    }
+                    seen.add(listId);
+                    seen.add(id);
                     JSONObject st = readState(ctx, id);
                     String status = normalizeStatus(st);
                     long pid = st.optLong("pid", 0);
@@ -188,6 +282,12 @@ public final class Frameworks {
                         long live = livePid(ctx, id, st);
                         if (live <= 0 && (pid > 0 || !startingGrace(st))) {
                             status = "stopped";
+                            st.put("status", "stopped");
+                            st.put("pid", 0);
+                            st.put("startedAt", 0);
+                            st.put("lastError", pid > 0
+                                    ? "进程已退出（pid " + pid + "）" : "进程未启动");
+                            writeState(ctx, id, st);
                         }
                     }
                     JSONObject o = new JSONObject();
