@@ -328,6 +328,7 @@
   background:rgba(42,212,198,.08);color:var(--cyan);border-radius:9px;
   padding:7px 0;font-size:12px;-webkit-appearance:none;appearance:none}
 .mpresets button:active{background:rgba(42,212,198,.18)}
+.modebtn.on{border-color:var(--cyan);background:rgba(42,212,198,.16);color:var(--cyan)}
 .skrow{border:1px solid var(--line);border-radius:12px;background:var(--card2);
   padding:10px 12px;margin-top:8px}
 .sktop{display:flex;align-items:center;gap:8px;cursor:pointer;
@@ -491,11 +492,13 @@
 
       <div class="card" data-jump="mode">
         <h3>接管</h3>
-        <div class="hint" style="margin-top:0">同一个 QQ 只能有一个机器人在回消息，否则会双回复。</div>
+        <div class="hint" style="margin-top:0">同一个 QQ 只能有一个机器人在回消息。选『框架接管』后内置机器人会停掉，由当前运行的框架处理消息。</div>
         <div id="c-mode" class="hint" style="margin-top:6px">读取中…</div>
-        <div style="display:flex;gap:8px;margin-top:10px">
-          <button class="ghost" id="c-mode-builtin" style="flex:1">内置机器人</button>
-          <button class="ghost" id="c-mode-astrbot" style="flex:1">AstrBot</button>
+        <div id="c-mode-run" class="hint" style="margin-top:6px"></div>
+        <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+          <button class="ghost modebtn" id="c-mode-builtin" style="flex:1;min-width:96px;margin-top:0">内置机器人</button>
+          <button class="ghost modebtn" id="c-mode-framework" style="flex:1;min-width:96px;margin-top:0">框架接管</button>
+          <button class="ghost modebtn" id="c-mode-astrbot" style="flex:1;min-width:96px;margin-top:0;display:none">AstrBot 接管</button>
         </div>
         <div class="hint" id="c-mode-msg" style="margin-top:8px"></div>
       </div>
@@ -1208,6 +1211,13 @@ function headFields(q){
   var online = !!(q && q.online === true);
   var bot = !!(q && (q.bot === 1 || q.bot === true));
   if (!proot) return {text:"协议端未启动", cls:"off", online:false};
+  if (CMODE === "framework"){
+    var run = cModeRunningNames();
+    if (run.length){
+      return {text:"框架在线：" + run.join(" / "), cls:"on", online:true};
+    }
+    return {text:"框架接管中（无框架运行）", cls:"warn", online:false};
+  }
   if (online){
     var t = "QQ 在线" + (q.uin ? " " + q.uin : "");
     if (!bot) t += " · 机器人未连";
@@ -1325,6 +1335,7 @@ function pageResume(){
     try { pluginEnter(); } catch (e) {}
     try { capEnter(); } catch (e) {}
     try { fileEnter(); } catch (e) {}
+    try { cModeLoad(); } catch (e) {}
     perfStart();
     logStart();
     loadTasks();
@@ -2053,36 +2064,114 @@ bindIf("addMask", "click", function (e) {
 /* ---------------- 控制页快捷操作 ---------------- */
 
 /* ---------------- 机器人接管模式 ---------------- */
-function cModePaint(mode){
-  var el = $("c-mode");
+var CMODE = "builtin";
+function cModeNormalize(mode){
+  var s = String(mode || "").toLowerCase();
+  return s === "builtin" ? "builtin" : "framework";
+}
+function cModeRunningNames(){
+  var out = [];
+  try{
+    if (!FW_LIST) return out;
+    for (var i = 0; i < FW_LIST.length; i++){
+      var it = FW_LIST[i] || {};
+      var id = String(it.id || "");
+      var st = String((FW_ST[id] && FW_ST[id].status) || it.status || "");
+      if (id && st === "running") out.push(String(it.name || id));
+    }
+  }catch(e){}
+  return out;
+}
+function cModeHasAstrbot(){
+  try{
+    if (!FW_LIST) return false;
+    for (var i = 0; i < FW_LIST.length; i++){
+      var it = FW_LIST[i] || {};
+      if (it.installed === false) continue;
+      var id = String(it.id || "").toLowerCase();
+      var name = String(it.name || "").toLowerCase();
+      var st = String((FW_ST[it.id] && FW_ST[it.id].status) || it.status || "");
+      if (st === "running" && (id === "astrbot" || name.indexOf("astrbot") >= 0)) return true;
+    }
+  }catch(e){}
+  return false;
+}
+function cModeStatusPaint(){
+  var el = $("c-mode-run");
   if (!el) return;
-  el.textContent = (mode === "astrbot")
-    ? "当前：AstrBot 接管（内置机器人已停）"
+  var run = cModeRunningNames();
+  el.style.color = "";
+  if (run.length){
+    if (CMODE === "framework"){
+      el.textContent = "已接管：" + run.join(" / ");
+      el.style.color = "var(--green)";
+    } else {
+      el.textContent = "当前运行框架：" + run.join(" / ");
+    }
+  } else {
+    el.textContent = "当前没有框架在运行";
+    if (CMODE === "framework"){
+      el.textContent += "；机器人不会回消息，请先启动一个框架";
+      el.style.color = "var(--amber)";
+    }
+  }
+  var ab = $("c-mode-astrbot");
+  if (ab) ab.style.display = cModeHasAstrbot() ? "" : "none";
+  var b = $("c-mode-builtin"), f = $("c-mode-framework");
+  if (b) b.classList.toggle("on", CMODE === "builtin");
+  if (f) f.classList.toggle("on", CMODE === "framework");
+}
+function cModePaint(mode){
+  CMODE = cModeNormalize(mode);
+  var el = $("c-mode");
+  if (el) el.textContent = (CMODE === "framework")
+    ? "当前：框架接管（内置机器人已停）"
     : "当前：内置机器人接管";
+  cModeStatusPaint();
 }
 async function cModeLoad(){
   try{
     var s = await api("/api/settings");
     cModePaint((s && s.bot_mode) || "builtin");
+    try { headKick(); } catch (e) {}
   }catch(e){
     if ($("c-mode")) $("c-mode").textContent = "读取模式失败";
+    cModeStatusPaint();
   }
 }
 async function cModeSet(mode){
   var msg = $("c-mode-msg");
-  if (msg) msg.textContent = "切换中…";
+  if (msg){ msg.textContent = "切换中…"; msg.style.color = ""; }
+  var target = mode;
   try{
     await api("/api/settings", {method:"POST", headers:{"Content-Type":"application/json"},
-                                body: JSON.stringify({bot_mode: mode})});
-    cModePaint(mode);
-    if (msg) msg.textContent = (mode === "astrbot")
-      ? "已切到 AstrBot：内置机器人已停止；请确认 AstrBot 已配好 QQ 接入并已启动"
-      : "已切回内置机器人：几秒内会自动重新连接";
+                                body: JSON.stringify({bot_mode: target})});
+    cModePaint(target);
+    try { headKick(); } catch (e) {}
+    var run = cModeRunningNames();
+    if (msg){
+      if (target === "builtin"){
+        msg.textContent = "已切回内置机器人：几秒内会自动重新连接";
+      } else if (CMODE === "framework" && !run.length){
+        msg.textContent = "已切到框架接管，但没有框架在运行；机器人不会回消息，请先启动一个框架";
+        msg.style.color = "var(--amber)";
+      } else if (target === "astrbot"){
+        msg.textContent = "已切到 AstrBot 接管" + (run.length ? "：" + run.join(" / ") : "");
+      } else {
+        msg.textContent = "已切到框架接管" + (run.length ? "：" + run.join(" / ") : "");
+      }
+    }
+    if (target !== "builtin" && CMODE === "framework" && !run.length){
+      toast("没有框架在运行，机器人不会回消息；请先启动一个框架");
+    } else {
+      toast(target === "builtin" ? "已切回内置机器人" : "已切换接管方式");
+    }
   }catch(e){
-    if (msg) msg.textContent = "切换失败：" + e.message;
+    if (msg){ msg.textContent = "切换失败：" + e.message; msg.style.color = "var(--red)"; }
   }
 }
 bindIf("c-mode-builtin", "click", function(){ cModeSet("builtin"); });
+bindIf("c-mode-framework", "click", function(){ cModeSet("framework"); });
 bindIf("c-mode-astrbot", "click", function(){ cModeSet("astrbot"); });
 
 bindIf("c-qr", "click", function(){ try{ openQr(); }catch(e){ toast("扫码入口未就绪"); } });
@@ -5657,6 +5746,7 @@ function fwUp(sec){
 function fwPaint(){
   var box = $("fw-list");
   if (!box) return;
+  try { cModeStatusPaint(); } catch (e) {}
   if (!FW_LIST){
     box.innerHTML = '<div class="fwempty">读不到框架列表（桥方法不可用）</div>';
     return;
@@ -6160,6 +6250,8 @@ function layoutControl(){
 
 mergeWhiteCard();
 layoutControl();
+try { fwLoad(); } catch (e) {}
+try { cModeLoad(); } catch (e) {}
 (function(){
   var bar = $("jumpbar");
   if (bar){

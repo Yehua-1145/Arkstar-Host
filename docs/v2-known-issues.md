@@ -188,3 +188,18 @@ python -m py_compile（agent/prefetch/qq_system/qq_system_ai/webui）→ 通过
   v2 自己的启动脚本尚未在真机跑过。
 - A2 的 `/sdcard` 绑定需要重建容器（会丢登录态、要重新扫码），尚未执行。
 - B8 的无障碍 toggle 需要在真机确认 `settings get secure enabled_accessibility_services` 生效。
+
+## 协议端重启卡死（2026-12-05 实测）
+
+现象：
+  · 短时间内反复冷启动 App / 重启协议端后，NapCat webui（6099）能起来，
+    但 QQ 进程没有正常登录，3001 不监听，二维码不再生成
+  · 顶栏显示「协议端未启动 / 协议端未运行」，重启 App 无效
+原因（推测）：
+  · 容器内旧 Xvfb / QQ / NapCat 进程未彻底清理，新一轮启动被旧进程干扰
+规避：
+  · **重启手机后打开 App，等自动拉起协议端（约 1 分钟）即可恢复**
+待修（v1.2）：
+  · 重启协议端前彻底 pkill Xvfb/QQ/napcat-run，并等待端口释放
+  · 启动后做健康探测（6099 + QQ 进程），失败自动重试一次
+  · 控制台加「深度重启协议端」按钮（清理 + 重启 + 轮询状态）

@@ -814,8 +814,587 @@ public final class Frameworks {
 
     // ---------------------------------------------------------------- 启动
 
+    /**
+     * 给 NapCat 加一个反向连 AstrBot 的 OneBot v11 WebSocket 客户端：
+     *   ws://127.0.0.1:6199/ws
+     * 配置文件优先 onebot11.json / onebot11_&lt;uin&gt;.json，其次 napcat.json 里的
+     * onebot11/onebot 子对象；都没有时新建 onebot11.json（NapCat 社区格式）。
+     * 幂等；改前备份 .bak；改后重启协议端并等 3001 恢复（最多 120 秒）。
+     */
+    /**
+     * 把宿主模型写入 AstrBot 的 data/cmd_config.json：
+     * provider_sources[arkstar_host] + provider[arkstar_host_model] + provider_settings。
+     * 只在 AstrBot 停止时写；跟随时跳过；备份 .bak，tmp+rename 原子写。
+     */
+    public static JSONObject ensureAstrBotModel(Context ctx) {
+        JSONObject res = new JSONObject();
+        try {
+            res.put("ok", false);
+            res.put("changed", false);
+            res.put("file", "/opt/astrbot/data/cmd_config.json");
+            res.put("error", "");
+
+            JSONObject ast = readState(ctx, "astrbot");
+            String astStatus = normalizeStatus(ast);
+            long astPid = ast.optLong("pid", 0);
+            if ("running".equals(astStatus) && (astPid <= 0 || alive(astPid))) {
+                res.put("error", "AstrBot 正在运行，请先停止再修改模型配置");
+                return res;
+            }
+
+            File f = new File(dataDir(ctx, "astrbot"), "cmd_config.json");
+            File parent = f.getParentFile();
+            if (parent != null) {
+                parent.mkdirs();
+            }
+            JSONObject cfg;
+            if (f.isFile()) {
+                cfg = readJson(f);
+                if (cfg == null) {
+                    res.put("error", "cmd_config.json 不是合法 JSON");
+                    return res;
+                }
+            } else {
+                cfg = new JSONObject();
+            }
+
+            JSONObject ark = cfg.optJSONObject("arkstar");
+            if (ark != null && ark.has("follow_host_model")
+                    && !ark.optBoolean("follow_host_model", true)) {
+                res.put("ok", true);
+                res.put("skipped", true);
+                return res;
+            }
+
+            JSONObject host = readJson(new File(ctx.getFilesDir(), "aibot/config.json"));
+            String hostBase = host == null ? "" : strOf(host.opt("base_url")).trim();
+            String hostModel = host == null ? "" : strOf(host.opt("model")).trim();
+            String hostKey = host == null ? "" : strOf(host.opt("api_key")).trim();
+            if (hostBase.length() == 0 || hostModel.length() == 0) {
+                res.put("ok", true);
+                res.put("skipped", true);
+                res.put("error", "宿主未配置 model/base_url，跳过");
+                return res;
+            }
+            if (hostKey.length() == 0) {
+                hostKey = "sk-local";
+            }
+
+            String apiBase = hostBase.replaceAll("/+$", "");
+            if (apiBase.endsWith("/chat/completions")) {
+                apiBase = apiBase.substring(0,
+                        apiBase.length() - "/chat/completions".length());
+            }
+            apiBase = apiBase.replaceAll("/+$", "");
+            if (!apiBase.endsWith("/v1")) {
+                apiBase = apiBase + "/v1";
+            }
+
+            boolean changed = !f.isFile();
+
+            JSONArray sources = cfg.optJSONArray("provider_sources");
+            if (sources == null) {
+                sources = new JSONArray();
+                cfg.put("provider_sources", sources);
+                changed = true;
+            }
+            JSONObject src = new JSONObject();
+            src.put("id", "arkstar_host");
+            src.put("type", "openai_chat_completion");
+            src.put("provider_type", "chat_completion");
+            src.put("provider", "openai");
+            src.put("enable", true);
+            src.put("key", new JSONArray().put(hostKey));
+            src.put("api_base", apiBase);
+            src.put("timeout", 120);
+            src.put("proxy", "");
+            src.put("custom_headers", new JSONObject());
+            int si = -1;
+            for (int i = 0; i < sources.length(); i++) {
+                JSONObject s = sources.optJSONObject(i);
+                if (s != null && "arkstar_host".equals(s.optString("id", ""))) {
+                    si = i;
+                    break;
+                }
+            }
+            boolean srcSame = false;
+            if (si >= 0) {
+                JSONObject old = sources.optJSONObject(si);
+                JSONArray oldKey = old == null ? null : old.optJSONArray("key");
+                JSONObject oldH = old == null ? null : old.optJSONObject("custom_headers");
+                srcSame = old != null
+                        && "openai_chat_completion".equals(old.optString("type", ""))
+                        && "chat_completion".equals(old.optString("provider_type", ""))
+                        && "openai".equals(old.optString("provider", ""))
+                        && old.optBoolean("enable", false)
+                        && oldKey != null && oldKey.length() == 1
+                        && hostKey.equals(oldKey.optString(0, ""))
+                        && apiBase.equals(old.optString("api_base", ""))
+                        && old.optInt("timeout", 0) == 120
+                        && "".equals(old.optString("proxy", ""))
+                        && (oldH == null || oldH.length() == 0);
+            }
+            if (si < 0) {
+                sources.put(src);
+                changed = true;
+            } else if (!srcSame) {
+                sources.put(si, src);
+                changed = true;
+            }
+
+            JSONArray providers = cfg.optJSONArray("provider");
+            if (providers == null) {
+                providers = new JSONArray();
+                cfg.put("provider", providers);
+                changed = true;
+            }
+            JSONObject prov = new JSONObject();
+            prov.put("id", "arkstar_host_model");
+            prov.put("provider_source_id", "arkstar_host");
+            prov.put("model", hostModel);
+            prov.put("modalities", new JSONArray());
+            prov.put("custom_extra_body", new JSONObject());
+            prov.put("enable", true);
+            int pi = -1;
+            for (int i = 0; i < providers.length(); i++) {
+                JSONObject p = providers.optJSONObject(i);
+                if (p != null && "arkstar_host_model".equals(p.optString("id", ""))) {
+                    pi = i;
+                    break;
+                }
+            }
+            boolean provSame = false;
+            if (pi >= 0) {
+                JSONObject old = providers.optJSONObject(pi);
+                JSONArray oldM = old == null ? null : old.optJSONArray("modalities");
+                JSONObject oldE = old == null ? null : old.optJSONObject("custom_extra_body");
+                provSame = old != null
+                        && "arkstar_host".equals(old.optString("provider_source_id", ""))
+                        && hostModel.equals(old.optString("model", ""))
+                        && old.optBoolean("enable", false)
+                        && (oldM == null || oldM.length() == 0)
+                        && (oldE == null || oldE.length() == 0);
+            }
+            if (pi < 0) {
+                providers.put(prov);
+                changed = true;
+            } else if (!provSame) {
+                providers.put(pi, prov);
+                changed = true;
+            }
+
+            JSONObject ps = cfg.optJSONObject("provider_settings");
+            if (ps == null) {
+                ps = new JSONObject();
+                cfg.put("provider_settings", ps);
+                changed = true;
+            }
+            if (!ps.optBoolean("enable", false)
+                    || !"arkstar_host_model".equals(ps.optString("default_provider_id", ""))) {
+                ps.put("enable", true);
+                ps.put("default_provider_id", "arkstar_host_model");
+                changed = true;
+            }
+
+            res.put("changed", changed);
+            res.put("ok", true);
+            if (!changed) {
+                return res;
+            }
+
+            if (f.isFile()) {
+                File bak = new File(parent, f.getName() + ".bak");
+                java.nio.file.Files.copy(f.toPath(), bak.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            File tmp = new File(parent, f.getName() + ".tmp");
+            writeText(tmp, cfg.toString(2));
+            boolean written = tmp.renameTo(f);
+            if (!written) {
+                writeText(f, cfg.toString(2));
+                tmp.delete();
+            }
+            if (!f.isFile()) {
+                res.put("ok", false);
+                res.put("error", "写入 cmd_config.json 失败：" + f.getAbsolutePath());
+                return res;
+            }
+            android.util.Log.i("botagent", "FW astrbot model 已写入 " + f);
+            return res;
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "FW astrbot model 异常 " + t);
+            try {
+                res.put("ok", false);
+                res.put("error", "模型配置异常：" + t);
+            } catch (Throwable ignored) {
+            }
+            return res;
+        }
+    }
+
+    /**
+     * 确保 AstrBot 的 data/cmd_config.json 里有启用的 aiocqhttp 平台项（6199）。
+     * 只在 AstrBot 停止时写；运行中写会被内存配置覆盖。
+     * 只补 platform，不动其它键；备份 .bak，原子写。
+     */
+    public static JSONObject ensureAstrBotPlatform(Context ctx) {
+        JSONObject res = new JSONObject();
+        try {
+            res.put("ok", false);
+            res.put("changed", false);
+            res.put("file", "/opt/astrbot/data/cmd_config.json");
+            res.put("error", "");
+
+            JSONObject st = readState(ctx, "astrbot");
+            String cur = normalizeStatus(st);
+            long pid = st.optLong("pid", 0);
+            if ("running".equals(cur) && (pid <= 0 || alive(pid))) {
+                res.put("error", "AstrBot 正在运行，请先停止再修改平台配置");
+                return res;
+            }
+
+            File f = new File(dataDir(ctx, "astrbot"), "cmd_config.json");
+            File parent = f.getParentFile();
+            if (parent != null) {
+                parent.mkdirs();
+            }
+            JSONObject cfg;
+            if (f.isFile()) {
+                cfg = readJson(f);
+                if (cfg == null) {
+                    res.put("error", "cmd_config.json 不是合法 JSON");
+                    return res;
+                }
+            } else {
+                cfg = new JSONObject();
+            }
+
+            boolean changed = !f.isFile();
+            JSONArray platform = cfg.optJSONArray("platform");
+            if (platform == null) {
+                platform = new JSONArray();
+                cfg.put("platform", platform);
+                changed = true;
+            }
+            boolean found = false;
+            for (int i = 0; i < platform.length(); i++) {
+                JSONObject p = platform.optJSONObject(i);
+                if (p == null) {
+                    continue;
+                }
+                if (!"onebot11".equals(p.optString("id", ""))) {
+                    continue;
+                }
+                found = true;
+                boolean same = p.optBoolean("enable", false)
+                        && "aiocqhttp".equals(p.optString("type", ""))
+                        && "0.0.0.0".equals(p.optString("ws_reverse_host", ""))
+                        && p.optInt("ws_reverse_port", 0) == 6199
+                        && "".equals(p.optString("ws_reverse_token", ""));
+                if (!same) {
+                    p.put("enable", true);
+                    p.put("type", "aiocqhttp");
+                    p.put("ws_reverse_host", "0.0.0.0");
+                    p.put("ws_reverse_port", 6199);
+                    p.put("ws_reverse_token", "");
+                    changed = true;
+                }
+                break;
+            }
+            if (!found) {
+                JSONObject p = new JSONObject();
+                p.put("id", "onebot11");
+                p.put("type", "aiocqhttp");
+                p.put("enable", true);
+                p.put("ws_reverse_host", "0.0.0.0");
+                p.put("ws_reverse_port", 6199);
+                p.put("ws_reverse_token", "");
+                platform.put(p);
+                changed = true;
+            }
+            res.put("changed", changed);
+            res.put("ok", true);
+            if (!changed) {
+                return res;
+            }
+
+            if (f.isFile()) {
+                File bak = new File(parent, f.getName() + ".bak");
+                java.nio.file.Files.copy(f.toPath(), bak.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            File tmp = new File(parent, f.getName() + ".tmp");
+            writeText(tmp, cfg.toString(2));
+            boolean written = tmp.renameTo(f);
+            if (!written) {
+                writeText(f, cfg.toString(2));
+                tmp.delete();
+            }
+            if (!f.isFile()) {
+                res.put("ok", false);
+                res.put("error", "写入 cmd_config.json 失败：" + f.getAbsolutePath());
+                return res;
+            }
+            android.util.Log.i("botagent", "FW astrbot platform 已写入 " + f);
+            return res;
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "FW astrbot platform 异常 " + t);
+            try {
+                res.put("ok", false);
+                res.put("error", "平台配置异常：" + t);
+            } catch (Throwable ignored) {
+            }
+            return res;
+        }
+    }
+
+    public static JSONObject ensureAstrBotBridge(Context ctx, MainActivity ui) {
+        JSONObject res = new JSONObject();
+        try {
+            res.put("ok", false);
+            res.put("changed", false);
+            res.put("file", "");
+            res.put("napcatFile", "");
+            res.put("astrbotConfigChanged", false);
+            res.put("astrbotModelChanged", false);
+            res.put("error", "");
+
+            // 顺序：宿主模型 → AstrBot 平台 → NapCat 反向 ws
+            JSONObject modelRes = ensureAstrBotModel(ctx);
+            boolean modelChanged = modelRes.optBoolean("changed", false);
+            res.put("astrbotModelChanged", modelChanged);
+            if (!modelRes.optBoolean("ok", false)) {
+                res.put("error", modelRes.optString("error", "AstrBot 模型配置失败"));
+                return res;
+            }
+
+            // 再修 AstrBot 的平台配置（只在 AstrBot 停止时写），最后修 NapCat 反向 ws
+            JSONObject plat = ensureAstrBotPlatform(ctx);
+            boolean platformChanged = plat.optBoolean("changed", false);
+            res.put("astrbotConfigChanged", platformChanged);
+            if (!plat.optBoolean("ok", false)) {
+                res.put("error", plat.optString("error", "AstrBot 平台配置失败"));
+                return res;
+            }
+
+            final String WS_URL = "ws://127.0.0.1:6199/ws";
+            File configDir = new File(new Container(ctx).dir(),
+                    "opt/QQ/resources/app/napcat/config");
+            if (!configDir.isDirectory()) {
+                res.put("error", "找不到 NapCat 配置目录：" + configDir.getAbsolutePath());
+                android.util.Log.i("botagent", "FW astrbotbridge 失败: " + res.optString("error"));
+                return res;
+            }
+
+            File target = null;
+            JSONObject cfg = null;
+            JSONObject wrapper = null;
+            String wrapKey = null;
+
+            // 1) onebot11.json
+            File one = new File(configDir, "onebot11.json");
+            if (one.isFile()) {
+                JSONObject j = readJson(one);
+                if (j != null) {
+                    target = one;
+                    cfg = j;
+                }
+            }
+            // 2) onebot11_<uin>.json（按名字排序，取第一个能解析的）
+            if (target == null) {
+                String[] names = configDir.list();
+                if (names != null) {
+                    Arrays.sort(names);
+                    for (String n : names) {
+                        if (n == null || !n.startsWith("onebot11_") || !n.endsWith(".json")) {
+                            continue;
+                        }
+                        File f = new File(configDir, n);
+                        JSONObject j = readJson(f);
+                        if (j != null) {
+                            target = f;
+                            cfg = j;
+                            break;
+                        }
+                    }
+                }
+            }
+            // 3) napcat.json：兼容 onebot11/onebot 子对象，或顶层 network
+            if (target == null) {
+                File nap = new File(configDir, "napcat.json");
+                JSONObject n = readJson(nap);
+                if (n != null) {
+                    JSONObject sub = n.optJSONObject("onebot11");
+                    String key = "onebot11";
+                    if (sub == null) {
+                        sub = n.optJSONObject("onebot");
+                        key = "onebot";
+                    }
+                    if (sub != null && sub.optJSONObject("network") != null) {
+                        target = nap;
+                        cfg = sub;
+                        wrapper = n;
+                        wrapKey = key;
+                    } else if (n.optJSONObject("network") != null) {
+                        target = nap;
+                        cfg = n;
+                    }
+                }
+            }
+            // 4) 都没有：新建 onebot11.json
+            if (target == null) {
+                target = new File(configDir, "onebot11.json");
+                cfg = new JSONObject();
+                JSONObject nw = new JSONObject();
+                nw.put("httpServers", new JSONArray());
+                nw.put("httpSseServers", new JSONArray());
+                nw.put("httpClients", new JSONArray());
+                nw.put("websocketServers", new JSONArray());
+                nw.put("websocketClients", new JSONArray());
+                nw.put("plugins", new JSONArray());
+                cfg.put("network", nw);
+                cfg.put("musicSignUrl", "");
+                cfg.put("enableLocalFile2Url", false);
+                cfg.put("parseMultMsg", false);
+            }
+
+            if (cfg == null) {
+                res.put("error", "配置无法解析");
+                return res;
+            }
+
+            boolean changed = !target.isFile();
+            JSONObject network = cfg.optJSONObject("network");
+            if (network == null) {
+                network = new JSONObject();
+                cfg.put("network", network);
+                changed = true;
+            }
+            JSONArray clients = network.optJSONArray("websocketClients");
+            if (clients == null) {
+                clients = new JSONArray();
+                network.put("websocketClients", clients);
+                changed = true;
+            }
+
+            boolean found = false;
+            for (int i = 0; i < clients.length(); i++) {
+                JSONObject c = clients.optJSONObject(i);
+                if (c == null) {
+                    continue;
+                }
+                String name = c.optString("name", "");
+                String url = c.optString("url", "");
+                boolean sameName = "astrbot".equals(name);
+                boolean sameUrl = WS_URL.equals(url) || (WS_URL + "/").equals(url);
+                if (sameName || sameUrl) {
+                    found = true;
+                    if (!c.optBoolean("enable", true)) {
+                        c.put("enable", true);
+                        changed = true;
+                    }
+                    if (sameName && !sameUrl) {
+                        c.put("url", WS_URL);
+                        changed = true;
+                    }
+                    break;
+                }
+            }
+            if (!found) {
+                JSONObject c = new JSONObject();
+                c.put("enable", true);
+                c.put("name", "astrbot");
+                c.put("url", WS_URL);
+                c.put("messagePostFormat", "array");
+                c.put("token", "");
+                c.put("debug", false);
+                c.put("heartInterval", 30000);
+                c.put("reconnectInterval", 30000);
+                clients.put(c);
+                changed = true;
+            }
+
+            String napcatPath = "/opt/QQ/resources/app/napcat/config/" + target.getName();
+            res.put("file", napcatPath);
+            res.put("napcatFile", napcatPath);
+            if (!changed) {
+                res.put("ok", true);
+                res.put("changed", modelChanged || platformChanged);
+                android.util.Log.i("botagent", "FW astrbotbridge NapCat 已存在，跳过 " + target);
+                return res;
+            }
+
+            // 备份 → 原子写
+            if (target.isFile()) {
+                File bak = new File(target.getParentFile(), target.getName() + ".bak");
+                java.nio.file.Files.copy(target.toPath(), bak.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            JSONObject outJson = wrapper != null ? wrapper : cfg;
+            if (wrapper != null && wrapKey != null) {
+                wrapper.put(wrapKey, cfg);
+            }
+            File tmp = new File(target.getParentFile(), target.getName() + ".tmp");
+            writeText(tmp, outJson.toString(2));
+            boolean written = tmp.renameTo(target);
+            if (!written) {
+                writeText(target, outJson.toString(2));
+                tmp.delete();
+            }
+            if (!target.isFile()) {
+                res.put("error", "配置写入失败（目录不可写？）：" + target.getAbsolutePath());
+                return res;
+            }
+            res.put("changed", true);
+            android.util.Log.i("botagent", "FW astrbotbridge 已写入 " + target);
+
+            if (ui == null) {
+                res.put("error", "配置已更新，但缺少界面上下文，无法自动重启协议端");
+                return res;
+            }
+            try {
+                new ProtocolRestarter(ui).run();
+            } catch (Throwable t) {
+                android.util.Log.i("botagent", "FW astrbotbridge 重启异常 " + t);
+            }
+            boolean up = false;
+            long deadline = System.currentTimeMillis() + 120000L;
+            while (System.currentTimeMillis() < deadline) {
+                if (MainActivity.portOpen(3001, 300)) {
+                    up = true;
+                    break;
+                }
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            if (!up) {
+                res.put("error", "桥接配置已写入，但 3001 在 120 秒内没有恢复");
+                return res;
+            }
+            res.put("ok", true);
+            res.put("error", "");
+            return res;
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "FW astrbotbridge 异常 " + t);
+            try {
+                res.put("ok", false);
+                res.put("error", "桥接异常：" + t);
+            } catch (Throwable ignored) {
+            }
+            return res;
+        }
+    }
+
     /** 分配端口 → 生成 run.sh → 后台 proot 启动 run.cmd，输出进 logs/run.log。 */
     public static String start(Context ctx, String id, Container c) {
+        return start(ctx, id, c, null);
+    }
+
+    public static String start(Context ctx, String id, Container c, MainActivity ui) {
         try {
             if (!safeId(id)) {
                 return "启动失败：无效的框架 id";
@@ -840,6 +1419,14 @@ public final class Frameworks {
             long oldPid = st.optLong("pid", 0);
             if ("running".equals(cur) && oldPid > 0 && alive(oldPid)) {
                 return "已在运行（端口 " + st.optInt("port", 0) + "）";
+            }
+            // AstrBot 是反向 ws 服务端：启动前确保 NapCat 有一个连 6199 的 ws 客户端
+            if ("astrbot".equals(id)) {
+                JSONObject bridge = ensureAstrBotBridge(ctx, ui);
+                if (!bridge.optBoolean("ok", false)) {
+                    return "启动失败：AstrBot 桥接失败："
+                            + bridge.optString("error", "未知错误");
+                }
             }
 
             JSONObject run = mf.optJSONObject("run");

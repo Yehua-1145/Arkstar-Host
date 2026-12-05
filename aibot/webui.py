@@ -1914,18 +1914,20 @@ def _restart_qq_bot_process():
 
 
 def _bot_mode_read():
-    """当前机器人接管模式：builtin（内置，默认）| astrbot。"""
+    """当前机器人接管模式：builtin（内置，默认）| framework（任意框架）。
+    旧值 astrbot 兼容映射为 framework。"""
     try:
         p = _HOME_ROOT + "/aibot/bot_mode.txt"
         with open(p, encoding="utf-8") as f:
             v = f.read().strip().lower()
-        return "astrbot" if v == "astrbot" else "builtin"
+        return "framework" if v in ("astrbot", "framework") else "builtin"
     except Exception:
         return "builtin"
 
 
 def _bot_mode_write(mode):
-    mode = "astrbot" if str(mode).strip().lower() == "astrbot" else "builtin"
+    mode = str(mode).strip().lower()
+    mode = "framework" if mode in ("astrbot", "framework") else "builtin"
     with open(_HOME_ROOT + "/aibot/bot_mode.txt", "w", encoding="utf-8") as f:
         f.write(mode)
     return mode
@@ -3681,8 +3683,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 try:
                     _mv = _bot_mode_write(body.get("bot_mode"))
                     cfg["bot_mode"] = _mv
-                    if _mv == "astrbot":
-                        # 立刻停掉内置机器人，避免和 AstrBot 双回复
+                    if _mv != "builtin":
+                        # framework（含旧值 astrbot）：立刻停掉内置机器人，避免双回复
                         _restart_qq_bot_process()
                 except Exception as e:
                     self._json({"ok": False, "error": "写 bot_mode 失败: %s" % e})
