@@ -30,6 +30,8 @@ import java.io.OutputStreamWriter;
  */
 public class MainActivity extends Activity {
 
+    /** 进程级启动时间；静态只初始化一次，供 perfSnapshot 的 uptime_s 用。 */
+    static final long PROCESS_START_MS = System.currentTimeMillis();
 
     WebView web;
     /** 当前是否停在框架 WebUI（返回键要回控制台）。 */
@@ -1056,10 +1058,33 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** SAF 选择 .fwpkg；Android 11+ 不依赖存储权限。 */
+    static final int REQ_FWPKG = 4353;
+
+    void pickFrameworkFile() {
+        try {
+            android.content.Intent i = new android.content.Intent(
+                    android.content.Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(android.content.Intent.EXTRA_MIME_TYPES, new String[]{
+                    "application/gzip", "application/x-gzip", "application/octet-stream",
+                    "application/zip", "*/*"});
+            startActivityForResult(i, REQ_FWPKG);
+        } catch (Exception e) {
+            uiLog("打不开文件选择器：" + e);
+        }
+    }
+
     @Override
     protected void onActivityResult(int req, int res, android.content.Intent data) {
         super.onActivityResult(req, res, data);
         if (res != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        if (req == REQ_FWPKG) {
+            final android.net.Uri u = data.getData();
+            new Thread(new FrameworkImportJob(this, u)).start();
             return;
         }
         if (req == REQ_EXT) {
@@ -1791,6 +1816,158 @@ class Bridge {
         }
     }
 
+    /** 用系统浏览器打开外部链接；只放行 http/https，其它协议忽略。 */
+    @JavascriptInterface
+    public void openExternal(String url) {
+        try {
+            if (url == null) {
+                return;
+            }
+            String u = url.trim();
+            String low = u.toLowerCase(java.util.Locale.US);
+            if (!low.startsWith("http://") && !low.startsWith("https://")) {
+                return;
+            }
+            act.runOnUiThread(new ExternalLinkOpener(act, u));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 框架 WebUI 地址：只在该框架 running 时返回。
+     * 端口优先取 state.ports 里 manifest.ports[0] 对应的值，再取 manifest default，
+     * 最后才回退到内置默认（astrbot 6185 / koishi 6186 / nonebot2 6187 / yunzai 6230）。
+     */
+    @JavascriptInterface
+    public String frameworkWebuiUrl(String id) {
+        try {
+            if (!Frameworks.safeId(id)) {
+                return "";
+            }
+            org.json.JSONObject mf = Frameworks.readJson(Frameworks.manifestFile(act, id));
+            if (mf == null) {
+                return "";
+            }
+            org.json.JSONObject st = Frameworks.readState(act, id);
+            if (!"running".equals(st.optString("status", ""))) {
+                return "";
+            }
+            long pid = st.optLong("pid", 0);
+            if (pid > 0 && !Frameworks.alive(pid)) {
+                return "";
+            }
+            int port = 0;
+            int manifestPort = 0;
+            org.json.JSONObject statePorts = st.optJSONObject("ports");
+            org.json.JSONArray ports = mf.optJSONArray("ports");
+            if (ports != null && ports.length() > 0) {
+                org.json.JSONObject first = ports.optJSONObject(0);
+                if (first != null) {
+                    String name = first.optString("name", "");
+                    if (statePorts != null) {
+                        port = statePorts.optInt(name, 0);
+                    }
+                    manifestPort = first.optInt("default", 0);
+                }
+            }
+            if (port <= 0) {
+                port = st.optInt("port", 0);
+            }
+            if (port <= 0) {
+                port = manifestPort;
+            }
+            if (port <= 0) {
+                port = defaultWebuiPort(id);
+            }
+            if (port <= 0 || port > 65535) {
+                return "";
+            }
+            return "http://127.0.0.1:" + port + "/";
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** 仅在 manifest 没有 ports 时兜底；正常情况以 manifest/state 为准。 */
+    private int defaultWebuiPort(String id) {
+        if ("astrbot".equals(id)) {
+            return 6185;
+        }
+        if ("koishi".equals(id)) {
+            return 6186;
+        }
+        if ("nonebot2".equals(id)) {
+            return 6187;
+        }
+        if ("yunzai".equals(id)) {
+            return 6230;
+        }
+        return 0;
+    }
+
+    /** 框架配置的建议预填值；Key 只回是否已设置，不回明文。 */
+    @JavascriptInterface
+    public String frameworkPreset(String id) {
+        try {
+            return Frameworks.preset(act, id).toString();
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "frameworkPreset 失败 " + t);
+            return "{}";
+        }
+    }
+
+    /** 配置文件元信息：console.json 的 file、mtime（秒）、是否存在。 */
+    @JavascriptInterface
+    public String frameworkConfigMeta(String id) {
+        try {
+            return Frameworks.configMeta(act, id).toString();
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "frameworkConfigMeta 失败 " + t);
+            return "{\"ok\":false}";
+        }
+    }
+
+    /** 性能快照：load、CPU busy（200ms 两次 /proc/stat）、内存、运行中框架数、进程 uptime。 */
+    @JavascriptInterface
+    public String perfSnapshot() {
+        try {
+            return PerfKit.snapshot(act);
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "perfSnapshot 失败 " + t);
+            return PerfKit.fallback();
+        }
+    }
+
+    /** 扫描 Download/Arkstar（或 config.json 的 import.dir）下的 .fwpkg。 */
+    @JavascriptInterface
+    public String frameworkScanImport() {
+        try {
+            return Frameworks.scanImportDir(act).toString();
+        } catch (Throwable t) {
+            return "{\"ok\":false,\"items\":[],\"error\":\"" + t + "\"}";
+        }
+    }
+
+    /** 异步导入本地 .fwpkg；path 为扫描返回的绝对路径（也兼容 content://）。 */
+    @JavascriptInterface
+    public String frameworkImport(String path) {
+        try {
+            new Thread(new FrameworkImportJob(act, path)).start();
+            return "开始导入…";
+        } catch (Throwable t) {
+            return "导入失败：" + t;
+        }
+    }
+
+    /** 打开系统文件选择器（SAF），选中 .fwpkg 后复制到 cache 再导入。 */
+    @JavascriptInterface
+    public void frameworkPickFile() {
+        try {
+            act.runOnUiThread(new FrameworkPicker(act));
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** 框架配置表单结构：{"ok":true,"file":"data/demo.json","fields":[...]}。 */
     @JavascriptInterface
     public String frameworkConfigSchema(String id) {
@@ -1818,6 +1995,279 @@ class Bridge {
             return Frameworks.configSet(act, id, json).toString();
         } catch (Throwable t) {
             return Frameworks.errJson("保存配置失败：" + t);
+        }
+    }
+}
+
+/**
+ * 性能快照：只读 /proc，失败给 -1，不抛异常。
+ * cpu_busy 用间隔 200ms 的两次 /proc/stat 计算（0~100）。
+ */
+class PerfKit {
+
+    private PerfKit() {
+    }
+
+    static String snapshot(MainActivity act) {
+        double load1 = -1;
+        double load5 = -1;
+        int appCpu = -1;
+        int threads = -1;
+        long memAvail = -1;
+        long memTotal = -1;
+        int fw = 0;
+
+        // MIUI 可能禁止读 /proc/loadavg；读不到就是 -1，前端用 app_cpu 替代
+        try {
+            String la = read("/proc/loadavg");
+            if (la != null) {
+                String[] p = la.trim().split("\\s+");
+                if (p.length >= 2) {
+                    load1 = Double.parseDouble(p[0]);
+                    load5 = Double.parseDouble(p[1]);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 自身 + webui/bot 子进程的 CPU 时间占比（整机百分比）
+        try {
+            long a = cpuTicks();
+            long t0 = System.nanoTime();
+            if (a >= 0) {
+                Thread.sleep(200);
+                long b = cpuTicks();
+                long t1 = System.nanoTime();
+                double sec = (t1 - t0) / 1e9;
+                if (b >= a && sec > 0) {
+                    int cores = Runtime.getRuntime().availableProcessors();
+                    if (cores < 1) {
+                        cores = 1;
+                    }
+                    double pct = 100.0 * ((b - a) / 100.0) / (sec * cores);
+                    appCpu = (int) Math.round(pct);
+                    if (appCpu < 0) {
+                        appCpu = 0;
+                    }
+                    if (appCpu > 100) {
+                        appCpu = 100;
+                    }
+                }
+            }
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        } catch (Throwable ignored) {
+        }
+
+        threads = readThreads();
+
+        try {
+            long[] m = memInfo();
+            if (m != null) {
+                memTotal = m[0];
+                memAvail = m[1];
+            }
+        } catch (Throwable ignored) {
+        }
+
+        try {
+            org.json.JSONArray arr = Frameworks.list(act);
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o = arr.optJSONObject(i);
+                if (o != null && "running".equals(o.optString("status", ""))) {
+                    fw++;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        long up = (System.currentTimeMillis() - MainActivity.PROCESS_START_MS) / 1000L;
+        if (up < 0) {
+            up = 0;
+        }
+        return String.format(java.util.Locale.US,
+                "{\"load1\":%.2f,\"load5\":%.2f,\"cpu_busy\":%d,\"app_cpu\":%d,"
+                        + "\"threads\":%d,\"mem_avail_mb\":%d,\"mem_total_mb\":%d,"
+                        + "\"framework_running\":%d,\"uptime_s\":%d}",
+                load1, load5, appCpu, appCpu, threads, memAvail, memTotal, fw, up);
+    }
+
+    static String fallback() {
+        long up = (System.currentTimeMillis() - MainActivity.PROCESS_START_MS) / 1000L;
+        if (up < 0) {
+            up = 0;
+        }
+        return "{\"load1\":-1,\"load5\":-1,\"cpu_busy\":-1,\"app_cpu\":-1,\"threads\":-1,"
+                + "\"mem_avail_mb\":-1,\"mem_total_mb\":-1,"
+                + "\"framework_running\":0,\"uptime_s\":" + up + "}";
+    }
+
+    /**
+     * 自身 + RuntimeManager.webuiProc/botProc 的 utime+stime（clock ticks）。
+     * 只读同 uid 的 /proc/<pid>/stat；任何一个读不到就跳过，全读不到返回 -1。
+     */
+    private static long cpuTicks() {
+        java.util.HashSet<Integer> pids = new java.util.HashSet<Integer>();
+        pids.add(android.os.Process.myPid());
+        addPid(pids, RuntimeManager.webuiProc);
+        addPid(pids, RuntimeManager.botProc);
+        long sum = 0;
+        int ok = 0;
+        for (Integer pid : pids) {
+            long t = statTicks(pid);
+            if (t >= 0) {
+                sum += t;
+                ok++;
+            }
+        }
+        return ok > 0 ? sum : -1;
+    }
+
+    private static void addPid(java.util.HashSet<Integer> set, Process p) {
+        try {
+            if (p == null) {
+                return;
+            }
+            long pid = pidOf(p);
+            if (pid > 0 && pid <= Integer.MAX_VALUE) {
+                set.add((int) pid);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Java 8 的 Process 没有 pid()；Android/Java 9+ 用反射拿，失败就跳过该子进程。 */
+    private static long pidOf(Process p) {
+        try {
+            java.lang.reflect.Method m = Process.class.getMethod("pid");
+            Object v = m.invoke(p);
+            if (v instanceof Number) {
+                return ((Number) v).longValue();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            java.lang.reflect.Field f = p.getClass().getDeclaredField("pid");
+            f.setAccessible(true);
+            Object v = f.get(p);
+            if (v instanceof Number) {
+                return ((Number) v).longValue();
+            }
+        } catch (Throwable ignored) {
+        }
+        return -1;
+    }
+
+    /** /proc/<pid>/stat 的 utime+stime（字段 14/15；跳过 comm 里可能的空格/括号）。 */
+    private static long statTicks(int pid) {
+        try {
+            String s = read("/proc/" + pid + "/stat");
+            if (s == null) {
+                return -1;
+            }
+            int r = s.lastIndexOf(')');
+            if (r < 0 || r + 1 >= s.length()) {
+                return -1;
+            }
+            String[] p = s.substring(r + 1).trim().split("\\s+");
+            if (p.length < 13) {
+                return -1;
+            }
+            return Long.parseLong(p[11]) + Long.parseLong(p[12]);
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** App 进程线程数：/proc/self/status 的 Threads。 */
+    private static int readThreads() {
+        try {
+            String s = read("/proc/self/status");
+            if (s == null) {
+                return -1;
+            }
+            for (String line : s.split("\n")) {
+                if (line.startsWith("Threads:")) {
+                    return Integer.parseInt(line.substring(8).trim());
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return -1;
+    }
+
+    /** /proc/meminfo：{total_mb, available_mb}；没有 MemAvailable 时用 free+buffers+cached。 */
+    private static long[] memInfo() {
+        try {
+            String s = read("/proc/meminfo");
+            if (s == null) {
+                return null;
+            }
+            long totalKb = -1;
+            long availKb = -1;
+            long freeKb = -1;
+            long buffersKb = -1;
+            long cachedKb = -1;
+            for (String line : s.split("\n")) {
+                int c = line.indexOf(':');
+                if (c <= 0) {
+                    continue;
+                }
+                String k = line.substring(0, c).trim();
+                String v = line.substring(c + 1).trim();
+                int sp = v.indexOf(' ');
+                if (sp > 0) {
+                    v = v.substring(0, sp);
+                }
+                long n;
+                try {
+                    n = Long.parseLong(v);
+                } catch (Throwable t) {
+                    continue;
+                }
+                if ("MemTotal".equals(k)) {
+                    totalKb = n;
+                } else if ("MemAvailable".equals(k)) {
+                    availKb = n;
+                } else if ("MemFree".equals(k)) {
+                    freeKb = n;
+                } else if ("Buffers".equals(k)) {
+                    buffersKb = n;
+                } else if ("Cached".equals(k)) {
+                    cachedKb = n;
+                }
+            }
+            if (totalKb <= 0) {
+                return null;
+            }
+            if (availKb < 0 && freeKb >= 0) {
+                availKb = freeKb + Math.max(buffersKb, 0) + Math.max(cachedKb, 0);
+            }
+            return new long[]{totalKb / 1024L, availKb / 1024L};
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String read(String path) {
+        java.io.FileInputStream in = null;
+        try {
+            in = new java.io.FileInputStream(path);
+            byte[] b = new byte[16384];
+            int n = in.read(b);
+            if (n <= 0) {
+                return null;
+            }
+            return new String(b, 0, n, "UTF-8");
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            try {
+                if (in != null) {
+                    in.close();
+                }
+            } catch (Throwable ignored) {
+            }
         }
     }
 }
@@ -2298,8 +2748,12 @@ class XvfbKeeper implements Runnable {
             java.util.List<String> cmd = c.prootCmd();
             cmd.add("/bin/sh");
             cmd.add("-c");
-            cmd.add("mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix 2>/dev/null; "
-                    + "exec Xvfb :99 -screen 0 1080x1920x24");
+            // 与 Extension 的 napcat-run 共用 perf 配置：nice 缺失时自动退化，分辨率非法回退 720x1280x24
+            String screen = Extension.perfXvfbScreen(act);
+            String nice = Extension.perfNicePrefix(act);
+            cmd.add("NICE='" + nice + "'; command -v nice >/dev/null 2>&1 || NICE=''; "
+                    + "mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix 2>/dev/null; "
+                    + "exec $NICE Xvfb :99 -screen 0 " + screen);
             ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.redirectErrorStream(true);
             c.prootEnv(pb);
@@ -2387,6 +2841,18 @@ class FwJob implements Runnable {
             } else if ("cfgset".equals(action)) {
                 String payload = parts.length > 2 ? parts[2] : "{}";
                 out = Frameworks.configSet(act, id, payload).toString();
+            } else if ("importpack".equals(action)) {
+                // 调试：--es fw "importpack:/sdcard/Download/Arkstar/xxx.fwpkg"
+                String p = spec.indexOf(':') >= 0
+                        ? spec.substring(spec.indexOf(':') + 1).trim() : "";
+                if (p.length() == 0) {
+                    out = "importpack: 路径为空";
+                    act.uiLog("FW[importpack:?] 路径为空");
+                } else {
+                    // FwJob 本身就在后台线程，这里同步跑，日志/错误都由 ImportJob 写 uiLog
+                    new FrameworkImportJob(act, p, "importpack").run();
+                    out = "importpack 已处理";
+                }
             } else {
                 out = "未知动作: " + action;
             }
@@ -2978,6 +3444,29 @@ class AppOpener implements Runnable {
     }
 }
 
+/** 系统浏览器打开外部链接（openExternal 用）。 */
+class ExternalLinkOpener implements Runnable {
+
+    private final MainActivity act;
+    private final String url;
+
+    ExternalLinkOpener(MainActivity a, String u) {
+        this.act = a;
+        this.url = u;
+    }
+
+    @Override
+    public void run() {
+        try {
+            android.content.Intent i = new android.content.Intent(
+                    android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url));
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            act.startActivity(i);
+        } catch (Throwable ignored) {
+        }
+    }
+}
+
 /** 以 root 执行一条命令（有 root 才有用）。 */
 class RootTask implements Runnable {
 
@@ -3226,6 +3715,171 @@ class ContainerRunner implements Runnable {
         act.uiLog("容器$ " + cmdline);
         act.container().run(new String[]{"/bin/sh", "-c", cmdline}, 300, act);
         act.uiRefresh();
+    }
+}
+
+/** 主线程打开文件选择器（.fwpkg，SAF）。 */
+class FrameworkPicker implements Runnable {
+
+    private final MainActivity act;
+
+    FrameworkPicker(MainActivity a) {
+        this.act = a;
+    }
+
+    @Override
+    public void run() {
+        act.pickFrameworkFile();
+    }
+}
+
+/** 后台导入本地 .fwpkg：读包内 manifest 拿 id → 校验 → installFromFile。 */
+class FrameworkImportJob implements Runnable {
+
+    private final MainActivity act;
+    private final String path;
+    private final android.net.Uri uri;
+    private final String tag;
+
+    FrameworkImportJob(MainActivity a, String p) {
+        this(a, p, "import");
+    }
+
+    FrameworkImportJob(MainActivity a, String p, String tag) {
+        this.act = a;
+        this.path = p;
+        this.tag = tag == null || tag.length() == 0 ? "import" : tag;
+        android.net.Uri u = null;
+        if (p != null && p.startsWith("content://")) {
+            try {
+                u = android.net.Uri.parse(p);
+            } catch (Throwable ignored) {
+            }
+        }
+        this.uri = u;
+    }
+
+    FrameworkImportJob(MainActivity a, android.net.Uri u) {
+        this(a, u, "import");
+    }
+
+    FrameworkImportJob(MainActivity a, android.net.Uri u, String tag) {
+        this.act = a;
+        this.path = null;
+        this.uri = u;
+        this.tag = tag == null || tag.length() == 0 ? "import" : tag;
+    }
+
+    private String prefix(String id) {
+        return "FW[" + tag + ":" + id + "] ";
+    }
+
+    @Override
+    public void run() {
+        File pkg = null;
+        boolean temp = false;
+        try {
+            if (uri != null) {
+                pkg = new File(act.getCacheDir(),
+                        "fw_import_" + System.currentTimeMillis() + ".fwpkg");
+                temp = true;
+                if (!copyUri(uri, pkg)) {
+                    fail("?", "读不到选中的文件");
+                    return;
+                }
+            } else {
+                String p = path == null ? "" : path.trim();
+                if (p.startsWith("file://")) {
+                    try {
+                        p = android.net.Uri.parse(p).getPath();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (p.length() == 0) {
+                    fail("?", "导入路径为空");
+                    return;
+                }
+                pkg = new File(p);
+            }
+            if (!pkg.isFile() || pkg.length() <= 0) {
+                fail("?", "文件不存在或为空：" + pkg.getAbsolutePath());
+                return;
+            }
+
+            org.json.JSONObject mf = Frameworks.packageManifest(pkg);
+            String id = mf == null ? "" : mf.optString("id", "").trim();
+            if (!Frameworks.safeId(id)) {
+                fail(id.length() == 0 ? "?" : id,
+                        "包内 manifest.json 缺失或 id 非法");
+                return;
+            }
+            android.util.Log.i("botagent", prefix(id) + "start "
+                    + pkg.getAbsolutePath() + " size=" + pkg.length());
+            act.uiLog(prefix(id) + "开始安装 " + pkg.getName()
+                    + "（" + (pkg.length() / 1048576) + " MB）");
+
+            String r = Frameworks.installFromFile(act, id, pkg, act.container(), act);
+            android.util.Log.i("botagent", prefix(id) + r);
+            act.uiLog(prefix(id) + r);
+            act.uiRefresh();
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", prefix("?") + "导入异常 " + t);
+            try {
+                act.uiLog(prefix("?") + "导入异常 " + t);
+            } catch (Throwable ignored) {
+            }
+        } finally {
+            if (temp && pkg != null) {
+                try {
+                    pkg.delete();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private void fail(String id, String msg) {
+        android.util.Log.i("botagent", prefix(id) + msg);
+        try {
+            act.uiLog(prefix(id) + msg);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private boolean copyUri(android.net.Uri u, File dst) {
+        java.io.InputStream in = null;
+        java.io.FileOutputStream out = null;
+        try {
+            in = act.getContentResolver().openInputStream(u);
+            if (in == null) {
+                return false;
+            }
+            out = new java.io.FileOutputStream(dst);
+            byte[] b = new byte[65536];
+            int n;
+            long got = 0;
+            while ((n = in.read(b)) > 0) {
+                out.write(b, 0, n);
+                got += n;
+            }
+            return got > 0;
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", prefix("?") + "复制失败 " + t);
+            return false;
+        } finally {
+            try {
+                if (in != null) {
+                    in.close();
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (out != null) {
+                    out.close();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
     }
 }
 
