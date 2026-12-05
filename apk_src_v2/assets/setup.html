@@ -9,7 +9,7 @@
   --dim:#7d9695;--green:#3ddc97;--warn:#ffcf6b;--bad:#ff7b72}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%}
-body{background:radial-gradient(120% 80% at 50% 0%,#0a2426 0%,var(--bg) 60%);
+body{background:#04100f;
   color:var(--txt);font:15px/1.6 system-ui,-apple-system,"PingFang SC",sans-serif;
   display:flex;flex-direction:column;padding:env(safe-area-inset-top) 16px 18px}
 header{padding:10px 0 2px}
@@ -18,12 +18,14 @@ h1 small{font-size:11px;color:var(--dim);font-weight:400;margin-left:8px}
 .sub{color:var(--dim);font-size:13px;margin-top:2px}
 .onebar{height:7px;border-radius:99px;background:rgba(255,255,255,.08);
   overflow:hidden;margin:16px 0 8px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.03)}
-.onebar i{display:block;height:100%;width:0;border-radius:99px;
-  background:linear-gradient(90deg,#2ee6d6,#3ddc97);
-  transition:width .65s cubic-bezier(.22,.61,.36,1)}
+.onebar i{display:block;height:100%;width:100%;border-radius:99px;transform:scaleX(0);
+  transform-origin:left;
+  background:#2ee6d6;
+  transition:transform .65s cubic-bezier(.22,.61,.36,1)}
 .stepnum{color:var(--dim);font-size:12px;margin:6px 0 10px}
-main{flex:1;overflow-y:auto;padding-bottom:20px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px}
+main{flex:1;overflow-y:auto;padding-bottom:20px;overscroll-behavior:contain}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;
+  contain:layout paint}
 .card.hide{display:none}
 h2{font-size:17px;margin:0 0 4px}
 .why{color:var(--dim);font-size:12.5px;margin:0 0 12px}
@@ -32,7 +34,7 @@ input{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);
   background:#061416;color:var(--txt);font-size:15px}
 button{width:100%;border-radius:12px;padding:13px;font-size:15px;font-weight:600;
   background:rgba(255,255,255,.06);color:var(--txt);border:1px solid var(--line);margin-top:10px}
-button.green{background:linear-gradient(135deg,#3ddc97,#12a67d);color:#03251c;border-color:transparent}
+button.green{background:#3ddc97;color:#03251c;border-color:transparent}
 button:disabled{opacity:.45}
 .chk{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px dashed rgba(255,255,255,.06)}
 .chk:last-child{border-bottom:0}
@@ -43,15 +45,18 @@ button:disabled{opacity:.45}
 .chk .k{flex:1;font-size:13.5px}
 .chk .v{font-size:12.5px;color:var(--dim);text-align:right}
 .progress{height:8px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden;margin:14px 0 8px}
-.progress i{display:block;height:100%;width:0;border-radius:99px;
-  background:linear-gradient(90deg,#2ee6d6,#3ddc97);transition:width .4s ease}
+.progress i{display:block;height:100%;width:100%;border-radius:99px;transform:scaleX(0);
+  transform-origin:left;background:#2ee6d6;transition:transform .4s ease}
 .pstate{font-size:12.5px;color:var(--dim);min-height:20px}
 .prepbar{height:6px;border-radius:99px;background:rgba(255,255,255,.07);
   overflow:hidden;margin:12px 0 6px}
-.prepbar i{display:block;height:100%;width:0;border-radius:99px;
-  background:linear-gradient(90deg,#3ddc97,#2ee6d6);
-  transition:width .5s cubic-bezier(.22,.61,.36,1)}
+.prepbar i{display:block;height:100%;width:100%;border-radius:99px;transform:scaleX(0);
+  transform-origin:left;background:#3ddc97;
+  transition:transform .5s cubic-bezier(.22,.61,.36,1)}
 .hint{color:var(--dim);font-size:12px;margin-top:10px}
+.tip{border:1px solid rgba(255,207,107,.25);background:rgba(255,207,107,.06);
+  border-radius:12px;padding:10px 12px;margin-top:12px;color:var(--dim);font-size:12.5px}
+.tip b{color:var(--warn)}
 #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%) translateY(8px);
   background:rgba(8,26,29,.96);border:1px solid rgba(42,212,198,.3);color:var(--txt);
   padding:9px 16px;border-radius:20px;font-size:13px;opacity:0;transition:.18s;pointer-events:none;z-index:99}
@@ -61,53 +66,97 @@ button:disabled{opacity:.45}
 <body>
 
 <header>
-  <h1>Arkstar <small>三步就绪</small></h1>
-  <div class="sub" id="sub">本地运行平台：协议端 + 机器人服务</div>
+  <h1>Arkstar <small>六步就绪</small></h1>
+  <div class="sub" id="sub">全内置版自动准备框架；QQ 安装包需自行提供</div>
 </header>
 
 <div class="onebar" id="onebar"><i id="bar"></i></div>
-<div class="stepnum" id="stepnum">第 1 / 3 步</div>
+<div class="stepnum" id="stepnum">第 1 / 6 步</div>
 
 <main>
-  <!-- 第 1 步 -->
+  <!-- 第 1 步：打开 App -->
   <div class="card" id="s0">
-    <h2>环境配置</h2>
-    <p class="why">Arkstar 是本地机器人运行平台：把协议端和机器人服务跑在这台手机上。先填 QQ 号、放好 QQ 安装包，再点开始准备（依赖都在 App 内，不需要联网）。</p>
+    <h2>打开 App，开始准备</h2>
+    <p class="why">安装并打开 Arkstar 后，首次启动会在后台准备运行环境和 4 个内置框架，约 1~2 分钟；你不需要做任何操作。</p>
+    <div class="hint">接下来按顺序完成：自动准备 → 导入 Linux QQ → 扫码登录 → 填模型 Key → 完成。</div>
+    <div class="tip"><b>版本说明：</b>全内置版会自动准备好 4 个框架；单机版没有内置框架，需在「控制 → 扩展 → 手动导入框架包」自己导入。</div>
+    <button class="green" data-next="1">下一步：自动准备 →</button>
+  </div>
+
+  <!-- 第 2 步：自动准备环境与内置框架 -->
+  <div class="card hide" id="s1">
+    <h2>自动准备内置框架</h2>
+    <p class="why">正在自动准备运行环境和内置框架，约 1~2 分钟，可先做别的；不需要下载，也不需要点「导入」。</p>
+    <div class="progress"><i id="apbar"></i></div>
+    <div class="pstate" id="autostate">正在初始化…（可先继续，准备会在后台继续）</div>
+    <div class="hint">准备完成后，「控制 → 扩展」会显示 4 个框架；需要时在扩展页点「启动」即可。</div>
+
+    <div class="hint" style="margin-top:16px;color:var(--txt)">权限（自动申请）</div>
+    <p class="why" style="margin-top:4px">无障碍用于操控手机，电池白名单防止被系统杀掉。进来会自动申请一次。</p>
+    <div id="permlist"></div>
+    <button id="reperm" style="margin-top:12px">重新申请权限</button>
+
+    <div style="display:flex;gap:10px;margin-top:10px">
+      <button data-prev="0" style="flex:1;margin-top:0">← 上一步</button>
+      <button class="green" data-next="2" style="flex:1;margin-top:0;margin-left:0">下一步：导入 QQ →</button>
+    </div>
+  </div>
+
+  <!-- 第 3 步：导入 Linux QQ -->
+  <div class="card hide" id="s2">
+    <h2>导入 Linux QQ 安装包</h2>
+    <p class="why">版权原因 App 不内置 QQ，需要你提供 Linux arm64 版 .deb。获取方式：打开 QQ 官网 → 下载 → Linux QQ → 选择 arm64 / .deb；App 内入口就在本页下方「选择 .deb 文件」。</p>
 
     <label>机器人 QQ 号</label>
     <input id="qq" inputmode="numeric" placeholder="例如 10001" autocomplete="off">
 
     <label>QQ 安装包（Linux 版 arm64 .deb）</label>
     <div id="pkgrow" style="display:flex;gap:10px;align-items:center">
-      <button class="ghost" id="pickdeb" style="flex:1;margin-top:0">选择 .deb 文件</button>
+      <button id="pickdeb" style="flex:1;margin-top:0">选择 .deb 文件</button>
       <span id="pkgstate" style="font-size:12.5px;color:var(--dim)">未选择</span>
     </div>
     <div class="prepbar" id="prepbar"><i id="pbar"></i></div>
     <div class="pstate" id="pstate">等待开始</div>
 
-    <button class="green" id="go">开始准备</button>
-    <button id="next0" style="margin-top:10px">下一步：权限 →</button>
-  </div>
-
-  <!-- 第 2 步 -->
-  <div class="card hide" id="s1">
-    <h2>权限（自动申请）</h2>
-    <p class="why">无障碍用于操控手机，电池白名单防止被系统杀掉。进来会自动申请一次。</p>
-    <div id="permlist"></div>
-    <button class="green" id="reperm" style="margin-top:14px">重新申请</button>
+    <button class="green" id="go">开始准备运行环境</button>
+    <div class="hint">点「开始准备」后会安装 QQ 与 NapCat，可能需要几分钟；单机版同样需要这一步。</div>
     <div style="display:flex;gap:10px;margin-top:10px">
-      <button class="ghost" id="prev1" style="flex:1;margin-top:0">← 上一步</button>
-      <button class="green" id="next1" style="flex:1;margin-top:0">下一步：启动 →</button>
+      <button data-prev="1" style="flex:1;margin-top:0">← 上一步</button>
+      <button class="green" data-next="3" style="flex:1;margin-top:0;margin-left:0">下一步：扫码 →</button>
     </div>
   </div>
 
-  <!-- 第 3 步 -->
-  <div class="card hide" id="s2">
-    <h2>启动控制台</h2>
-    <p class="why">全部就绪后进入控制台，右上角「扫码」登录机器人。</p>
+  <!-- 第 4 步：扫码 -->
+  <div class="card hide" id="s3">
+    <h2>扫码登录 QQ</h2>
+    <p class="why">进入控制台，点右上角「扫码」，用手机 QQ 扫码登录。协议端启动后二维码会自动显示在控制台。</p>
+    <div class="hint">登录成功后，顶栏会显示 QQ 在线；如果使用框架接管，顶栏会显示对应框架状态。</div>
+    <button class="green" id="open3">打开控制台扫码</button>
+    <div style="display:flex;gap:10px;margin-top:10px">
+      <button data-prev="2" style="flex:1;margin-top:0">← 上一步</button>
+      <button class="green" data-next="4" style="flex:1;margin-top:0;margin-left:0">下一步：填模型 →</button>
+    </div>
+  </div>
+
+  <!-- 第 5 步：模型 -->
+  <div class="card hide" id="s4">
+    <h2>配置模型 Key</h2>
+    <p class="why">控制台 → 控制 → 模型：先点「DeepSeek / 硅基流动 / OpenAI 官方」预设自动填地址和模型，再点「添加模型」填一个 OpenAI 兼容 Key。DeepSeek 即可。</p>
+    <div class="hint">只填 Key，不修改其它配置也能用。填好后可以点「测当前」验证。</div>
+    <button class="green" id="open4">打开控制台 → 模型</button>
+    <div style="display:flex;gap:10px;margin-top:10px">
+      <button data-prev="3" style="flex:1;margin-top:0">← 上一步</button>
+      <button class="green" data-next="5" style="flex:1;margin-top:0;margin-left:0">下一步：完成 →</button>
+    </div>
+  </div>
+
+  <!-- 第 6 步：完成 -->
+  <div class="card hide" id="s5">
+    <h2>完成</h2>
+    <p class="why">现在可以私聊/群聊了。需要框架接管时，到「控制 → 扩展」启动一个框架，再到「控制 → 接管」选择「框架接管」。</p>
     <div id="finallist"></div>
     <button class="green" id="open" style="margin-top:14px">进入控制台</button>
-    <button class="ghost" id="prev2">← 上一步</button>
+    <button data-prev="4">← 上一步</button>
   </div>
 </main>
 
@@ -115,7 +164,7 @@ button:disabled{opacity:.45}
 
 <script>
 const B = (typeof Android !== "undefined") ? Android : null;
-const TOTAL = 3;
+const TOTAL = 6;
 let step = 0;
 
 function $(id){ return document.getElementById(id); }
@@ -138,10 +187,14 @@ function row(k, v, st){
   return '<div class="chk"><span class="d ' + (st||"") + '"></span><span class="k">' + k +
          '</span><span class="v">' + (v||"—") + '</span></div>';
 }
+function json(s){
+  if (s && typeof s === "object") return s;
+  try{ return JSON.parse(s || "null"); }catch(e){ return null; }
+}
 
 /* ---------- 统一进度：步骤占比 + 步内进度 ---------- */
-const STEP_BASE = [0, 40, 72];          // 三步分别占总进度的起点
-const STEP_SPAN = [40, 32, 28];         // 每步占的区间
+const STEP_BASE = [0, 16, 32, 56, 72, 88];
+const STEP_SPAN = [16, 16, 24, 16, 16, 12];
 
 const PROGRESS = [
   ["未开始", 0], ["检查容器", 8], ["创建容器", 15], ["容器就绪", 32],
@@ -149,26 +202,24 @@ const PROGRESS = [
   ["NapCat 就绪", 90], ["启动协议端", 94], ["协议端已启动", 100]
 ];
 function progressOf(st){
+  st = String(st || "");
   let p = 0;
   for (const kv of PROGRESS){ if (st.indexOf(kv[0]) >= 0) p = Math.max(p, kv[1]); }
   return p;
 }
 
 let _shown = 0, _target = 0, _raf = null;
-
 function easeOutCubic(t){ return 1 - Math.pow(1 - t, 3); }
-
-/* 非线性过渡：每次都从当前值平滑追到目标值 */
 function setProgress(pct){
   _target = Math.max(0, Math.min(100, pct));
   if (_raf) return;
-  const start = _shown, from = _shown, to = _target;
+  const from = _shown, to = _target;
   const t0 = performance.now(), dur = 650;
   _raf = requestAnimationFrame(function step_(now){
     const k = Math.min(1, (now - t0) / dur);
     _shown = from + (to - from) * easeOutCubic(k);
     const el = $("bar");
-    if (el) el.style.width = _shown.toFixed(1) + "%";
+    if (el) el.style.transform = "scaleX(" + (_shown / 100).toFixed(4) + ")";
     if (k < 1 && Math.abs(_target - _shown) > 0.3){
       _raf = requestAnimationFrame(step_);
     } else {
@@ -179,8 +230,6 @@ function setProgress(pct){
 }
 
 let _pShown = 0, _pTarget = 0, _pRaf = null;
-
-/* 卡片内准备进度：0~100，独立缓动 */
 function setPrepProgress(pct){
   _pTarget = Math.max(0, Math.min(100, pct));
   if (_pRaf) return;
@@ -190,7 +239,7 @@ function setPrepProgress(pct){
     const k = Math.min(1, (now - t0) / dur);
     _pShown = from + (to - from) * easeOutCubic(k);
     const el = $("pbar");
-    if (el) el.style.width = _pShown.toFixed(1) + "%";
+    if (el) el.style.transform = "scaleX(" + (_pShown / 100).toFixed(4) + ")";
     if (k < 1 && Math.abs(_pTarget - _pShown) > 0.3){
       _pRaf = requestAnimationFrame(tick);
     } else {
@@ -200,21 +249,81 @@ function setPrepProgress(pct){
   });
 }
 
-function overallProgress(stepNo, stageText){
-  const base = STEP_BASE[stepNo] || 0;
-  const span = STEP_SPAN[stepNo] || 30;
-  if (stepNo !== 0) {
-    return base + (stepNo === 1 ? span * 0.6 : span);
-  }
-  return base + span * (progressOf(stageText) / 100);
+let autoPct = 0;
+function setAutoProgress(pct){
+  autoPct = Math.max(0, Math.min(100, pct));
+  const el = $("apbar");
+  if (el) el.style.transform = "scaleX(" + (autoPct / 100).toFixed(4) + ")";
+  setProgress(overallProgress(1, ""));
 }
 
+function overallProgress(stepNo, stageText){
+  const base = STEP_BASE[stepNo] || 0;
+  const span = STEP_SPAN[stepNo] || 0;
+  if (stepNo === 1) return base + span * (autoPct / 100);
+  if (stepNo === 2) return base + span * (progressOf(stageText) / 100);
+  if (stepNo === 5) return 100;
+  return base;
+}
+
+/* ---------- 自动准备内置框架 ---------- */
+function provName(id){
+  const key = String(id || "");
+  const known = {astrbot:"AstrBot", koishi:"Koishi", nonebot2:"NoneBot2"};
+  if (!key) return "…";
+  return known[key.toLowerCase()] || key;
+}
+function provElapsed(ms){
+  const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  if (sec < 60) return sec + " 秒";
+  return Math.floor(sec / 60) + " 分 " + (sec % 60) + " 秒";
+}
+function provPhase(ph){
+  ph = String(ph || "");
+  if (!ph) return "准备中…";
+  if (/deps|依赖/i.test(ph)) return "安装依赖…";
+  if (/extract|unzip|解压/i.test(ph)) return "解压…";
+  if (/download|下载/i.test(ph)) return "下载…";
+  return ph + "…";
+}
+function refreshAuto(){
+  const st = $("autostate");
+  let d = json(call("frameworkProvisionState"));
+  if (!d || typeof d !== "object"){
+    if (st) st.textContent = "正在后台准备运行环境与内置框架（约 1~2 分钟，可先继续下一步）";
+    setAutoProgress(Math.max(autoPct, 10));
+    return;
+  }
+  const done = Array.isArray(d.done) ? d.done.length : 0;
+  const total = Number(d.total) || 4;
+  if (d.error && !d.busy){
+    if (st) st.textContent = "内置框架准备失败：" + d.error + "；可先继续，稍后到控制台查看";
+    setAutoProgress(Math.max(autoPct, 8));
+    return;
+  }
+  if (d.busy){
+    const s = "正在自动准备内置框架：" + provName(d.current) + "（" + provPhase(d.phase) +
+      (Number(d.elapsedMs) > 0 ? " " + provElapsed(d.elapsedMs) : "") +
+      "）" + done + "/" + total;
+    if (st) st.textContent = s;
+    setAutoProgress(Math.max(6, done / total * 100));
+    return;
+  }
+  if (done >= total){
+    if (st) st.textContent = "内置框架准备完成：" + done + "/" + total + "；控制 → 扩展 会显示 " + done + " 个框架";
+    setAutoProgress(100);
+    return;
+  }
+  if (st) st.textContent = "正在初始化…（可先继续下一步，准备会在后台继续）";
+  setAutoProgress(Math.max(autoPct, 12));
+}
+
+/* ---------- 状态查询 ---------- */
 function refreshPkg(){
   const has = call("extHasPayload") === true;
   $("pkgstate").textContent = has ? "已就绪" : "未选择";
   $("pkgstate").style.color = has ? "var(--green)" : "var(--dim)";
 }
-
 function refreshPerm(){
   const a11y = call("a11yEnabled") === true;
   const batt = call("batteryOk") === true;
@@ -222,7 +331,6 @@ function refreshPerm(){
     row("无障碍服务", a11y ? "已开启" : "未开启", a11y ? "ok" : "wait") +
     row("电池优化", batt ? "已放行" : "未放行", batt ? "ok" : "wait");
 }
-
 function refreshFinal(){
   const rt = call("runtimeReady") === true;
   const ctn = call("containerReady") === true;
@@ -241,15 +349,24 @@ function show(n){
     if (c) c.classList.toggle("hide", i !== step);
   }
   $("stepnum").textContent = "第 " + (step + 1) + " / " + TOTAL + " 步";
-  try { localStorage.setItem("wz3", String(step)); } catch(e){}
+  try { localStorage.setItem("wz6", String(step)); } catch(e){}
   call("navStep", step, TOTAL);
   setProgress(overallProgress(step, $("pstate") ? $("pstate").textContent : ""));
-  if (step === 1) { refreshPerm(); autoAsk(); }
-  if (step === 2) refreshFinal();
+  if (step === 1) { refreshAuto(); refreshPerm(); autoAsk(); }
+  if (step === 2) { refreshPkg(); }
+  if (step === 5) refreshFinal();
 }
 
-/* ---------- 第 1 步 ---------- */
-$("pickdeb").onclick = function(){ call("extPick"); toast("选一个 .deb 文件"); setTimeout(refreshPkg, 1500); };
+/* 通用下一步 / 上一步 */
+document.querySelectorAll("[data-next]").forEach(function(b){
+  b.onclick = function(){ show(parseInt(this.getAttribute("data-next"), 10) || 0); };
+});
+document.querySelectorAll("[data-prev]").forEach(function(b){
+  b.onclick = function(){ show(parseInt(this.getAttribute("data-prev"), 10) || 0); };
+});
+
+/* ---------- 第 3 步：导入 QQ / 准备 ---------- */
+$("pickdeb").onclick = function(){ call("extPick"); toast("选一个 Linux QQ 的 .deb 文件"); setTimeout(refreshPkg, 1500); };
 
 let watchTimer = null;
 $("go").onclick = function(){
@@ -268,7 +385,7 @@ $("go").onclick = function(){
     if (!st) st = "准备中";
     $("pstate").textContent = st;
     setPrepProgress(progressOf(st));
-    setProgress(overallProgress(0, st));
+    setProgress(overallProgress(2, st));
     if (st.indexOf("可以") >= 0 || st.indexOf("失败") >= 0 ||
         st.indexOf("没装上") >= 0 || st.indexOf("超时") >= 0){
       clearInterval(watchTimer);
@@ -278,9 +395,7 @@ $("go").onclick = function(){
   }, 1200);
 };
 
-$("next0").onclick = function(){ show(1); };
-
-/* ---------- 第 2 步：自动申请 ---------- */
+/* ---------- 第 2 步：权限自动申请 ---------- */
 let asked = false;
 function autoAsk(){
   if (asked) return;
@@ -297,12 +412,11 @@ $("reperm").onclick = function(){
   toast("已打开设置，按提示开启");
   setTimeout(refreshPerm, 1500);
 };
-$("prev1").onclick = function(){ show(0); };
-$("next1").onclick = function(){ show(2); };
 
-/* ---------- 第 3 步 ---------- */
+/* ---------- 第 4/5/6 步：打开控制台 ---------- */
+$("open3").onclick = function(){ call("openConsole"); };
+$("open4").onclick = function(){ call("openConsole"); };
 $("open").onclick = function(){ call("openConsole"); };
-$("prev2").onclick = function(){ show(1); };
 
 /* ---------- 启动 ---------- */
 (function boot(){
@@ -310,13 +424,13 @@ $("prev2").onclick = function(){ show(1); };
   try { cfg = JSON.parse(call("getConfig") || "{}") || {}; } catch(e){}
   if ($("qq") && cfg.qq) $("qq").value = cfg.qq;
   let saved = 0;
-  try { saved = parseInt(localStorage.getItem("wz3") || "0", 10) || 0; } catch(e){}
+  try { saved = parseInt(localStorage.getItem("wz6") || "0", 10) || 0; } catch(e){}
   show(saved >= 0 && saved < TOTAL ? saved : 0);
   refreshPkg();
   setInterval(function(){
-    if (step === 1) refreshPerm();
-    if (step === 2) refreshFinal();
-  }, 4000);
+    if (step === 1){ refreshAuto(); refreshPerm(); }
+    if (step === 5) refreshFinal();
+  }, 3000);
 })();
 </script>
 </body>

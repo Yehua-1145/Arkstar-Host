@@ -19,37 +19,34 @@
   .app{display:flex;flex-direction:column;height:100%}
 
   header{display:flex;align-items:center;gap:10px;padding:12px 14px;
-    background:linear-gradient(180deg,rgba(11,34,38,.96),rgba(8,24,27,.99));
+    background:#0b2226;
     border-bottom:1px solid rgba(42,212,198,.14);position:relative;z-index:5}
-  header::after{content:"";position:absolute;right:-30px;top:-60px;width:180px;height:180px;
-    border-radius:50%;pointer-events:none;z-index:-1;
-    background:radial-gradient(circle,rgba(42,212,198,.34),rgba(42,212,198,0) 72%);
-    filter:blur(40px)}
   .back{font-size:22px;color:var(--dim);padding:2px 8px}
   .who{flex:1}
   .name{font-weight:700;font-size:15.5px}
   .state{font-size:11.5px;color:var(--dim);display:flex;align-items:center;gap:5px}
   .dot{width:7px;height:7px;border-radius:50%;background:#4b6b70}
   .dot{transition:background .2s ease}
-  .dot.on{background:var(--green);box-shadow:0 0 8px #3ddc9799}
+  .dot.on{background:var(--green)}
   .dot.off{background:var(--red)}
   .dot.warn{background:var(--amber)}
   #state{transition:opacity .12s ease}
   .iconbtn{background:rgba(255,255,255,.04);border:1px solid var(--line);color:var(--txt);
     border-radius:11px;padding:8px 12px;font-size:12.5px}
 
-  main{flex:1;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch}
-  .view{display:none;padding:14px;will-change:opacity,transform}
+  main{flex:1;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;
+    overscroll-behavior:contain}
+  .view{display:none;padding:14px}
   .view.on{display:block;animation:viewIn .2s cubic-bezier(.22,1,.36,1)}
-.view.on.slide-next{animation:slideNext .32s cubic-bezier(.34,1.56,.64,1)}
-.view.on.slide-prev{animation:slidePrev .32s cubic-bezier(.34,1.56,.64,1)}
+.view.on.slide-next{animation:slideNext .22s ease-out}
+.view.on.slide-prev{animation:slidePrev .22s ease-out}
 
   #v-chat{padding:14px 14px 8px}
   .msg{max-width:86%;padding:13px 15px;border-radius:16px;margin-bottom:12px;
     font-size:14.5px;line-height:1.7;white-space:pre-wrap;word-break:break-word;
     animation:pop .18s ease}
-  .me{margin-left:auto;background:linear-gradient(135deg,#2ad4c6,#14a89b);color:#04211f;
-    border-bottom-right-radius:6px;box-shadow:0 2px 10px rgba(20,168,155,.25)}
+  .me{margin-left:auto;background:#20c7ba;color:#04211f;
+    border-bottom-right-radius:6px}
   .ai{background:var(--card);border:1px solid var(--line);border-bottom-left-radius:6px}
   .tool{font-size:11.5px;color:#8fd8d2;background:rgba(255,255,255,.03);
     border:1px solid rgba(42,212,198,.22);border-radius:11px;padding:8px 11px;
@@ -79,12 +76,15 @@
   @keyframes blink{0%,100%{opacity:.25}50%{opacity:1}}
 
   .card{background:var(--card);border:1px solid var(--line);border-radius:16px;
-    padding:16px;margin-bottom:12px}
+    padding:16px;margin-bottom:12px;contain:layout paint}
+  #v-status .card{content-visibility:auto;contain-intrinsic-size:auto 220px}
+  .fwrow,.pmrow,.pmmrow,.skrow,.task,.toolbody{contain:layout paint}
+  .toolbody{overscroll-behavior:contain}
   .card h3{font-size:13px;color:var(--dim);font-weight:600;margin:0 0 12px;
     letter-spacing:.3px}
   .jumpbar{position:sticky;top:0;z-index:8;display:flex;gap:6px;overflow-x:auto;
     padding:5px 0 7px;margin:0 0 10px;background:var(--bg);
-    scrollbar-width:none;-webkit-overflow-scrolling:touch}
+    scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
   .jumpbar::-webkit-scrollbar{display:none}
   .jumpchip{flex:0 0 auto;border:1px solid rgba(42,212,198,.25);
     background:rgba(255,255,255,.03);color:var(--dim);border-radius:999px;
@@ -102,7 +102,8 @@
 
   #logbox{background:#061215;border:1px solid var(--line);border-radius:14px;
     padding:12px;font:11.5px/1.65 ui-monospace,Consolas,monospace;color:#90d9c8;
-    flex:1;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:0}
+    flex:1;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:0;
+    overscroll-behavior:contain;contain:layout paint}
   .logwrap{height:calc(100vh - 200px);display:flex;flex-direction:column;gap:10px}
   .logbar{display:flex;gap:8px}
   .logbar button{flex:1;border:1px solid var(--line);background:rgba(255,255,255,.04);
@@ -134,10 +135,10 @@
     background:rgba(244,119,109,.08)}
   .ghost:active{background:rgba(255,255,255,.08)}
   .savebtn{width:100%;border:0;border-radius:13px;padding:14px;font-weight:600;
-    color:#04211f;background:linear-gradient(135deg,#2ad4c6,#14a89b);margin-top:12px}
+    color:#04211f;background:#2ad4c6;margin-top:12px}
 
   .composer{padding:10px 12px;border-top:1px solid rgba(42,212,198,.14);
-    background:linear-gradient(0deg,#071619,rgba(9,27,30,.97));
+    background:#071619;
     display:flex;gap:8px}
   .composer.hide{display:none}
 #svcbar{position:fixed;left:0;right:0;top:0;z-index:65;display:flex;align-items:center;
@@ -158,7 +159,7 @@
 .askmask{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:80;
   display:flex;align-items:center;justify-content:center;padding:0 18px}
 .askbox{width:100%;max-width:400px;background:#0b1f22;border:1px solid rgba(42,212,198,.25);
-  border-radius:16px;padding:18px 16px 12px;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+  border-radius:16px;padding:18px 16px 12px}
 .askbox p{margin:0 0 16px;font-size:14px;line-height:1.6;color:#dff3f1;white-space:pre-wrap}
 .askrow{display:flex;gap:10px}
 .askrow button{flex:1;padding:11px 0;border-radius:10px;border:1px solid rgba(42,212,198,.3);
@@ -169,7 +170,7 @@
     font-size:15px;background:#0b1e21;border-radius:14px;border:1px solid var(--line);
     resize:none;min-height:46px}
   #send{width:66px;border:0;border-radius:14px;font-weight:700;color:#04211f;
-    letter-spacing:.3px;background:linear-gradient(135deg,#2ad4c6,#14a89b)}
+    letter-spacing:.3px;background:#2ad4c6}
   #send:disabled{opacity:.45}
 
   .tabs{display:flex;border-top:1px solid rgba(42,212,198,.12);background:#071619}
@@ -285,7 +286,7 @@
 .fwcfg .fwswrow .sw{flex:0 0 46px}
 .fwcfg .fwcfgbtns{display:flex;gap:8px;margin-top:11px}
 .fwcfg .fwcfgbtns button{flex:1;border-radius:9px;padding:9px 0;font-size:12.5px}
-.fwcfg .fwcfgbtns .save{border:0;background:linear-gradient(135deg,#2ad4c6,#14a89b);
+.fwcfg .fwcfgbtns .save{border:0;background:#2ad4c6;
   color:#04211f;font-weight:600}
 .fwcfg .fwcfgbtns .cancel{border:1px solid var(--line);background:rgba(255,255,255,.04);
   color:var(--txt)}
@@ -586,11 +587,20 @@
       <div class="card" data-jump="fw">
         <h3>框架</h3>
         <div class="hint" style="margin-top:0">安装、启动框架并修改框架配置</div>
-        <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
-          <button class="ghost" id="fw-pick" style="flex:1;min-width:120px;margin-top:0">＋ 导入框架包</button>
-          <button class="ghost" id="fw-scan" style="flex:1;min-width:120px;margin-top:0">刷新可导入</button>
+        <div id="fw-prov" style="display:none;margin-top:10px;padding:10px;border-radius:10px;border:1px solid rgba(42,212,198,.28);background:rgba(42,212,198,.06)">
+          <div class="hint" id="fw-prov-text" style="margin:0;color:var(--cyan)">正在准备内置框架…</div>
+          <div style="height:4px;border-radius:2px;background:rgba(255,255,255,.1);margin-top:8px;overflow:hidden">
+            <i id="fw-prov-bar" style="display:block;height:100%;width:100%;transform:scaleX(0);transform-origin:left;background:var(--cyan);transition:transform .3s"></i>
+          </div>
         </div>
-        <div id="fw-import-list" style="margin-top:4px"></div>
+        <details id="fw-import-details" style="margin-top:10px">
+          <summary class="hint" style="cursor:pointer">手动导入框架包（可选）</summary>
+          <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+            <button class="ghost" id="fw-pick" style="flex:1;min-width:120px;margin-top:0">＋ 导入框架包</button>
+            <button class="ghost" id="fw-scan" style="flex:1;min-width:120px;margin-top:0">刷新可导入</button>
+          </div>
+          <div id="fw-import-list" style="margin-top:4px"></div>
+        </details>
         <div id="fw-list" style="margin-top:10px"></div>
         <div class="fwerr" id="fw-import-msg" style="margin-top:6px"></div>
       </div>
@@ -1170,6 +1180,8 @@ function show(v){
 
   logStop();
   if (v === "status") logStart();
+  if (v === "status"){ try { provStart(); } catch (e) {} }
+  else { try { provStop(); } catch (e) {} }
   if (v === "status") {
     statusStart();
     try { fwEnter(); } catch (e) {}
@@ -1299,7 +1311,7 @@ function headRefreshNow(){
   if (document.hidden) return Promise.resolve(null);
   if (HEAD_TIMER){ clearTimeout(HEAD_TIMER); HEAD_TIMER = null; }
   return refreshHead().then(function(){
-    headSchedule(HEAD_ONLINE ? 5000 : 2000);
+    headSchedule(5000);
   });
 }
 
@@ -1320,11 +1332,15 @@ function kickAll(){
 }
 
 var FW_HEAD_TIMER = null;
-function fwTopTick(){
-  if (document.hidden) return;
+/* 统一刷新：模式 + 框架列表 + 顶栏，同一 tick 只触发一次 */
+function refreshAll(){
   try { cModeLoad(); } catch (e) {}
   try { fwLoad(); } catch (e) {}
   try { headKick(); } catch (e) {}
+}
+function fwTopTick(){
+  if (document.hidden) return;
+  refreshAll();
 }
 function fwTopStart(){
   if (document.hidden) return;
@@ -1340,6 +1356,7 @@ function pagePause(){
   statusStop();
   fwStop();
   fwTopStop();
+  provStop();
   perfStop();
   logStop();
 }
@@ -1360,6 +1377,7 @@ function pageResume(){
     perfStart();
     logStart();
     loadTasks();
+    try { provStart(); } catch (e) {}
     setTimeout(jumpUpdate, 150);
   } else if (view === "market"){
     try { marketEnter(); } catch (e) {}
@@ -1612,10 +1630,17 @@ function rowHtml(k, v, cls){
   return '<div class="row"><span>' + k + '</span><span class="v ' +
     (cls || "") + '">' + v + '</span></div>';
 }
+/* 相同 HTML 不碰 DOM，减少轮询造成的整块重排 */
+function setHTML(el, h){
+  if (!el) return;
+  if (el._h === h) return;
+  el._h = h;
+  el.innerHTML = h;
+}
 
 function renderStatusRun(q){
   const online = q.online === true;
-  $("st-run").innerHTML =
+  setHTML($("st-run"),
     rowHtml("服务", q.bot ? "运行中" : "未运行", q.bot ? "ok" : "bad") +
     rowHtml("QQ", online ? "在线" : "未登录", online ? "ok" : "bad") +
     rowHtml("协议端", q.proot ? "已连接" : "未连接", q.proot ? "ok" : "bad") +
@@ -1630,7 +1655,7 @@ function renderStatusRun(q){
             (q.sys && q.sys.enabled) ? "ok" : "") +
     rowHtml("掉线", q.drops ? (q.drops + " 次"
            + (q.last_drop && q.last_drop.code ? "（码 " + q.last_drop.code + "）" : ""))
-           : "0 次", q.drops > 5 ? "warn" : "");
+           : "0 次", q.drops > 5 ? "warn" : ""));
 }
 var KA_SIG = "";
 function renderKeepAlive(){
@@ -1807,7 +1832,7 @@ function perfStart(){
   if (document.hidden) return;
   if (!PERF_TIMER){
     perfLoad();
-    PERF_TIMER = setInterval(perfTick, 5000);
+    PERF_TIMER = setInterval(perfTick, 8000);
   } else {
     perfLoad();
   }
@@ -1821,7 +1846,7 @@ async function loadStatus(fast){
   // 保活是桥同步返回，不等网络
   renderKeepAlive();
   if (fast){
-    // 2 秒轮询只刷易变的运行状态，模型/图库不重复拉
+    // 5 秒轮询只刷易变的运行状态，模型/图库不重复拉
     try{
       renderStatusRun(await api("/api/qq"));
     }catch(e){
@@ -1853,7 +1878,7 @@ function statusStart(){
     /* 进入状态页：先完整拉一次（含模型/图库），之后只轮询易变状态 */
     STATUS_BUSY = true;
     loadStatus().catch(function(){}).then(function(){ STATUS_BUSY = false; });
-    STATUS_TIMER = setInterval(statusTick, 2000);
+    STATUS_TIMER = setInterval(statusTick, 5000);
   } else {
     statusTick();
   }
@@ -1957,7 +1982,7 @@ function logStart(){
   logStop();
   if (view !== "status" || document.hidden) return;
   loadLog();
-  logTimer = setInterval(function () { if (followLog) loadLog(); }, 4000);
+  logTimer = setInterval(function () { if (followLog) loadLog(); }, 5000);
 }
 function setLogFollow(on){
   followLog = !!on;
@@ -2693,7 +2718,7 @@ function renderChainList(){
     row.setAttribute("data-idx", idx);
     row.style.cssText = "display:flex;align-items:center;gap:10px;padding:11px 12px;" +
       "border-radius:10px;border:1px solid rgba(42,212,198,.2);background:#08181b;" +
-      "font-size:14px;color:#e6f5f3;touch-action:none;transition:transform .12s ease,box-shadow .12s ease";
+      "font-size:14px;color:#e6f5f3;touch-action:none;transition:transform .12s ease";
     var handle = document.createElement("span");
     handle.textContent = "≡";
     handle.style.cssText = "color:#6fc7bf;font-size:18px;line-height:1;cursor:grab";
@@ -2749,7 +2774,6 @@ function setupChainDrag(){
       var t = e.touches[0];
       drag = { row: row, startY: t.clientY, h: row.offsetHeight + 8,
                idx: parseInt(row.getAttribute("data-idx"), 10) };
-      row.style.boxShadow = "0 6px 20px rgba(0,0,0,.45)";
       row.style.zIndex = "5";
     }, { passive: true });
 
@@ -3846,6 +3870,9 @@ var FW_OPEN = {};        // id -> 详情是否展开
 var FW_BUSY = {};        // "id:动作" -> 处理中
 var FW_CFG = {};         // id -> 配置表单状态 {open,loading,err,fields,values,file,exists}
 var FW_TIMER = null;
+var PROV = {busy:false, current:"", phase:"", elapsedMs:0, done:[], depsReady:[], error:""};
+var PROV_READY = false, PROV_TIMER = null, PROV_WAS_BUSY = false;
+var PROV_TOTAL = 4;
 var FW_BADGE = {
   running:    ["运行中", "running", "ok"],
   stopped:    ["已停止", "stopped", ""],
@@ -5772,15 +5799,148 @@ function fwUp(sec){
   return Math.floor(n / 86400) + " 天";
 }
 
+/* ---------- 全内置版：框架自动预装进度 ---------- */
+function provName(id){
+  var key = String(id || "");
+  if (!key) return "";
+  var known = {astrbot:"AstrBot", koishi:"Koishi", nonebot2:"NoneBot2"};
+  try{
+    if (FW_LIST){
+      for (var i = 0; i < FW_LIST.length; i++){
+        var it = FW_LIST[i] || {};
+        if (String(it.id || "") === key) return String(it.name || key);
+      }
+    }
+  }catch(e){}
+  return known[key.toLowerCase()] || key;
+}
+function provElapsed(ms){
+  var sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  if (sec < 60) return sec + " 秒";
+  var m = Math.floor(sec / 60), s = sec % 60;
+  return m + " 分 " + s + " 秒";
+}
+function provPhaseTxt(ph){
+  ph = String(ph || "");
+  if (!ph) return "准备中…";
+  if (/deps|依赖/i.test(ph)) return "安装依赖…";
+  if (/extract|unzip|解压/i.test(ph)) return "解压…";
+  if (/download|下载/i.test(ph)) return "下载…";
+  return ph + "…";
+}
+function provDepsMissing(id){
+  if (!PROV_READY || !PROV.busy) return false;
+  return (PROV.depsReady || []).indexOf(String(id || "")) < 0;
+}
+function provPaint(){
+  var box = $("fw-prov"), txt = $("fw-prov-text"), bar = $("fw-prov-bar");
+  if (!box) return;
+  if (PROV.error && !PROV.busy){
+    box.style.display = "block";
+    if (txt){
+      txt.textContent = "内置框架准备失败：" + PROV.error;
+      txt.style.color = "var(--red)";
+    }
+    if (bar) bar.style.transform = "scaleX(0)";
+    return;
+  }
+  if (!PROV.busy){
+    box.style.display = "none";
+    return;
+  }
+  box.style.display = "block";
+  if (txt){
+    txt.style.color = "var(--cyan)";
+    var name = provName(PROV.current) || "…";
+    var s = "正在准备内置框架：" + name + "（" + provPhaseTxt(PROV.phase);
+    if (PROV.elapsedMs > 0) s += " " + provElapsed(PROV.elapsedMs);
+    s += "）" + (PROV.done || []).length + "/" + PROV_TOTAL;
+    txt.textContent = s;
+  }
+  if (bar){
+    var pct = Math.max(0, Math.min(100, (PROV.done || []).length / PROV_TOTAL * 100));
+    bar.style.transform = "scaleX(" + (pct / 100) + ")";
+  }
+}
+function provButtons(){
+  var box = $("fw-list");
+  if (!box) return;
+  var btns = box.querySelectorAll('button[data-fw="start"]');
+  for (var i = 0; i < btns.length; i++){
+    var b = btns[i];
+    var id = b.getAttribute("data-id") || "";
+    if (provDepsMissing(id)){
+      b.disabled = true;
+      b.textContent = "准备中…";
+    } else {
+      b.disabled = false;
+      if (b.textContent === "准备中…") b.textContent = "启动";
+    }
+  }
+}
+function provTick(){
+  if (document.hidden) return;
+  if (!fwHasBridge("frameworkProvisionState")){
+    PROV_READY = false;
+    PROV.busy = false;
+    PROV.error = "";
+    provPaint();
+    provButtons();
+    provStop();
+    return;
+  }
+  var d = null;
+  try{ d = fwJson(call("frameworkProvisionState")); }catch(e){ d = null; }
+  if (!d || typeof d !== "object"){
+    PROV_READY = false;
+    PROV.busy = false;
+    provPaint();
+    provButtons();
+    return;
+  }
+  PROV_READY = true;
+  var was = PROV_WAS_BUSY || PROV.busy;
+  PROV.busy = !!d.busy;
+  PROV.current = String(d.current || "");
+  PROV.phase = String(d.phase || "");
+  PROV.elapsedMs = Number(d.elapsedMs) || 0;
+  PROV.done = fwIsArr(d.done) ? d.done : [];
+  PROV.depsReady = fwIsArr(d.depsReady) ? d.depsReady : [];
+  PROV.error = d.error ? String(d.error) : "";
+  var tot = Number(d.total);
+  if (isFinite(tot) && tot > 0) PROV_TOTAL = tot;
+  provPaint();
+  provButtons();
+  if (was && !PROV.busy){
+    try { fwLoad(); } catch (e) {}
+    toast(PROV.error ? "内置框架准备失败" : "内置框架准备完成");
+  }
+  PROV_WAS_BUSY = PROV.busy;
+  if (!PROV.busy && (was || PROV.error || (PROV.done || []).length >= PROV_TOTAL)){
+    provStop();
+  }
+}
+function provStart(){
+  if (document.hidden) return;
+  if (PROV_TIMER) return;
+  PROV_TIMER = setInterval(provTick, 3000);
+  provTick();
+}
+function provStop(){
+  if (PROV_TIMER){ clearInterval(PROV_TIMER); PROV_TIMER = null; }
+}
+
 function fwPaint(){
   var box = $("fw-list");
   if (!box) return;
   try { cModeStatusPaint(); } catch (e) {}
   if (!FW_LIST){
+    box._fwHtml = null;
     box.innerHTML = '<div class="fwempty">读不到框架列表（桥方法不可用）</div>';
     return;
   }
   if (!FW_LIST.length){
+    box._fwHtml = null;
     box.innerHTML = '<div class="fwempty">还没装框架。把 &lt;id&gt;.fwpkg 放进 App 的 assets/frameworks/ 后重新安装，或等待后续的"从链接安装"。</div>';
     return;
   }
@@ -5795,6 +5955,7 @@ function fwPaint(){
     meta = port > 0 ? ":" + port : "";
     if (stt === "running" && st.healthy === true) meta += (meta ? " · " : "") + "健康";
     ver = (it.version == null || it.version === "") ? "" : " <b>v" + fwEsc(it.version) + "</b>";
+    var needPrep = provDepsMissing(id);
     h += '<div class="fwrow" data-id="' + fwEsc(id) + '">' +
          '<div class="fwtop"><span class="fwname">' + fwEsc(it.name || id) + ver + '</span>' +
          '<span class="fwst ' + b[1] + '">' + b[0] + '</span></div>' +
@@ -5802,7 +5963,9 @@ function fwPaint(){
          '<div class="fwbtns">' +
          (it.installed === false
            ? '<button data-fw="install" data-id="' + fwEsc(id) + '">安装</button>'
-           : '<button data-fw="start" data-id="' + fwEsc(id) + '">启动</button>') +
+           : '<button data-fw="start" data-id="' + fwEsc(id) + '"' +
+             (needPrep ? ' disabled' : '') + '>' +
+             (needPrep ? '准备中…' : '启动') + '</button>') +
          '<button data-fw="stop" data-id="' + fwEsc(id) + '">停止</button>' +
          (port > 0 && stt === "running"
            ? '<button data-fw="open" data-id="' + fwEsc(id) + '" data-port="' + port + '">打开</button>'
@@ -5832,6 +5995,13 @@ function fwPaint(){
     if (FW_CFG[id] && FW_CFG[id].open) h += fwCfgHtml(id);
     h += "</div>";
   }
+  if (box._fwHtml === h){
+    updateStopFwBtn();
+    fwPluginPaint();
+    try { headKick(); } catch (e) {}
+    return;
+  }
+  box._fwHtml = h;
   box.innerHTML = h;
   updateStopFwBtn();
   fwPluginPaint();
@@ -6164,11 +6334,7 @@ function fwAct(id, act, btn){
 
 /* 框架列表轮询：状态页/设置页可见时每 8 秒 */
 function fwPoll(){
-  if (FW_TIMER) return;
-  FW_TIMER = setInterval(function () {
-    if (document.hidden || (view !== "settings" && view !== "status")) return;
-    fwLoad();
-  }, 8000);
+  /* 框架列表统一由 refreshAll/fwTopTick 每 10 秒刷新，避免重复轮询 */
 }
 function fwStop(){
   if (FW_TIMER){ clearInterval(FW_TIMER); FW_TIMER = null; }
