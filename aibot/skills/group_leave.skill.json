@@ -1,0 +1,17 @@
+{
+  "id": "group_leave",
+  "name": "退群播报",
+  "version": "0.1.0",
+  "description": "有人退群时在群里说一声",
+  "author": "arkstar",
+  "license": "NonCommercial-1.0",
+  "enabled": true,
+  "requires": ["send"],
+  "trigger": [
+    {"type": "event", "name": "leave", "kinds": ["group_decrease"]}
+  ],
+  "permissions": {"roles": ["owner", "admin", "member"], "default_role": "member"},
+  "rate_limit": {"per_user": 10, "window": 60},
+  "action": {"type": "template", "text": "{{user_name}} 离开了群 🐟"},
+  "on_error": ""
+}

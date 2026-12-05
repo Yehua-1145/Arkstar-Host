@@ -41,9 +41,10 @@ STATE_FILE_NAME = "_state.json"
 STATE_SAVE_INTERVAL = 10.0      # 运行中 hits 最多每 10 秒落盘一次（出错立即落盘）
 STATE_SYNC_INTERVAL = 2.0       # 最多每 2 秒看一眼别的进程是否改了 enabled
 
-ALLOWED_CAPABILITIES = ("llm", "http", "storage")
-# 宿主目前真实提供的能力：llm 还没接进 skill（P1 再说），没声明的调用一律拒绝
-RUNTIME_CAPABILITIES = {"llm": False, "http": True, "storage": True}
+ALLOWED_CAPABILITIES = ("llm", "http", "storage", "send")
+# 宿主目前真实提供的能力：llm 还没接进 skill（P1 再说），没声明的调用一律拒绝。
+# send = 允许技能发消息（事件技能的 template/builtin 回包要用）。
+RUNTIME_CAPABILITIES = {"llm": False, "http": True, "storage": True, "send": True}
 
 DEFAULT_HTTP_TIMEOUT = 8
 MAX_HTTP_TIMEOUT = 20
@@ -55,6 +56,10 @@ DEFAULT_ERROR_REPLY = "技能执行失败了，稍后再试"
 DEFAULT_ROLE = "member"
 ALL_ROLES = ("owner", "admin", "member")
 ALL_SCOPES = ("private", "group")
+# 事件类技能（P1）：宿主把 OneBot notice 归一化成这些 kind 再匹配
+EVENT_KINDS = ("group_increase", "group_decrease", "group_admin", "poke", "recall")
+# OneBot 细分撤回事件统一归到 recall，技能里写 recall / group_recall 都能匹配
+EVENT_KIND_ALIASES = {"group_recall": "recall", "friend_recall": "recall"}
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 _VAR_RE = re.compile(r"\{\{\s*([A-Za-z0-9_]+)\s*\}\}")
@@ -267,6 +272,112 @@ def _builtin_file_save(runtime, skill, ctx, action):
                      "bytes": int(out.get("bytes") or 0)}}
 
 
+def _action_text(action, variables, key="text"):
+    return render(str(action.get(key) or ""), variables).strip()
+
+
+def _int_or_none(value):
+    try:
+        return int(str(value).strip())
+    except Exception:
+        return None
+
+
+def _builtin_send_group(runtime, skill, ctx, action):
+    """主动发群消息：{"text": "...", "group_id": "{{group_id}}"(可选), "at_user": "{{user_id}}"(可选)}"""
+    variables = runtime._base_vars(ctx)
+    text = _action_text(action, variables)
+    if not text:
+        return {"error": "send_group 缺少 text"}
+    gid = action.get("group_id")
+    gid = _int_or_none(render(str(gid), variables)) if gid not in (None, "") else _int_or_none(
+        ctx.get("group_id"))
+    if not gid:
+        return {"error": "send_group 缺少 group_id"}
+    at_user = action.get("at_user")
+    at_uid = _int_or_none(render(str(at_user), variables)) if at_user not in (None, "", False) else None
+    if at_uid:
+        text = "[CQ:at,qq=%d] %s" % (at_uid, text)
+    return {"messages": [{"mtype": "group", "uid": 0, "group_id": gid,
+                          "text": text[:MAX_REPLY_CHARS]}]}
+
+
+def _builtin_at_user(runtime, skill, ctx, action):
+    """群里 @ 某人并附一句话：{"user_id": "{{user_id}}", "text": "..."}"""
+    variables = runtime._base_vars(ctx)
+    uid = action.get("user_id")
+    uid = _int_or_none(render(str(uid), variables)) if uid not in (None, "") else _int_or_none(
+        variables.get("user_id") or variables.get("uid"))
+    if not uid:
+        return {"error": "at_user 缺少 user_id"}
+    gid = action.get("group_id")
+    gid = _int_or_none(render(str(gid), variables)) if gid not in (None, "") else _int_or_none(
+        ctx.get("group_id"))
+    if not gid:
+        return {"error": "at_user 缺少 group_id（私聊里不能 @）"}
+    text = _action_text(action, variables)
+    message = "[CQ:at,qq=%d]" % uid
+    if text:
+        message += " " + text
+    return {"messages": [{"mtype": "group", "uid": uid, "group_id": gid,
+                          "text": message[:MAX_REPLY_CHARS]}]}
+
+
+def _builtin_send_text(runtime, skill, ctx, action):
+    """通用发文本：{"text": "...", "mtype": "group/private/auto"(可选), "target"(可选)}"""
+    variables = runtime._base_vars(ctx)
+    text = _action_text(action, variables)
+    if not text:
+        return {"error": "send_text 缺少 text"}
+    mode = str(action.get("mtype") or action.get("mode") or "auto").strip().lower()
+    if mode not in ("group", "private", "auto"):
+        return {"error": "send_text 的 mtype 只能是 group/private/auto"}
+    if mode == "auto":
+        mode = "group" if ctx.get("group_id") else "private"
+    if mode == "group":
+        target = action.get("target") or action.get("group_id") or ctx.get("group_id")
+        gid = _int_or_none(render(str(target), variables)) if target not in (None, "") else None
+        if not gid:
+            return {"error": "send_text(group) 缺少 target/group_id"}
+        return {"messages": [{"mtype": "group", "uid": 0, "group_id": gid,
+                              "text": text[:MAX_REPLY_CHARS]}]}
+    target = (action.get("target") or action.get("user_id")
+              or ctx.get("uid") or (ctx.get("event") or {}).get("user_id"))
+    uid = _int_or_none(render(str(target), variables)) if target not in (None, "") else None
+    if not uid:
+        return {"error": "send_text(private) 缺少 target/user_id"}
+    return {"messages": [{"mtype": "private", "uid": uid, "group_id": None,
+                          "text": text[:MAX_REPLY_CHARS]}]}
+
+
+_POKE_LINES_LOCAL = (
+    "在的在的，别戳啦 🐋",
+    "戳一下长一斤（假的）",
+    "本鱼在，有事说事",
+    "再戳就变成鱼丸了 🍡",
+    "嗯？找本鱼？",
+)
+
+
+def _builtin_poke_reply(runtime, skill, ctx, action):
+    """被戳时随机回一句（完全离线）；action.lines 可覆盖。"""
+    lines = action.get("lines") if isinstance(action.get("lines"), list) else []
+    lines = [str(x) for x in lines if str(x).strip()][:20] or list(_POKE_LINES_LOCAL)
+    return {"reply": random.choice(lines)}
+
+
+def _builtin_recall_log(runtime, skill, ctx, action):
+    """撤回事件：写技能日志（默认只记录；技能 reply 模板可再发一条群提示）。"""
+    ev = ctx.get("event") or {}
+    runtime._log("事件 recall: group_id=%s user_id=%s operator_id=%s message_id=%s"
+                 % (ev.get("group_id"), ev.get("user_id"),
+                    ev.get("operator_id"), ev.get("message_id")))
+    name = str(ev.get("user_name") or "").strip()
+    if not name and ev.get("user_id"):
+        name = "用户%s" % ev.get("user_id")
+    return {"vars": {"user_name": name or "有人"}}
+
+
 BUILTINS = {
     "time": {"fn": _builtin_time, "requires": (), "desc": "当前时间"},
     "echo": {"fn": _builtin_echo, "requires": (), "desc": "原样回显"},
@@ -277,6 +388,16 @@ BUILTINS = {
                        "desc": "检查到期提醒（timer 用）"},
     "file_save": {"fn": _builtin_file_save, "requires": (),
                   "desc": "把文本存成文件到共享目录 files/Shared"},
+    "send_group": {"fn": _builtin_send_group, "requires": ("send",),
+                   "desc": "发群消息（可用 {{变量}}）"},
+    "at_user": {"fn": _builtin_at_user, "requires": ("send",),
+                "desc": "群内 @ 某人并附一句话"},
+    "send_text": {"fn": _builtin_send_text, "requires": ("send",),
+                  "desc": "通用发文本（群/私聊）"},
+    "poke_reply": {"fn": _builtin_poke_reply, "requires": ("send",),
+                   "desc": "被戳时随机回一句（离线）"},
+    "recall_log": {"fn": _builtin_recall_log, "requires": (),
+                   "desc": "记录撤回事件（不主动发消息）"},
 }
 
 
@@ -339,6 +460,27 @@ def _norm_trigger(raw):
             raise SkillError("timer trigger 需要 interval（秒）")
         out["interval"] = max(5, min(interval, 86400))
         out["scopes"] = ["timer"]
+    elif typ == "event":
+        kinds = raw.get("kinds")
+        if isinstance(kinds, str):
+            kinds = [kinds]
+        if not isinstance(kinds, (list, tuple)) or not kinds:
+            raise SkillError("event trigger 缺少 kinds")
+        out["kinds"] = []
+        for k in kinds:
+            k = str(k).strip().lower()
+            k = EVENT_KIND_ALIASES.get(k, k)
+            if not k:
+                continue
+            if k not in EVENT_KINDS:
+                raise SkillError("未知事件 kind: %s（可用: %s）"
+                                 % (k, ", ".join(EVENT_KINDS)))
+            if k not in out["kinds"]:
+                out["kinds"].append(k)
+        if not out["kinds"]:
+            raise SkillError("event trigger 的 kinds 全是空的")
+        # 事件不是按消息文本/scope 触发的，置一个占位避免被当消息 trigger 扫到
+        out["scopes"] = ["event"]
     else:
         raise SkillError("不支持的 trigger 类型: %s" % typ)
     if raw.get("action") is not None:
@@ -378,6 +520,11 @@ def _norm_action(raw):
             raise SkillError("未知内置动作: %s（可用: %s）"
                              % (name, ", ".join(sorted(BUILTINS))))
         out["name"] = name
+        # 发送类内置动作需要参数（text/at_user/target/lines…），原样保留
+        for key in ("text", "group_id", "user_id", "at_user", "target",
+                    "mtype", "mode", "lines"):
+            if key in raw:
+                out[key] = raw[key]
     elif typ == "template":
         text = str(raw.get("text") or raw.get("template") or "")
         if not text:
@@ -522,6 +669,68 @@ BUILTIN_SKILLS = [
         "rate_limit": {"per_user": 15, "window": 60},
         "action": {"type": "builtin", "name": "dice"},
         "on_error": "骰子卡住了，再丢一次试试",
+    },
+    # ---- 事件类技能（P1）：qq_bot 收到 OneBot notice 时交给它们 ----
+    {
+        "id": "group_welcome",
+        "name": "入群欢迎",
+        "version": "0.1.0",
+        "description": "有人入群时自动发欢迎语（改本文件 action.text 即可换欢迎语）",
+        "author": "arkstar",
+        "requires": ["send"],
+        "enabled": True,
+        "trigger": [{"type": "event", "name": "welcome",
+                     "kinds": ["group_increase"]}],
+        "permissions": {"roles": ["owner", "admin", "member"], "default_role": "member"},
+        "rate_limit": {"per_user": 3, "window": 60},
+        "action": {"type": "template",
+                   "text": "欢迎 {{user_name}} 加入本群！[CQ:at,qq={{user_id}}]"},
+        "on_error": "",
+    },
+    {
+        "id": "group_leave",
+        "name": "退群播报",
+        "version": "0.1.0",
+        "description": "有人退群时在群里说一声",
+        "author": "arkstar",
+        "requires": ["send"],
+        "enabled": True,
+        "trigger": [{"type": "event", "name": "leave",
+                     "kinds": ["group_decrease"]}],
+        "permissions": {"roles": ["owner", "admin", "member"], "default_role": "member"},
+        "rate_limit": {"per_user": 10, "window": 60},
+        "action": {"type": "template", "text": "{{user_name}} 离开了群 🐟"},
+        "on_error": "",
+    },
+    {
+        "id": "poke",
+        "name": "被戳回应",
+        "version": "0.1.0",
+        "description": "有人戳机器人时随机回一句（离线，不需要模型）",
+        "author": "arkstar",
+        "requires": ["send"],
+        "enabled": True,
+        "trigger": [{"type": "event", "name": "poke", "kinds": ["poke"]}],
+        "permissions": {"roles": ["owner", "admin", "member"], "default_role": "member"},
+        "rate_limit": {"per_user": 5, "window": 60},
+        "action": {"type": "builtin", "name": "poke_reply"},
+        "on_error": "",
+    },
+    {
+        "id": "recall",
+        "name": "撤回记录",
+        "version": "0.1.0",
+        "description": "记录消息撤回事件；默认关闭，启用后会在群里提示一句",
+        "author": "arkstar",
+        "requires": ["send"],
+        "enabled": False,
+        "trigger": [{"type": "event", "name": "recall",
+                     "kinds": ["recall", "group_recall", "friend_recall"]}],
+        "permissions": {"roles": ["owner", "admin", "member"], "default_role": "member"},
+        "rate_limit": {"per_user": 20, "window": 60},
+        "action": {"type": "builtin", "name": "recall_log"},
+        "reply": "⚠️ {{user_name}} 撤回了一条消息",
+        "on_error": "",
     },
 ]
 
@@ -760,6 +969,16 @@ class SkillRuntime(object):
             result = []
             for skill in items:
                 st = self._state["stats"].get(skill["id"]) or {}
+                trigger_types = []
+                event_kinds = []
+                for trig in skill["triggers"]:
+                    typ = trig.get("type") or ""
+                    if typ and typ not in trigger_types:
+                        trigger_types.append(typ)
+                    if typ == "event":
+                        for k in trig.get("kinds") or []:
+                            if k not in event_kinds:
+                                event_kinds.append(k)
                 result.append({
                     "id": skill["id"],
                     "name": skill["name"],
@@ -770,6 +989,10 @@ class SkillRuntime(object):
                         skill["id"], skill.get("enabled", True))),
                     "hits": int(st.get("hits") or 0),
                     "last_error": str(st.get("last_error") or ""),
+                    # P1：插件库页/控制台用（旧客户端忽略新字段即可）
+                    "trigger_type": trigger_types[0] if trigger_types else "",
+                    "trigger_types": trigger_types,
+                    "event_kinds": event_kinds,
                 })
             return result
 
@@ -835,7 +1058,7 @@ class SkillRuntime(object):
 
     def _match_text(self, skill, text, mtype):
         for trig in skill["triggers"]:
-            if trig["type"] == "timer":
+            if trig["type"] in ("timer", "event"):
                 continue
             if mtype not in trig["scopes"]:
                 continue
@@ -843,6 +1066,53 @@ class SkillRuntime(object):
             if variables is not None:
                 return trig, variables
         return None
+
+    # ---------------- 匹配：事件 ----------------
+    @staticmethod
+    def _norm_event_kind(kind):
+        kind = str(kind or "").strip().lower()
+        return EVENT_KIND_ALIASES.get(kind, kind)
+
+    def _match_event_trigger(self, trig, kind, ctx):
+        if trig.get("type") != "event":
+            return None
+        if kind not in (trig.get("kinds") or []):
+            return None
+        variables = dict(ctx.get("event") or {})
+        variables["event_kind"] = kind
+        return variables
+
+    def _iter_event_matches(self, kind, ctx):
+        role = str(ctx.get("role") or DEFAULT_ROLE)
+        with self._lock:
+            skills = list(self._skills.values())
+        matches = []
+        for skill in skills:
+            if not self._enabled(skill):
+                continue
+            if role not in skill["permissions"]["roles"]:
+                continue
+            for trig in skill["triggers"]:
+                variables = self._match_event_trigger(trig, kind, ctx)
+                if variables is not None:
+                    matches.append((skill, trig, variables))
+                    break
+        return matches
+
+    def match_event(self, kind, event_ctx=None):
+        """返回命中该事件的技能列表（只看匹配，不执行）。"""
+        self._sync_state()
+        kind = self._norm_event_kind(kind)
+        ctx = dict(event_ctx or {})
+        ctx.setdefault("now", time.time())
+        out = []
+        for skill, trig, _variables in self._iter_event_matches(kind, ctx):
+            out.append({"id": skill["id"], "name": skill["name"],
+                        "kinds": list(trig.get("kinds") or [])})
+        return out
+
+    def has_event(self, kind, event_ctx=None):
+        return bool(self.match_event(kind, event_ctx))
 
     # ---------------- 执行 ----------------
     def _base_vars(self, ctx):
@@ -861,6 +1131,9 @@ class SkillRuntime(object):
         for k, v in (ctx.get("match") or {}).items():
             if k != "text":
                 variables[k] = v
+        # 事件类技能：{{group_id}}/{{user_id}}/{{user_name}}/{{operator_id}}/{{text}}/{{time}}
+        for k, v in (ctx.get("event") or {}).items():
+            variables[str(k)] = "" if v is None else v
         return variables
 
     def _cap_denied(self, skill, cap):
@@ -905,6 +1178,9 @@ class SkillRuntime(object):
         denied = self._cap_denied(skill, "http")
         if denied:
             return {"ok": False, "error": denied, "denied": True}
+        if ctx.get("dry_run"):
+            # WebUI 调试：不真的发外部请求（避免测试按钮变成外呼/计费）
+            return {"ok": True, "reply": "[dry-run] 未发起真实 HTTP 请求"}
         url = render(action.get("url") or "", base_vars).strip()
         if not url.lower().startswith(("http://", "https://")):
             return {"ok": False, "error": "url 渲染后不合法: %r" % url[:120]}
@@ -1023,7 +1299,8 @@ class SkillRuntime(object):
                           % (skill["id"], uid_key, retry))
                 return {"skill_id": skill["id"], "matched": True, "rate_limited": True,
                         "reply": rate.get("reply") or DEFAULT_RATE_REPLY, "error": ""}
-        self._state_record(skill["id"], hit=True)
+        if not bypass:
+            self._state_record(skill["id"], hit=True)
         result = self._run_action(skill, action, run_ctx)
         if not result.get("ok"):
             err = str(result.get("error") or "unknown error")[:300]
@@ -1037,6 +1314,104 @@ class SkillRuntime(object):
         return {"skill_id": skill["id"], "matched": True, "rate_limited": False,
                 "reply": reply, "error": "",
                 "messages": result.get("messages") or []}
+
+    # ---------------- 执行：事件 ----------------
+    def _event_route(self, ctx):
+        event = ctx.get("event") or {}
+        gid = _int_or_none(event.get("group_id") or ctx.get("group_id"))
+        uid = _int_or_none(event.get("user_id") or ctx.get("uid"))
+        if gid:
+            return {"mtype": "group", "uid": uid or 0, "group_id": gid}
+        if uid:
+            return {"mtype": "private", "uid": uid, "group_id": None}
+        return None
+
+    def _normalize_event_messages(self, skill, result, ctx):
+        messages = []
+        for msg in (result.get("messages") or []):
+            if not isinstance(msg, dict) or not msg.get("text"):
+                continue
+            mtype = "group" if msg.get("mtype") == "group" else "private"
+            gid = _int_or_none(msg.get("group_id"))
+            uid = _int_or_none(msg.get("uid"))
+            if mtype == "group" and not gid:
+                continue
+            if mtype == "private" and not uid:
+                continue
+            messages.append({"mtype": mtype, "uid": uid or 0,
+                             "group_id": gid if mtype == "group" else None,
+                             "text": str(msg.get("text"))[:MAX_REPLY_CHARS]})
+            if len(messages) >= 5:
+                break
+        reply = str(result.get("reply") or "").strip()
+        if reply and not messages:
+            route = self._event_route(ctx)
+            if route:
+                route["text"] = reply[:MAX_REPLY_CHARS]
+                messages.append(route)
+        return messages
+
+    def _execute_event(self, skill, trig, variables, ctx, kind, bypass=False):
+        now = float(ctx.get("now") or time.time())
+        run_ctx = dict(ctx)
+        run_ctx["text"] = str(ctx.get("text") or "")
+        run_ctx["match"] = dict(variables)
+        run_ctx["trigger"] = trig
+        run_ctx["now"] = now
+        run_ctx["skill_id"] = skill["id"]
+        run_ctx["event_kind"] = kind
+        action = trig.get("action") or skill.get("action")
+        rate = skill.get("rate_limit")
+        if rate and not bypass:
+            event = ctx.get("event") or {}
+            uid_key = str(event.get("user_id") or ctx.get("uid") or "")
+            ok, retry = self._rate_take(skill["id"], uid_key, rate, now)
+            if not ok:
+                self._log("技能 %s 事件限流 kind=%s uid=%s（%.0fs 后可再试）"
+                          % (skill["id"], kind, uid_key, retry))
+                return {"skill_id": skill["id"], "kind": kind, "ok": True,
+                        "rate_limited": True, "messages": [], "reply": "",
+                        "error": ""}
+        if not bypass:
+            self._state_record(skill["id"], hit=True)
+        result = self._run_action(skill, action, run_ctx)
+        if not result.get("ok"):
+            err = str(result.get("error") or "unknown error")[:300]
+            self._log("技能 %s 事件执行失败 kind=%s: %s" % (skill["id"], kind, err))
+            self._state_record(skill["id"], error=err)
+            return {"skill_id": skill["id"], "kind": kind, "ok": False,
+                    "rate_limited": False, "messages": [], "reply": "",
+                    "error": err}
+        messages = self._normalize_event_messages(skill, result, ctx)
+        if messages:
+            denied = self._cap_denied(skill, "send")
+            if denied:
+                self._log("技能 %s 被拒绝：%s" % (skill["id"], denied))
+                self._state_record(skill["id"], error=denied)
+                return {"skill_id": skill["id"], "kind": kind, "ok": False,
+                        "rate_limited": False, "messages": [], "reply": "",
+                        "error": denied}
+        return {"skill_id": skill["id"], "kind": kind, "ok": True,
+                "rate_limited": False, "messages": messages, "reply": "",
+                "error": ""}
+
+    def handle_event(self, kind, event_ctx=None):
+        """执行命中该事件的技能；返回结果列表（每项含待发送的 messages）。"""
+        self._sync_state()
+        kind = self._norm_event_kind(kind)
+        if not kind:
+            return []
+        ctx = dict(event_ctx or {})
+        ctx.setdefault("now", time.time())
+        results = []
+        for skill, trig, variables in self._iter_event_matches(kind, ctx):
+            try:
+                results.append(self._execute_event(skill, trig, variables,
+                                                   ctx, kind))
+            except Exception as e:
+                self._log("技能 %s 事件执行异常: %s" % (skill["id"], e))
+                self._state_record(skill["id"], error=str(e)[:300])
+        return results
 
     # ---------------- 对消息入口 ----------------
     def handle_text(self, text, ctx=None):
@@ -1108,7 +1483,7 @@ class SkillRuntime(object):
 
     # ---------------- WebUI 调试 ----------------
     def test(self, skill_id, text, ctx=None):
-        """控制台调试：绕过 enabled/限流，dry_run 不写技能存储；http 仍会真实请求。"""
+        """控制台调试：绕过 enabled/限流，dry_run 不写技能存储、不发真实 http。"""
         sid = str(skill_id or "").strip()
         text = str(text or "").strip()
         skill = self.get_skill(sid)
@@ -1128,6 +1503,45 @@ class SkillRuntime(object):
         out = {"ok": not result.get("error"),
                "reply": result.get("reply") or "",
                "skill_id": sid}
+        if result.get("error"):
+            out["error"] = result["error"]
+        return out
+
+    def test_event(self, skill_id, kind, ctx=None):
+        """控制台调试事件技能：dry-run（不写存储、不发真实 http、不真的发消息）。
+
+        返回 {"ok","skill_id","kind","messages":[...],"reply","error"?}。
+        """
+        sid = str(skill_id or "").strip()
+        kind = self._norm_event_kind(kind)
+        skill = self.get_skill(sid)
+        if not skill:
+            return {"ok": False, "error": "没有这个技能: %s" % sid,
+                    "skill_id": sid, "kind": kind, "messages": [], "reply": ""}
+        ctx = dict(ctx or {})
+        ctx.setdefault("role", "owner")
+        ctx.setdefault("event", {})
+        if not isinstance(ctx.get("event"), dict):
+            ctx["event"] = {}
+        ctx["event"].setdefault("event_kind", kind)
+        ctx["dry_run"] = True
+        trig = None
+        variables = None
+        for candidate in skill["triggers"]:
+            variables = self._match_event_trigger(candidate, kind, ctx)
+            if variables is not None:
+                trig = candidate
+                break
+        if trig is None:
+            return {"ok": False,
+                    "error": "该技能没有匹配此事件 kind 的 trigger（kinds 不包含 %s）"
+                             % kind,
+                    "skill_id": sid, "kind": kind, "messages": [], "reply": ""}
+        result = self._execute_event(skill, trig, variables, ctx, kind,
+                                     bypass=True)
+        out = {"ok": bool(result.get("ok")), "skill_id": sid, "kind": kind,
+               "messages": result.get("messages") or [],
+               "reply": result.get("reply") or ""}
         if result.get("error"):
             out["error"] = result["error"]
         return out

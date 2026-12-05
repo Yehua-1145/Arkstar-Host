@@ -519,11 +519,14 @@ public class RuntimeManager implements Runnable {
     /** 把 assets/aibot/ 下的程序复制到 files/aibot（写死文件名，getAssets().list 不可靠）。 */
     private static final String[] AIBOT_FILES = {
             "agent.py", "config.py", "console.py", "prefetch.py", "prefetch.bin",
-            "qq_bot.py", "webui.py", "qq_system.py", "a11y_backend.py", "skills.py", "capability.py", "shared_files.py", "alerts.py", "qq_system_ai.py", "market_astrbot.py"
+            "qq_bot.py", "webui.py", "qq_system.py", "a11y_backend.py", "skills.py", "capability.py", "shared_files.py", "alerts.py", "qq_system_ai.py", "market_astrbot.py", "market_koishi.py", "plugin_broker.py", "plugin_broker.py"
     };
     private static final String[] AIBOT_ASSETS = {"bili_avatar.png", "welcome.gif"};
     /** 内置技能定义：assets/aibot/skills/ -> files/aibot/skills/（skills.py 里另有兜底副本） */
-    private static final String[] AIBOT_SKILLS = {"reminder.skill.json", "dice.skill.json"};
+    private static final String[] AIBOT_SKILLS = {
+            "reminder.skill.json", "dice.skill.json", "file_save.skill.json",
+            "group_welcome.skill.json", "group_leave.skill.json",
+            "poke.skill.json", "recall.skill.json"};
 
     private void copyAibot(File aibot) throws Exception {
         // 版本标记：APK 升级后强制重写程序文件（否则老 .py 会一直留着）

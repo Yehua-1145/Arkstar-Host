@@ -1997,6 +1997,81 @@ class Bridge {
             return Frameworks.errJson("保存配置失败：" + t);
         }
     }
+
+    // ---------- Koishi 插件市场：npm 在容器内执行（FrameworkMarket） ----------
+    // 页面流程：frameworkMarketInstall(Sized) 开始（立即返回）→ 轮询
+    // frameworkMarketState() 拿最终 {"ok","log","needRestart","restarted"}；
+    // 成功后可选调 Python POST /api/market/koishi/record（幂等，写同一份记录）。
+
+    /** 已装插件记录（只读 data/market_&lt;id&gt;.json，由市场/Java 安装记录维护）。 */
+    @JavascriptInterface
+    public String frameworkMarketInstalled(String id) {
+        try {
+            return FrameworkMarket.installedJson(act, id).toString();
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "frameworkMarketInstalled 失败 " + t);
+            return Frameworks.errJson("读取插件市场记录失败：" + t);
+        }
+    }
+
+    /**
+     * 异步安装：立即返回 {"ok","busy","started","log","needRestart"}，
+     * 最终结果轮询 frameworkMarketState()。version 传空 = 最新版本。
+     */
+    @JavascriptInterface
+    public String frameworkMarketInstall(String id, String pkg, String version) {
+        try {
+            return FrameworkMarket.startInstall(act, id, pkg, version, 0,
+                    act.container(), act).toString();
+        } catch (Throwable t) {
+            return Frameworks.errJson("启动安装失败：" + t);
+        }
+    }
+
+    /**
+     * 同 frameworkMarketInstall，带体积上限（MB，Python 市场条目的
+     * install_size_mb 透传）：&gt;200 直接拒绝（4GB 设备内存约束）。
+     */
+    @JavascriptInterface
+    public String frameworkMarketInstallSized(String id, String pkg, String version, int maxSizeMb) {
+        try {
+            return FrameworkMarket.startInstall(act, id, pkg, version, maxSizeMb,
+                    act.container(), act).toString();
+        } catch (Throwable t) {
+            return Frameworks.errJson("启动安装失败：" + t);
+        }
+    }
+
+    /** 同步安装（阻塞调用线程，最多几分钟）：直接返回最终 {"ok","log","needRestart"}。 */
+    @JavascriptInterface
+    public String frameworkMarketInstallWait(String id, String pkg, String version, int maxSizeMb) {
+        try {
+            return FrameworkMarket.installBlocking(act, id, pkg, version, maxSizeMb,
+                    act.container(), act).toString();
+        } catch (Throwable t) {
+            return Frameworks.errJson("安装失败：" + t);
+        }
+    }
+
+    /** 异步卸载：立即返回 started，最终结果轮询 frameworkMarketState()。 */
+    @JavascriptInterface
+    public String frameworkMarketUninstall(String id, String pkg) {
+        try {
+            return FrameworkMarket.startUninstall(act, id, pkg, act.container(), act).toString();
+        } catch (Throwable t) {
+            return Frameworks.errJson("启动卸载失败：" + t);
+        }
+    }
+
+    /** 市场任务状态（页面每 1~2 秒轮询）：busy/done/phase/ok/log/needRestart/restarted/err。 */
+    @JavascriptInterface
+    public String frameworkMarketState() {
+        try {
+            return FrameworkMarket.stateJson().toString();
+        } catch (Throwable t) {
+            return "{\"busy\":false,\"done\":true,\"ok\":false,\"err\":\"状态读取失败\"}";
+        }
+    }
 }
 
 /**
@@ -2841,6 +2916,38 @@ class FwJob implements Runnable {
             } else if ("cfgset".equals(action)) {
                 String payload = parts.length > 2 ? parts[2] : "{}";
                 out = Frameworks.configSet(act, id, payload).toString();
+            } else if ("marketinstalled".equals(action)) {
+                out = FrameworkMarket.installedJson(act, id).toString();
+            } else if ("marketstate".equals(action)) {
+                out = FrameworkMarket.stateJson().toString();
+            } else if ("marketinstall".equals(action)) {
+                // 调试：--es fw "marketinstall:koishi:koishi-plugin-chess@4.3.0[:maxSizeMb]"
+                String rest = parts.length > 2 ? parts[2].trim() : "";
+                int maxMb = 0;
+                int colon = rest.lastIndexOf(':');
+                if (colon > 0) {
+                    String num = rest.substring(colon + 1).trim();
+                    if (num.matches("\\d{1,5}")) {
+                        maxMb = Integer.parseInt(num);
+                        rest = rest.substring(0, colon).trim();
+                    }
+                }
+                String pkg = rest;
+                String ver = "";
+                int at = rest.lastIndexOf('@');
+                if (at > 0) {
+                    pkg = rest.substring(0, at).trim();
+                    ver = rest.substring(at + 1).trim();
+                }
+                out = FrameworkMarket.installBlocking(act, id, pkg, ver, maxMb, c, act).toString();
+            } else if ("marketuninstall".equals(action)) {
+                // 调试：--es fw "marketuninstall:koishi:koishi-plugin-chess"
+                String pkg = parts.length > 2 ? parts[2].trim() : "";
+                out = FrameworkMarket.uninstallBlocking(act, id, pkg, c, act).toString();
+            } else if ("exec".equals(action)) {
+                // 调试：--es fw "exec:koishi:<sh 命令>"，与框架启动同一 bind 视图
+                String cmd = parts.length > 2 ? parts[2] : "";
+                out = Frameworks.exec(act, id, cmd, 300, c, act).toString();
             } else if ("importpack".equals(action)) {
                 // 调试：--es fw "importpack:/sdcard/Download/Arkstar/xxx.fwpkg"
                 String p = spec.indexOf(':') >= 0

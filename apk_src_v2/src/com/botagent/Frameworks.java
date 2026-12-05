@@ -666,6 +666,8 @@ public final class Frameworks {
                 return "安装失败：安装包和 assets 里都没有 manifest.json";
             }
             writeText(manifestFile(ctx, id), mf.toString(2));
+            // 初始数据合并：包内 root/data/plugins/* → 宿主持久 data/plugins/*（只补不覆盖）
+            mergeInitialPlugins(ctx, id, root);
 
             // 3) 执行 install.steps[]
             String workdir = workdirOf(mf);
@@ -739,6 +741,77 @@ public final class Frameworks {
         }
     }
 
+    /**
+     * 把包内 root/data/plugins/* 合并到 host data/plugins/*。
+     * 只补不覆盖：目标已有同名文件/目录直接跳过，避免覆盖用户配置/已装插件。
+     * data 下其它内容（config 等）完全不碰；任何异常只记日志，不影响安装。
+     */
+    static void mergeInitialPlugins(Context ctx, String id, File root) {
+        try {
+            File src = new File(root, "data/plugins");
+            if (!src.isDirectory()) {
+                return;
+            }
+            File dst = new File(dataDir(ctx, id), "plugins");
+            if (!dst.isDirectory() && !dst.mkdirs() && !dst.isDirectory()) {
+                android.util.Log.i("botagent", "FW data/plugins 建不了目标目录 " + dst);
+                return;
+            }
+            File[] kids = src.listFiles();
+            if (kids == null) {
+                return;
+            }
+            int copied = 0;
+            int skipped = 0;
+            int failed = 0;
+            for (File k : kids) {
+                try {
+                    File target = new File(dst, k.getName());
+                    if (target.exists()) {
+                        skipped++;
+                        continue;
+                    }
+                    copyPluginTree(k, target);
+                    copied++;
+                } catch (Throwable t) {
+                    failed++;
+                    android.util.Log.i("botagent", "FW data/plugins 复制失败 "
+                            + k.getName() + " : " + t);
+                }
+            }
+            android.util.Log.i("botagent", "FW data/plugins 初始合并 " + id
+                    + " copied=" + copied + " skipped=" + skipped + " failed=" + failed);
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "FW data/plugins 合并异常 " + id + " : " + t);
+        }
+    }
+
+    /** 插件目录复制：不跟随符号链接（防止包内恶意链接把宿主目录拖进来）。 */
+    static void copyPluginTree(File src, File dst) throws java.io.IOException {
+        if (src == null || !src.exists()) {
+            return;
+        }
+        try {
+            if (java.nio.file.Files.isSymbolicLink(src.toPath())) {
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        if (src.isDirectory()) {
+            dst.mkdirs();
+            File[] fs = src.listFiles();
+            if (fs != null) {
+                for (File f : fs) {
+                    copyPluginTree(f, new File(dst, f.getName()));
+                }
+            }
+        } else {
+            dst.getParentFile().mkdirs();
+            java.nio.file.Files.copy(src.toPath(), dst.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
     // ---------------------------------------------------------------- 启动
 
     /** 分配端口 → 生成 run.sh → 后台 proot 启动 run.cmd，输出进 logs/run.log。 */
@@ -792,6 +865,8 @@ public final class Frameworks {
             }
             int port = plan.primary;
             String realCmd = cmd.replace("${PORT}", port > 0 ? String.valueOf(port) : "");
+            // 4GB 设备把 node 堆上限下调（config.json 的 perf 段可覆盖，见 heapCapMb）
+            realCmd = applyHeapCap(ctx, id, realCmd);
 
             // run.sh 落在框架目录；内容在容器里执行
             StringBuilder sh = new StringBuilder(256);
@@ -1133,6 +1208,223 @@ public final class Frameworks {
                 }
             } catch (Throwable ignored) {
             }
+        }
+    }
+
+    // ---------------------------------------------------------------- 容器执行（插件市场用）
+
+    /**
+     * 在容器里执行一段 sh 命令（插件市场/调试用），返回
+     * {"ok","rc","out","err","timeout","ms"}：
+     *   · bind 表与框架启动完全一致（root/ → run.workdir，data/ → workdir/data），
+     *     所以命令里的 /opt/koishi 就是宿主 frameworks/&lt;id&gt;/root；
+     *   · stdout/stderr 分开落到容器 /tmp 再读回（Container.run 本身只合并输出）；
+     *   · out/err 各截断到 4000 字（保留头尾），退出码用 [FW_RC] 尾标记回传；
+     *   · 默认超时 300 秒，安装插件传 600。
+     */
+    public static JSONObject exec(Context ctx, String id, String shCommand, MainActivity ui) {
+        return exec(ctx, id, shCommand, 300, null, ui);
+    }
+
+    /** 同上，可指定超时（秒）。 */
+    public static JSONObject exec(Context ctx, String id, String shCommand, int timeoutSec,
+                                  MainActivity ui) {
+        return exec(ctx, id, shCommand, timeoutSec, null, ui);
+    }
+
+    /** argv 版本：每个参数单独 shq 后拼成一条命令（参数不经过 shell 再解析）。 */
+    public static JSONObject execArgv(Context ctx, String id, String[] argv, int timeoutSec,
+                                      Container c, MainActivity ui) {
+        StringBuilder sb = new StringBuilder();
+        if (argv != null) {
+            for (int i = 0; i < argv.length; i++) {
+                if (sb.length() > 0) {
+                    sb.append(' ');
+                }
+                sb.append(shq(argv[i]));
+            }
+        }
+        return exec(ctx, id, sb.toString(), timeoutSec, c, ui);
+    }
+
+    /** 同 exec，可传入现有 Container（null 时新建）。 */
+    public static JSONObject exec(Context ctx, String id, String shCommand, int timeoutSec,
+                                  Container container, MainActivity ui) {
+        JSONObject r = new JSONObject();
+        long t0 = System.currentTimeMillis();
+        File outHost = null;
+        File errHost = null;
+        try {
+            r.put("ok", false);
+            r.put("rc", -1);
+            r.put("out", "");
+            r.put("err", "");
+            if (!safeId(id)) {
+                r.put("err", "无效的框架 id");
+                return r;
+            }
+            JSONObject mf = readJson(manifestFile(ctx, id));
+            if (mf == null) {
+                r.put("err", "还没安装，读不到 manifest.json");
+                return r;
+            }
+            Container c = container == null ? new Container(ctx) : container;
+            if (!c.ready()) {
+                r.put("err", "容器还没创建");
+                return r;
+            }
+            String workdir = workdirOf(mf);
+            if ("/".equals(workdir) || workdir.contains("..")) {
+                r.put("err", "manifest 的 run.workdir 非法：" + workdir);
+                return r;
+            }
+            int sec = timeoutSec <= 0 ? 300 : Math.min(timeoutSec, 3600);
+            String tok = Long.toHexString(System.nanoTime()) + "_"
+                    + Math.abs(Thread.currentThread().getId() % 1000);
+            String outName = ".fw_exec_" + tok + ".out";
+            String errName = ".fw_exec_" + tok + ".err";
+            String outGuest = "/tmp/" + outName;
+            String errGuest = "/tmp/" + errName;
+            File tmpDir = new File(c.dir(), "tmp");
+            tmpDir.mkdirs();
+            outHost = new File(tmpDir, outName);
+            errHost = new File(tmpDir, errName);
+            String body = shCommand == null ? "" : shCommand.trim();
+            if (body.length() == 0) {
+                body = "true";
+            }
+            // 外层 timeout 兜底；内层捕获用户命令退出码；stdout/stderr 分离落盘
+            String inner = "cd " + shq(workdir) + " 2>/dev/null || { echo "
+                    + shq("workdir 不存在: " + workdir) + " >&2; echo \"[FW_RC]3\"; exit 3; }\n"
+                    + "{ " + body + "\n} >" + shq(outGuest) + " 2>" + shq(errGuest) + "\n"
+                    + "__fwrc=$?\n"
+                    + "echo \"[FW_RC]$__fwrc\"\n";
+            String outer = "timeout " + sec + " /bin/sh -c " + shq(inner)
+                    + "; __fwto=$?; echo \"[FW_TO]$__fwto\"";
+            String runOut = c.run(new String[]{"/bin/sh", "-c", outer},
+                    sec + 25, ui, bindsFor(ctx, id, c, workdir), workdir);
+            int rc = parseRc(runOut);
+            int toRc = Integer.MIN_VALUE;
+            int ti = runOut == null ? -1 : runOut.lastIndexOf("[FW_TO]");
+            if (ti >= 0) {
+                try {
+                    toRc = Integer.parseInt(runOut.substring(ti + 7).trim());
+                } catch (Throwable ignored) {
+                }
+            }
+            boolean badRun = runOut == null || runOut.indexOf("运行失败") >= 0;
+            boolean timeout = (toRc == 124) || runOut != null && runOut.indexOf("(超时)") >= 0;
+            if (rc == Integer.MIN_VALUE && toRc != Integer.MIN_VALUE) {
+                rc = toRc;
+            }
+            String outText = readClip(outHost, 4000);
+            String errText = readClip(errHost, 4000);
+            if (timeout) {
+                String tip = "(超时：超过 " + sec + " 秒，已终止)";
+                errText = errText.length() == 0 ? tip : errText + "\n" + tip;
+            }
+            if (badRun && errText.length() == 0) {
+                errText = tail(runOut, 4000);
+            }
+            r.put("out", outText);
+            r.put("err", errText);
+            r.put("rc", rc == Integer.MIN_VALUE ? -1 : rc);
+            r.put("timeout", timeout);
+            r.put("ok", !badRun && !timeout && rc == 0);
+            r.put("ms", System.currentTimeMillis() - t0);
+            return r;
+        } catch (Throwable t) {
+            try {
+                r.put("err", "容器执行失败：" + t);
+                r.put("ok", false);
+            } catch (Throwable ignored) {
+            }
+            return r;
+        } finally {
+            try {
+                if (outHost != null) {
+                    outHost.delete();
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (errHost != null) {
+                    errHost.delete();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 4GB 内存约束
+
+    /** 设备总内存（MB）；读不到返回 0。 */
+    static int deviceTotalMb(Context ctx) {
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager)
+                    ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am == null) {
+                return 0;
+            }
+            android.app.ActivityManager.MemoryInfo mi =
+                    new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            return (int) (mi.totalMem / 1048576L);
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /**
+     * node 堆上限（MB）。0 = 不改 manifest 里的默认值。
+     * config.json 的 perf 段可覆盖（优先级从高到低）：
+     *   &lt;id&gt;_heap_mb / &lt;id&gt;HeapMb → framework_heap_mb / frameworkHeapMb
+     *   → node_heap_mb / nodeHeapMb；合法范围 64~1024。
+     * 没有覆盖时：4GB 机型（totalMem ≤ 4600MB）用 160，其它保持 manifest 的 192。
+     */
+    static int heapCapMb(Context ctx, String id) {
+        try {
+            JSONObject perf = Extension.readPerf(ctx);
+            if (perf != null) {
+                String fid = id == null ? "" : id;
+                String[] keys = new String[]{
+                        fid + "_heap_mb", fid + "HeapMb",
+                        "framework_heap_mb", "frameworkHeapMb",
+                        "node_heap_mb", "nodeHeapMb"};
+                for (int i = 0; i < keys.length; i++) {
+                    String k = keys[i];
+                    if (k.length() == 0 || !perf.has(k)) {
+                        continue;
+                    }
+                    int v = perf.optInt(k, 0);
+                    if (v >= 64 && v <= 1024) {
+                        return v;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        int total = deviceTotalMb(ctx);
+        if (total > 0 && total <= 4600) {
+            return 160;
+        }
+        return 0;
+    }
+
+    /** 把 run.cmd 里的 --max-old-space-size=N 换成按设备/配置算出的值。 */
+    static String applyHeapCap(Context ctx, String id, String cmd) {
+        if (cmd == null || cmd.indexOf("--max-old-space-size=") < 0) {
+            return cmd;
+        }
+        try {
+            int mb = heapCapMb(ctx, id);
+            if (mb <= 0) {
+                return cmd;
+            }
+            android.util.Log.i("botagent", "FW 堆上限调整 " + id + " -> " + mb + "MB");
+            return cmd.replaceAll("--max-old-space-size=\\d+", "--max-old-space-size=" + mb);
+        } catch (Throwable t) {
+            return cmd;
         }
     }
 
@@ -2083,6 +2375,51 @@ public final class Frameworks {
             return new String(b, b.length - maxBytes, maxBytes, StandardCharsets.UTF_8);
         } catch (Throwable t) {
             return s.length() > maxBytes ? s.substring(s.length() - maxBytes) : s;
+        }
+    }
+
+    /** 截断到 maxChars 字：保留头尾（超长输出头尾都重要，中间打省略标记）。 */
+    static String clip(String s, int maxChars) {
+        if (s == null) {
+            return "";
+        }
+        if (maxChars <= 0 || s.length() <= maxChars) {
+            return s;
+        }
+        int half = Math.max(1, maxChars / 2);
+        int headLen = Math.min(half, s.length());
+        int tailLen = Math.min(maxChars - headLen, s.length() - headLen);
+        return s.substring(0, headLen) + "\n…(截断 "
+                + (s.length() - maxChars) + " 字)…\n"
+                + s.substring(s.length() - tailLen);
+    }
+
+    /** 读文件并截断；大文件只读头尾各 maxChars/4 字节，避免把超大输出读进内存。 */
+    static String readClip(File f, int maxChars) {
+        try {
+            if (f == null || !f.isFile() || f.length() == 0) {
+                return "";
+            }
+            long len = f.length();
+            if (len <= (long) maxChars * 8L) {
+                return clip(readText(f), maxChars);
+            }
+            int edge = Math.max(2048, maxChars / 4);
+            byte[] hb = new byte[edge];
+            byte[] tb = new byte[edge];
+            java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r");
+            try {
+                raf.readFully(hb);
+                raf.seek(len - edge);
+                raf.readFully(tb);
+            } finally {
+                closeQuietly(raf);
+            }
+            String head = new String(hb, StandardCharsets.UTF_8);
+            String tailText = new String(tb, StandardCharsets.UTF_8);
+            return clip(head + "\n…(截断)…\n" + tailText, maxChars);
+        } catch (Throwable t) {
+            return "";
         }
     }
 
