@@ -1,0 +1,20 @@
+{
+  "id": "group_welcome",
+  "name": "入群欢迎",
+  "version": "0.1.0",
+  "description": "有人入群时自动发欢迎语（改本文件 action.text 即可换欢迎语）",
+  "author": "arkstar",
+  "license": "NonCommercial-1.0",
+  "enabled": true,
+  "requires": ["send"],
+  "trigger": [
+    {"type": "event", "name": "welcome", "kinds": ["group_increase"]}
+  ],
+  "permissions": {"roles": ["owner", "admin", "member"], "default_role": "member"},
+  "rate_limit": {"per_user": 3, "window": 60},
+  "action": {
+    "type": "template",
+    "text": "欢迎 {{user_name}} 加入本群！[CQ:at,qq={{user_id}}]"
+  },
+  "on_error": ""
+}

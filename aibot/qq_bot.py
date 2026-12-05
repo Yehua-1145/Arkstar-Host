@@ -47,6 +47,13 @@ try:
 except Exception:
     _caps_lib = None
 
+try:
+    # 插件中间人（broker，默认关）：技能命中后、能力路由/模型之前的统一编排
+    # （astrbot -> host_caps -> skills 链、熔断、审计由 plugin_broker 负责）
+    import plugin_broker as _broker_lib
+except Exception:
+    _broker_lib = None
+
 html_unescape = _html.unescape
 
 NAPCAT_WS = os.environ.get("PHONEAGENT_NAPCAT_WS") or "ws://127.0.0.1:3001"
@@ -463,6 +470,207 @@ def _skill_dispatch(ws, mtype, uid, group_id, text):
     return True
 
 
+# ==================== 事件类技能（OneBot notice → skill）====================
+# group_increase / group_decrease / group_admin / notify(poke) / *_recall
+# 命中技能就由技能动作发消息（走 _send_text，复用现有发送通道），否则回落到
+# 下面旧版硬编码的欢迎/戳一戳逻辑（保持兼容）。
+def _event_self_id(data):
+    try:
+        return int(data.get("self_id") or _ctx().get("self_id") or BOT_UIN or 0)
+    except Exception:
+        return 0
+
+
+def _event_kind(data):
+    """OneBot notice → 统一 kind；不认识的返回空串。"""
+    nt = str(data.get("notice_type") or "")
+    st = str(data.get("sub_type") or "")
+    if nt == "group_increase":
+        return "group_increase"
+    if nt == "group_decrease":
+        return "group_decrease"
+    if nt == "group_admin":
+        return "group_admin"
+    if nt in ("notify", "poke") and (st == "poke" or nt == "poke"):
+        return "poke"
+    if nt in ("group_recall", "friend_recall"):
+        return "recall"
+    return ""
+
+
+def _event_ctx_from_notice(data, kind):
+    ev = {
+        "group_id": data.get("group_id"),
+        "user_id": data.get("user_id"),
+        "user_name": str(data.get("nickname") or data.get("card") or ""),
+        "operator_id": data.get("operator_id") or 0,
+        "target_id": data.get("target_id") or 0,
+        "message_id": str(data.get("message_id") or ""),
+        "notice_type": str(data.get("notice_type") or ""),
+        "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "text": "",
+    }
+    if kind == "poke":
+        # OneBot: user_id=戳的人, target_id=被戳的人；技能变量按约定 user_id 取被戳者
+        ev["operator_id"] = data.get("user_id") or 0
+        ev["user_id"] = data.get("target_id") or 0
+        ev["target_id"] = data.get("target_id") or 0
+    elif kind == "recall":
+        ev["operator_id"] = data.get("operator_id") or data.get("user_id") or 0
+        ev["user_id"] = data.get("user_id") or 0
+    else:
+        ev["operator_id"] = data.get("operator_id") or 0
+    gid = ev.get("group_id")
+    try:
+        ev["group_id"] = int(gid) if gid not in (None, "", 0) else None
+    except Exception:
+        ev["group_id"] = None
+    for key in ("user_id", "operator_id", "target_id"):
+        try:
+            ev[key] = int(ev.get(key) or 0)
+        except Exception:
+            ev[key] = 0
+    return ev
+
+
+def _event_role(ev):
+    owner = int(OWNER_UID or 0)
+    if owner and owner in (ev.get("user_id"), ev.get("operator_id")):
+        return "owner"
+    return "member"
+
+
+def _event_allowed(ev):
+    """群事件只看 allowed_groups；非群事件只看主人/私聊白名单。"""
+    gid = ev.get("group_id")
+    if gid:
+        return int(gid) in ALLOWED_GROUPS
+    uid = int(ev.get("user_id") or 0)
+    return bool(uid) and (uid == OWNER_UID or uid in ALLOWED_PRIVATE_UIDS)
+
+
+def _skill_event_precheck(data):
+    """返回 (kind, ctx) 表示该交给事件技能；不处理返回 None。"""
+    kind = _event_kind(data)
+    if not kind:
+        return None
+    ev = _event_ctx_from_notice(data, kind)
+    if kind == "poke":
+        self_id = _event_self_id(data)
+        if self_id and ev.get("target_id") != self_id:
+            return None          # 群里 A 戳 B，不归技能管
+        try:
+            _poker = int(data.get("user_id") or 0)
+        except Exception:
+            _poker = 0
+        if self_id and _poker == self_id:
+            return None          # 机器人自己戳别人
+    elif kind in ("group_increase", "group_decrease"):
+        self_id = _event_self_id(data)
+        if self_id and ev.get("user_id") == self_id:
+            return None          # 机器人自己被拉进/踢出群，不欢迎/播报自己
+    if not _event_allowed(ev):
+        return None
+    rt = _skills_runtime()
+    if rt is None:
+        return None
+    ctx = {"event": ev, "group_id": ev.get("group_id"),
+           "uid": ev.get("user_id"),
+           "mtype": "group" if ev.get("group_id") else "private",
+           "role": _event_role(ev), "text": ev.get("text") or "",
+           "now": time.time()}
+    try:
+        if not rt.has_event(kind, ctx):
+            return None
+    except Exception as e:
+        log("skill event match error: %s" % e)
+        return None
+    return kind, ctx
+
+
+def _event_fetch_name(ctx):
+    """OneBot notice 不带昵称，后台线程里补一次；失败就算了。"""
+    ev = ctx.get("event") or {}
+    uid = int(ev.get("user_id") or 0)
+    if not uid:
+        return ""
+    gid = ev.get("group_id")
+    try:
+        if gid:
+            ok, _msg, data = _call_full(_WS, {
+                "action": "get_group_member_info",
+                "params": {"group_id": int(gid), "user_id": uid,
+                           "no_cache": True}}, timeout=2)
+            if ok and isinstance(data, dict):
+                return str(data.get("card") or data.get("nickname") or "")
+        else:
+            ok, _msg, data = _call_full(_WS, {
+                "action": "get_stranger_info",
+                "params": {"user_id": uid, "no_cache": True}}, timeout=2)
+            if ok and isinstance(data, dict):
+                return str(data.get("nickname") or "")
+    except Exception:
+        pass
+    return ""
+
+
+def _skill_event_run(kind, ctx):
+    try:
+        rt = _skills_runtime()
+        if rt is None:
+            return
+        ev = ctx.get("event") or {}
+        if not str(ev.get("user_name") or "").strip():
+            name = _event_fetch_name(ctx)
+            if not name:
+                name = {"group_increase": "新群友",
+                        "group_decrease": "群友"}.get(kind, "")
+            if name:
+                ev["user_name"] = name
+                ctx["event"] = ev
+        for res in rt.handle_event(kind, ctx):
+            for msg in res.get("messages") or []:
+                # 私聊撤回事件：提醒主人，而不是私聊撤回消息的那个人
+                if kind == "recall" and msg.get("mtype") == "private":
+                    try:
+                        if OWNER_UID:
+                            msg["uid"] = int(OWNER_UID)
+                    except Exception:
+                        pass
+                try:
+                    _send_text(_WS, msg.get("mtype") or "private",
+                               msg.get("uid"), msg.get("group_id"),
+                               msg.get("text") or "", timeout=20)
+                    log("skill event reply: %s kind=%s -> %s"
+                        % (res.get("skill_id"), kind,
+                           (msg.get("text") or "")[:60]))
+                except Exception as e:
+                    log("skill event send failed: %s" % e)
+            if res.get("error"):
+                log("skill event error: %s kind=%s: %s"
+                    % (res.get("skill_id"), kind, res.get("error")))
+            elif res.get("rate_limited"):
+                log("skill event rate-limited: %s kind=%s"
+                    % (res.get("skill_id"), kind))
+    except Exception as e:
+        log("skill event worker error: %s" % e)
+
+
+def _skill_event_handle(data):
+    """notice 入口：True 表示已交给事件技能（跳过旧版硬编码欢迎/戳一戳）。"""
+    try:
+        prepared = _skill_event_precheck(data)
+    except Exception as e:
+        log("skill event precheck error: %s" % e)
+        return False
+    if not prepared:
+        return False
+    kind, ctx = prepared
+    threading.Thread(target=_skill_event_run, args=(kind, ctx),
+                     daemon=True).start()
+    return True
+
+
 # ==================== 能力路由（能力桥）====================
 # 技能没命中时，按优先级把消息转给其它框架（AstrBot / NoneBot2 / Koishi / Yunzai）。
 # 总开关：config.json -> {"caps": {"enabled": true}}（默认关，改完重启生效）。
@@ -552,6 +760,72 @@ def _caps_dispatch(ws, mtype, uid, group_id, text, at_me, source="builtin"):
         _reply(ws, mtype, uid, group_id, reply)
     except Exception as e:
         log("caps reply failed: %s" % e)
+    return True
+
+
+# ==================== 插件中间人（Plugin Broker）====================
+# 技能没命中时先问中间人：按 broker.chain 依次尝试 astrbot -> host_caps -> skills，
+# 超时/熔断/审计都在 plugin_broker 里做；全失败再继续走模型。
+# 总开关：config.json -> {"broker": {"enabled": false}}（默认关，热生效）。
+# 兼容旧路径：broker 关闭时仍走 caps.enabled 的能力路由，两层互不冲突。
+_BROKER_LOCK = threading.Lock()
+_BROKER_RT = {"rt": None, "tried": False}
+
+
+def _broker_runtime():
+    """懒加载中间人；初始化失败只记日志，机器人照常跑。"""
+    if _broker_lib is None:
+        return None
+    with _BROKER_LOCK:
+        if _BROKER_RT["tried"]:
+            return _BROKER_RT["rt"]
+        _BROKER_RT["tried"] = True
+        try:
+            _BROKER_RT["rt"] = _broker_lib.get_runtime(logger=log)
+            log("broker runtime ready")
+        except Exception as e:
+            log("broker runtime init failed: %s" % e)
+            _BROKER_RT["rt"] = None
+        return _BROKER_RT["rt"]
+
+
+def _broker_enabled():
+    """broker 是否开启（每次读 config.json 的 broker 段，改完不用重启）。"""
+    rt = _broker_runtime()
+    if rt is None:
+        return False
+    try:
+        return bool(rt.config_view().get("enabled"))
+    except Exception:
+        return False
+
+
+def _broker_dispatch(ws, mtype, uid, group_id, text, at_me):
+    """插件中间人分发（排在技能之后、模型之前）。返回 True 表示已回复。"""
+    rt = _broker_runtime()
+    if rt is None or not text:
+        return False
+    try:
+        res = rt.dispatch(text, user_id=uid, group_id=group_id or 0,
+                          is_group=(mtype == "group"), at_me=bool(at_me))
+    except Exception as e:
+        log("broker dispatch error: %s" % e)
+        return False
+    if not res or not res.get("ok"):
+        err = str((res or {}).get("error") or "")
+        if err and err != "插件中间人未启用":
+            log("broker miss: %s" % err[:160])
+        return False
+    reply = (res.get("reply") or "").strip()
+    if not reply:
+        return False
+    log("broker hit: %s via=%s uid=%s degraded=%s" % (
+        res.get("handled_by") or "?", res.get("via") or "?", uid,
+        bool(res.get("degraded"))))
+    try:
+        _reply(ws, mtype, uid, group_id, reply)
+    except Exception as e:
+        log("broker reply failed: %s" % e)
     return True
 
 
@@ -1714,6 +1988,13 @@ def _on_message_inner(ws, message):
         log("notice: %s/%s from %s target %s"
             % (_nt, _nst, data.get("user_id"), data.get("target_id")))
 
+        # 事件类技能优先：命中就由技能执行/发消息，跳过下面旧版硬编码逻辑
+        try:
+            if _skill_event_handle(data):
+                return
+        except Exception as e:
+            log("skill event dispatch error: %s" % e)
+
         if _nt in ("notify", "poke") and (_nst == "poke" or _nt == "poke"):
             _puid = data.get("user_id")
             _pgid = data.get("group_id")
@@ -1931,9 +2212,16 @@ def _process_one(item):
     if text and _skill_dispatch(ws, mtype, uid, item.get("group_id"), text):
         return
 
-    # ---- 能力路由（可选，默认关）：技能没命中时问其它框架，命中就直接回复 ----
-    if text and _caps_dispatch(ws, mtype, uid, item.get("group_id"), text,
-                               bool(item.get("at_me", True))):
+    # ---- 插件中间人（可选，默认关）：技能没命中时按 broker.chain 编排 ----
+    # 命中就回复并 return；全失败继续往下（模型）。
+    if text and _broker_dispatch(ws, mtype, uid, item.get("group_id"), text,
+                                 bool(item.get("at_me", True))):
+        return
+
+    # ---- 能力路由（可选，默认关）：只在 broker 关闭时走老路径，两者互不冲突 ----
+    if (text and not _broker_enabled()
+            and _caps_dispatch(ws, mtype, uid, item.get("group_id"), text,
+                               bool(item.get("at_me", True)))):
         return
 
     # 模型刚超时过：先降温，这段时间不调接口，免得排队+重试叠成"循环"

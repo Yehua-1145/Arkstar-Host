@@ -441,6 +441,12 @@
   -webkit-appearance:none;appearance:none}
 .pmpager button:disabled{opacity:.4}
 .pmpager .pmpinfo{flex:0 0 auto;font-size:11.5px;color:var(--dim);white-space:nowrap}
+.kmblocked{color:#ffb3ad;font-size:11.5px;line-height:1.6;margin-top:4px}
+.kmwarn{color:var(--amber);font-size:11.5px;line-height:1.6;margin-top:4px}
+#km-msg{white-space:pre-wrap;word-break:break-all;max-height:160px;overflow:auto}
+.linkbtn{border:0;background:transparent;color:var(--dim);font-family:inherit;
+  font-size:11.5px;line-height:1.5;text-decoration:underline;padding:2px 0;
+  -webkit-appearance:none;appearance:none;cursor:pointer}
 </style>
 </head>
 <body>
@@ -460,25 +466,7 @@
 
     <div class="view" id="v-status">
       <div class="hint" style="margin:2px 0 10px">日常操作都在这里：状态、框架、模型、插件</div>
-      <div class="jumpbar" id="jumpbar" aria-label="快捷跳转">
-        <button type="button" class="jumpchip on" data-jump="status">状态</button>
-        <button type="button" class="jumpchip" data-jump="perf">性能</button>
-        <button type="button" class="jumpchip" data-jump="quick">常用</button>
-        <button type="button" class="jumpchip" data-jump="mode">接管</button>
-        <button type="button" class="jumpchip" data-jump="model">模型</button>
-        <button type="button" class="jumpchip" data-jump="persona">人设</button>
-        <button type="button" class="jumpchip" data-jump="group">群</button>
-        <button type="button" class="jumpchip" data-jump="fw">框架</button>
-        <button type="button" class="jumpchip" data-jump="plugin">插件</button>
-        <button type="button" class="jumpchip" data-jump="skills">技能</button>
-        <button type="button" class="jumpchip" data-jump="caps">能力</button>
-        <button type="button" class="jumpchip" data-jump="gallery">图库</button>
-        <button type="button" class="jumpchip" data-jump="files">文件</button>
-        <button type="button" class="jumpchip" data-jump="tasks">任务</button>
-        <button type="button" class="jumpchip" data-jump="log">日志</button>
-        <button type="button" class="jumpchip" data-jump="keepalive">保活</button>
-        <button type="button" class="jumpchip" data-jump="notify">通知</button>
-      </div>
+      <div class="jumpbar" id="jumpbar" aria-label="快捷跳转"></div>
 
       <div class="card" data-jump="status"><h3>运行状态</h3>
         <div class="hint" style="margin-top:0">机器人、QQ、协议端与掉线</div>
@@ -723,7 +711,7 @@
       <div class="hint" style="margin:2px 0 10px">一个入口装各框架的插件</div>
       <div class="mksegbar">
         <button type="button" class="mkseg on" data-mk="astrbot">AstrBot 市场</button>
-        <button type="button" class="mkseg" data-mk="koishi" disabled>Koishi 市场（敬请期待）</button>
+        <button type="button" class="mkseg" data-mk="koishi">Koishi 市场</button>
         <button type="button" class="mkseg" data-mk="local">本地导入</button>
       </div>
 
@@ -742,11 +730,39 @@
             <span class="pmpinfo" id="pm-pageinfo">—</span>
             <button type="button" id="pm-next">下一页</button>
           </div>
+          <div class="hint" style="margin-top:8px">AstrBot 市场国内可直连；如果失败，可打开 AstrBot 面板安装</div>
+          <button type="button" class="linkbtn" id="pm-open-panel">打开 AstrBot 面板</button>
         </div>
       </div>
 
       <div class="mkpane" id="mk-pane-koishi">
-        <div class="card"><div class="fwempty">Koishi 市场接入中，可先用下面「本地导入」或框架面板</div></div>
+        <div class="card">
+          <div class="pmhead"><span class="pmtitle">Koishi 市场</span><span class="pmcount" id="km-note"></span></div>
+          <div class="hint" style="margin:4px 0 0">来源：Koishi 官方市场（约 4900 个插件；装完会重启 Koishi）</div>
+          <div class="hint" style="margin-top:4px;color:var(--amber)">⚠️ 该市场服务器在境外，国内直连通常失败，需要代理（梯子）；连不上时请用「本地导入」或手动 npm 安装</div>
+          <div class="hint" style="margin-top:4px;color:var(--amber)">4GB 设备建议只装 1~2 个插件，装完注意内存</div>
+          <div class="pmsearch">
+            <input id="km-q" type="search" placeholder="搜索 Koishi 插件：包名 / 关键词" autocomplete="off" spellcheck="false">
+            <button type="button" id="km-search">搜索</button>
+          </div>
+          <div id="km-msg" class="hint" style="margin-top:6px"></div>
+          <div id="km-list" style="margin-top:2px"><div class="fwempty">读取中…</div></div>
+          <div class="pmpager" id="km-pager" style="display:none">
+            <button type="button" id="km-prev">上一页</button>
+            <span class="pmpinfo" id="km-pageinfo">—</span>
+            <button type="button" id="km-next">下一页</button>
+          </div>
+
+          <div class="pmsec">
+            <div class="pmhead"><span class="pmtitle">已装 Koishi 插件</span><span class="pmcount" id="km-installed-note"></span></div>
+            <div id="km-installed" style="margin-top:8px"><div class="fwempty">读取中…</div></div>
+          </div>
+          <div class="hint" style="margin-top:10px">连不上时也可以：</div>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:4px">
+            <button type="button" class="linkbtn" id="km-open-panel">打开 Koishi 面板</button>
+            <button type="button" class="linkbtn" id="km-local">本地导入框架包</button>
+          </div>
+        </div>
       </div>
 
       <div class="mkpane" id="mk-pane-local">
@@ -892,9 +908,11 @@
 </div>
 
 <script>
-function call(n, a1, a2){
+function call(n, a1, a2, a3, a4){
   try{
     if (typeof Android === "undefined" || typeof Android[n] !== "function") return null;
+    if (typeof a4 !== "undefined") return Android[n](a1, a2, a3, a4);
+    if (typeof a3 !== "undefined") return Android[n](a1, a2, a3);
     if (typeof a2 !== "undefined") return Android[n](a1, a2);
     if (typeof a1 !== "undefined") return Android[n](a1);
     return Android[n]();
@@ -1812,16 +1830,33 @@ function statusStop(){
   if (STATUS_TIMER){ clearInterval(STATUS_TIMER); STATUS_TIMER = null; }
 }
 
-/* ---------- 控制页快捷跳转 ---------- */
-var JUMP_KEYS = ["status", "perf", "quick", "mode", "model", "persona",
-                 "group", "white", "fw", "plugin", "skills", "caps", "gallery", "keepalive", "notify", "files"];
+/* ---------- 控制页快捷跳转（按分组） ---------- */
+var CTRL_GROUPS = [
+  {key: "overview", name: "概览", cards: ["status", "perf", "quick"]},
+  {key: "robot", name: "机器人", cards: ["mode", "model", "persona"]},
+  {key: "group", name: "群与消息", cards: ["group"]},
+  {key: "ext", name: "扩展", cards: ["fw", "plugin", "skills", "caps"]},
+  {key: "media", name: "媒体", cards: ["gallery", "files"]},
+  {key: "diag", name: "运行与诊断", cards: ["tasks", "log", "keepalive", "notify"]}
+];
+function buildJumpBar(){
+  var bar = $("jumpbar");
+  if (!bar) return;
+  var h = "";
+  for (var i = 0; i < CTRL_GROUPS.length; i++){
+    h += '<button type="button" class="jumpchip' + (i === 0 ? " on" : "") +
+         '" data-group="' + CTRL_GROUPS[i].key + '">' +
+         CTRL_GROUPS[i].name + '</button>';
+  }
+  bar.innerHTML = h;
+}
 function jumpPaint(key){
   var bar = $("jumpbar");
   if (!bar) return;
   var chips = bar.querySelectorAll(".jumpchip");
   var cur = null;
   for (var i = 0; i < chips.length; i++){
-    var on = chips[i].getAttribute("data-jump") === key;
+    var on = chips[i].getAttribute("data-group") === key;
     chips[i].classList.toggle("on", on);
     if (on) cur = chips[i];
   }
@@ -1831,7 +1866,7 @@ function jumpPaint(key){
   }
 }
 function jumpTo(key){
-  var el = document.querySelector('#v-status .card[data-jump="' + key + '"]');
+  var el = document.querySelector('#v-status .card[data-group="' + key + '"]');
   if (!el) return;
   try{
     el.scrollIntoView({behavior: "smooth", block: "start"});
@@ -1845,19 +1880,18 @@ function jumpUpdate(){
   if (view !== "status") return;
   var main = $("main");
   if (!main) return;
-  var cards = document.querySelectorAll('#v-status .card[data-jump]');
-  if (!cards.length) return;
+  var heads = document.querySelectorAll('#v-status .grouphead[data-group]');
+  if (!heads.length) return;
   var threshold = main.getBoundingClientRect().top + 84;
-  var cur = cards[0];
-  for (var i = 0; i < cards.length; i++){
-    var r = cards[i].getBoundingClientRect();
-    if (r.top <= threshold + 2) cur = cards[i];
+  var cur = heads[0];
+  for (var i = 0; i < heads.length; i++){
+    if (heads[i].getBoundingClientRect().top <= threshold + 2) cur = heads[i];
     else break;
   }
   if (main.scrollTop + main.clientHeight >= main.scrollHeight - 6){
-    cur = cards[cards.length - 1];
+    cur = heads[heads.length - 1];
   }
-  var key = cur.getAttribute("data-jump");
+  var key = cur.getAttribute("data-group");
   if (key) jumpPaint(key);
 }
 function jumpScroll(){
@@ -3978,6 +4012,8 @@ function pmReq(path, opt, timeoutMs){
         if (!r.ok){
           var e = new Error((d && (d.message || d.error)) || ("HTTP " + r.status));
           e.http = r.status;
+          e.code = d && (d.code || d.error_code);
+          e.payload = d;
           throw e;
         }
         return d;
@@ -4257,7 +4293,7 @@ function pmMarketLoad(page){
     M.err = "";
   }).catch(function(){
     M.items = null;
-    M.err = "市场服务未就绪（后端未更新）";
+    M.err = "市场服务未就绪（后端未更新）；可打开 AstrBot 面板安装";
   }).then(function(){
     M.loading = false;
     if (btn){ btn.disabled = false; btn.textContent = "搜索"; }
@@ -4342,6 +4378,8 @@ function marketTab(name){
     } else {
       try { pmPaintMarket(); } catch (e) {}
     }
+  } else if (name === "koishi"){
+    try { kmEnter(); } catch (e) {}
   } else if (name === "local"){
     if (FW_IMP.files === null) fwScanImport();
     else fwImportPaint();
@@ -4357,6 +4395,8 @@ function marketEnter(){
     } else {
       try { pmPaintMarket(); } catch (e) {}
     }
+  } else if (MK_TAB === "koishi"){
+    try { kmEnter(); } catch (e) {}
   } else if (MK_TAB === "local"){
     try { fwImportPaint(); } catch (e) {}
   }
@@ -4431,11 +4471,345 @@ bindIf("pm-q", "keydown", function(e){
   if (e.key === "Enter" || e.keyCode === 13){ e.preventDefault(); pmDoSearch(); }
 });
 bindIf("pm-q", "search", pmDoSearch);
+bindIf("pm-open-panel", "click", function(){ fwEnter("astrbot"); });
 
 /* 框架列表刷新后同步 A 区的「框架原生」行（原独立插件卡已并入插件管理卡） */
 function fwPluginPaint(){
   try { pmPaintInstalled(); } catch (e) {}
 }
+
+/* ---------- Koishi 市场 ---------- */
+var KM_MARKET = {items:null, total:0, page:1, pageSize:20, q:"", cached:false, err:"", loading:false};
+var KM_INST = null, KM_INST_ERR = false, KM_INST_BUSY = false, KM_BUSY = {};
+
+function kmMsg(t, bad){
+  var el = $("km-msg");
+  if (!el) return;
+  el.textContent = t || "";
+  el.style.color = bad ? "var(--red)" : "";
+}
+function kmNum(n){
+  n = Number(n);
+  if (!isFinite(n) || n < 0) return "—";
+  if (n >= 1000000) return (Math.round(n / 100000) / 10) + "M";
+  if (n >= 1000) return (Math.round(n / 100) / 10) + "k";
+  return String(Math.round(n));
+}
+function kmSize(it){
+  var mb = Number(it && it.install_size_mb);
+  if (isFinite(mb) && mb > 0) return mb;
+  var b = Number(it && it.install_size);
+  if (isFinite(b) && b > 0) return b / 1048576;
+  return 0;
+}
+function kmSizeText(mb){
+  if (!isFinite(mb) || mb <= 0) return "—";
+  if (mb >= 1024) return (mb / 1024).toFixed(1) + " GB";
+  return mb.toFixed(mb >= 10 ? 0 : 1) + " MB";
+}
+function kmPaintMarket(){
+  var list = $("km-list");
+  if (!list) return;
+  var M = KM_MARKET;
+  var note = $("km-note"), pager = $("km-pager"), info = $("km-pageinfo");
+  var prev = $("km-prev"), next = $("km-next");
+  if (note) note.textContent = M.cached ? "缓存" : "";
+  if (M.err){
+    kmMsg("");
+    list.innerHTML = '<div class="fwempty">' + fwEsc(M.err) + '</div>';
+    if (pager) pager.style.display = "none";
+    return;
+  }
+  if (!M.items){
+    list.innerHTML = '<div class="fwempty">读取中…</div>';
+    if (pager) pager.style.display = "none";
+    return;
+  }
+  if (!M.items.length){
+    list.innerHTML = '<div class="fwempty">没有找到插件</div>';
+    if (pager) pager.style.display = "none";
+    return;
+  }
+  kmMsg("共 " + M.total + " 个" + (M.q ? "（搜索：" + M.q + "）" : ""));
+  var h = "";
+  for (var i = 0; i < M.items.length; i++){
+    var it = M.items[i] || {};
+    var pkg = String(it.package || it.name || "");
+    if (!pkg) continue;
+    var name = String(it.name || pkg);
+    var desc = String(it.desc || it.description || "");
+    if (desc.length > 90) desc = desc.slice(0, 90) + "…";
+    var ver = String(it.version || "");
+    var dl = Number(it.downloads);
+    var size = kmSize(it);
+    var blocked = !!it.blocked;
+    var busy = !!KM_BUSY[pkg];
+    var disabled = blocked || busy;
+    var btnTxt = busy ? "安装中…" : (blocked ? "不可安装" : "安装");
+    h += '<div class="pmmrow">' +
+         '<div class="pmmhead"><span class="pmmname">' + fwEsc(pkg) + '</span>' +
+         (ver ? '<span class="pmver">v' + fwEsc(ver.replace(/^v/i, "")) + '</span>' : '') +
+         '</div>' +
+         (desc ? '<div class="pmmdesc">' + fwEsc(desc) + '</div>' : '') +
+         '<div class="pmmmeta">' +
+         (isFinite(dl) && dl > 0 ? "下载 " + kmNum(dl) + " · " : "") +
+         '体积 ' + kmSizeText(size) + '</div>' +
+         (blocked
+           ? '<div class="kmblocked">体积过大（4GB 设备不建议）' +
+             (it.blocked_reason ? " · " + fwEsc(it.blocked_reason) : '') + '</div>'
+           : (size > 50 ? '<div class="kmwarn">体积较大（>50MB），4GB 设备慎装</div>' : '')) +
+         '<button type="button" class="pminst" data-kminstall="' + fwEsc(pkg) +
+         '" data-name="' + fwEsc(name) + '" data-ver="' + fwEsc(ver) +
+         '" data-size="' + size + '"' + (disabled ? " disabled" : "") + '>' +
+         btnTxt + '</button></div>';
+  }
+  list.innerHTML = h;
+  if (pager && info && prev && next){
+    pager.style.display = "flex";
+    var pages = Math.max(1, Math.ceil(M.total / M.pageSize));
+    if (M.page > pages) pages = M.page;
+    info.textContent = "共 " + M.total + " 个 · 第 " + M.page + "/" + pages + " 页";
+    prev.disabled = (M.page <= 1) || M.loading;
+    next.disabled = (M.page >= pages) || M.loading;
+  }
+}
+function kmErrText(e){
+  var code = String((e && (e.code || (e.payload && (e.payload.code || e.payload.error_code)))) || "").toLowerCase();
+  var msg = String((e && e.message) || e || "");
+  var low = (msg + " " + code).toLowerCase();
+  if (e && e.http === 404) return "Koishi 市场服务未就绪";
+  if (/network|timeout|timed out|unreachable|econn|enet|failed to fetch|abort/.test(low)
+      || /network_error|timeout|unreachable/.test(code)){
+    return "Koishi 市场连不上（境外服务，可能需要代理）。可改用本地导入或框架面板安装";
+  }
+  if (/rate.?limit|too many|429/.test(low)){
+    return "请求过于频繁，请 1 分钟后再试";
+  }
+  var s = msg.trim();
+  if (s.length > 120) s = s.slice(0, 120) + "…";
+  return s || "Koishi 市场服务未就绪";
+}
+function kmMarketLoad(page){
+  if (KM_MARKET.loading) return Promise.resolve(null);
+  var M = KM_MARKET;
+  var p = Math.max(1, Math.floor(Number(page) || 1));
+  M.loading = true;
+  var btn = $("km-search");
+  if (btn){ btn.disabled = true; btn.textContent = "搜索中…"; }
+  var path = "/api/market/koishi/list?q=" + encodeURIComponent(M.q) +
+             "&page=" + p + "&page_size=" + M.pageSize;
+  if (!M.items){ try { kmPaintMarket(); } catch (e) {} }
+  return pmReq(path, null, 25000).then(function(d){
+    if (!d || d.ok === false){
+      var er = new Error((d && (d.message || d.error)) || "not ready");
+      er.code = d && (d.code || d.error_code);
+      er.payload = d;
+      er.http = 200;
+      throw er;
+    }
+    M.items = fwIsArr(d.items) ? d.items : [];
+    var tot = Number(d.total);
+    M.total = (isFinite(tot) && tot >= 0) ? tot : M.items.length;
+    M.page = p;
+    M.cached = !!d.cached;
+    M.err = "";
+  }).catch(function(e){
+    M.items = null;
+    M.err = kmErrText(e);
+  }).then(function(){
+    M.loading = false;
+    if (btn){ btn.disabled = false; btn.textContent = "搜索"; }
+    try { kmPaintMarket(); } catch (e) {}
+    return M.items;
+  });
+}
+function kmPaintInstalled(){
+  var box = $("km-installed");
+  if (!box) return;
+  var note = $("km-installed-note");
+  if (note) note.textContent = (KM_INST && KM_INST.length) ? KM_INST.length + " 个" : "";
+  if (KM_INST === null){
+    box.innerHTML = '<div class="fwempty">' +
+      (KM_INST_ERR ? "Koishi 市场服务未就绪" : "读取中…") + '</div>';
+    return;
+  }
+  if (!KM_INST.length){
+    box.innerHTML = '<div class="fwempty">还没装 Koishi 插件</div>';
+    return;
+  }
+  var h = "";
+  for (var i = 0; i < KM_INST.length; i++){
+    var it = KM_INST[i] || {};
+    var pkg = String(it.pkg || it.package || it.name || "");
+    if (!pkg) continue;
+    var ver = String(it.version || "");
+    var mb = Number(it.size_mb);
+    h += '<div class="pmrow"><div class="pmtop">' +
+         '<span class="pmname">' + fwEsc(pkg) + '</span>' +
+         (ver ? '<span class="pmver">v' + fwEsc(ver.replace(/^v/i, "")) + '</span>' : '') +
+         '</div><div class="pmmmeta">' +
+         (isFinite(mb) && mb > 0 ? "体积 " + kmSizeText(mb) + " · " : "") +
+         (it.on_disk === false ? "文件缺失" : "已落盘") + '</div>' +
+         '<div class="pmbtns"><button type="button" class="del" data-kmuninstall="' +
+         fwEsc(pkg) + '" data-ver="' + fwEsc(ver) + '">卸载</button></div></div>';
+  }
+  box.innerHTML = h;
+}
+function kmLoadInstalled(quiet){
+  if (KM_INST_BUSY || document.hidden) return Promise.resolve(null);
+  KM_INST_BUSY = true;
+  return pmReq("/api/market/koishi/installed", null, 15000).then(function(d){
+    if (!d || d.ok === false) throw new Error((d && (d.message || d.error)) || "not ready");
+    KM_INST = fwIsArr(d.items) ? d.items : [];
+    KM_INST_ERR = false;
+  }).catch(function(){
+    var raw = null;
+    try{ raw = call("frameworkMarketInstalled", "koishi"); }catch(e){}
+    var j = fwJson(raw);
+    var arr = fwIsArr(j) ? j
+      : (j && fwIsArr(j.items) ? j.items
+        : (j && fwIsArr(j.plugins) ? j.plugins
+          : (j && fwIsArr(j.installed) ? j.installed : null)));
+    if (arr){ KM_INST = arr; KM_INST_ERR = false; }
+    else { KM_INST = null; KM_INST_ERR = true; }
+  }).then(function(){
+    KM_INST_BUSY = false;
+    try { kmPaintInstalled(); } catch (e) {}
+    return KM_INST;
+  });
+}
+function kmRecord(pkg, ver, action){
+  pmReq("/api/market/koishi/record", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({pkg: String(pkg), version: String(ver || ""), action: String(action)})
+  }, 10000).catch(function(){});
+}
+function kmInstall(pkg, ver, name, sizeMb, btn){
+  if (!pkg || KM_BUSY[pkg]) return;
+  var size = Number(sizeMb);
+  if (!isFinite(size) || size < 0) size = 0;
+  askConfirm("安装 Koishi 插件「" + pkg + "」？\n版本：" + (ver || "—") +
+             (size > 0 ? "\n体积：" + kmSizeText(size) : ""), "安装").then(function(ok){
+    if (!ok) return;
+    if (!fwHasBridge("frameworkMarketInstallWait")){
+      kmMsg("Koishi 市场服务未就绪", true);
+      return;
+    }
+    KM_BUSY[pkg] = true;
+    if (btn){ btn.disabled = true; btn.textContent = "安装中…"; }
+    kmMsg("正在安装 " + pkg + "…（可能需要 30~120 秒）");
+    setTimeout(function(){
+      var raw = null;
+      try{ raw = call("frameworkMarketInstallWait", "koishi", pkg, ver || "", Math.ceil(size)); }
+      catch(e){ raw = null; }
+      var r = fwJson(raw) || {};
+      KM_BUSY[pkg] = false;
+      if (r.ok === true){
+        toast("已安装");
+        kmMsg(r.restarted ? "已安装并重启 Koishi" : "已安装（重启 Koishi 后生效）");
+        kmRecord(pkg, ver, "install");
+        try { kmPaintMarket(); } catch (e) {}
+        kmLoadInstalled("quiet");
+        kmMarketLoad(KM_MARKET.page || 1);
+        return;
+      }
+      var log = String(r.log || r.err || r.error || "安装失败");
+      if (log.length > 300) log = "…" + log.slice(-300);
+      kmMsg("安装失败：" + log, true);
+      try { kmPaintMarket(); } catch (e) {}
+    }, 50);
+  });
+}
+function kmUninstall(pkg, ver, btn){
+  if (!pkg) return;
+  askConfirm("卸载 Koishi 插件「" + pkg + "」？", "卸载").then(function(ok){
+    if (!ok) return;
+    if (!fwHasBridge("frameworkMarketUninstall")){
+      toast("Koishi 市场服务未就绪");
+      return;
+    }
+    if (btn){ btn.disabled = true; btn.textContent = "卸载中…"; }
+    setTimeout(function(){
+      var raw = null;
+      try{ raw = call("frameworkMarketUninstall", "koishi", pkg); }catch(e){ raw = null; }
+      var r = fwJson(raw) || {};
+      if (r.ok === true){
+        toast("已卸载");
+        kmRecord(pkg, ver, "uninstall");
+        kmLoadInstalled("quiet");
+        kmMarketLoad(KM_MARKET.page || 1);
+        return;
+      }
+      var log = String(r.log || r.err || r.error || "卸载失败");
+      if (log.length > 300) log = "…" + log.slice(-300);
+      toast("卸载失败：" + log);
+      if (btn && btn.parentNode){ btn.disabled = false; btn.textContent = "卸载"; }
+    }, 50);
+  });
+}
+function kmEnter(){
+  if (document.hidden) return;
+  if (KM_MARKET.items === null && !KM_MARKET.loading && !KM_MARKET.err){
+    kmMarketLoad(1);
+  } else {
+    try { kmPaintMarket(); } catch (e) {}
+  }
+  kmLoadInstalled();
+}
+function kmDoSearch(){
+  var q = $("km-q");
+  KM_MARKET.q = q ? String(q.value || "").trim() : "";
+  KM_MARKET.items = null;
+  KM_MARKET.err = "";
+  try { kmPaintMarket(); } catch (e) {}
+  kmMarketLoad(1);
+}
+bindIf("km-search", "click", kmDoSearch);
+bindIf("km-prev", "click", function(){ if (KM_MARKET.page > 1) kmMarketLoad(KM_MARKET.page - 1); });
+bindIf("km-next", "click", function(){ kmMarketLoad(KM_MARKET.page + 1); });
+bindIf("km-q", "keydown", function(e){
+  if (e.key === "Enter" || e.keyCode === 13){ e.preventDefault(); kmDoSearch(); }
+});
+bindIf("km-q", "search", kmDoSearch);
+bindIf("km-open-panel", "click", function(){ fwEnter("koishi"); });
+bindIf("km-local", "click", function(){ marketTab("local"); });
+(function(){
+  var box = $("km-list");
+  if (!box) return;
+  box.addEventListener("click", function(e){
+    var el = e.target;
+    while (el && el !== box){
+      if (el.getAttribute){
+        var pkg = el.getAttribute("data-kminstall");
+        if (pkg){
+          kmInstall(pkg, el.getAttribute("data-ver") || "",
+                    el.getAttribute("data-name") || "",
+                    el.getAttribute("data-size") || 0, el);
+          return;
+        }
+      }
+      el = el.parentNode;
+    }
+  });
+})();
+(function(){
+  var box = $("km-installed");
+  if (!box) return;
+  box.addEventListener("click", function(e){
+    var el = e.target;
+    while (el && el !== box){
+      if (el.getAttribute){
+        var pkg = el.getAttribute("data-kmuninstall");
+        if (pkg){
+          kmUninstall(pkg, el.getAttribute("data-ver") || "", el);
+          return;
+        }
+      }
+      el = el.parentNode;
+    }
+  });
+})();
 
 /* ---------- 技能（Skills）：宿主持有的技能库 ----------
    后端接口（token 鉴权，本机回环免 token）：
@@ -5764,26 +6138,24 @@ function layoutControl(){
   root.querySelectorAll(".card[data-jump]").forEach(function(c){
     cards[c.getAttribute("data-jump")] = c;
   });
-  var groups = [
-    ["概览", ["status", "perf", "quick"]],
-    ["机器人", ["mode", "model", "persona"]],
-    ["群与消息", ["group"]],
-    ["扩展", ["fw", "plugin", "skills", "caps"]],
-    ["媒体", ["gallery", "files"]],
-    ["运行与诊断", ["tasks", "log", "keepalive", "notify"]]
-  ];
   var frag = document.createDocumentFragment();
-  groups.forEach(function(g){
+  CTRL_GROUPS.forEach(function(g){
     var h = document.createElement("div");
     h.className = "grouphead";
-    h.textContent = g[0];
+    h.setAttribute("data-group", g.key);
+    h.textContent = g.name;
     frag.appendChild(h);
-    g[1].forEach(function(k){
-      if (cards[k]){ frag.appendChild(cards[k]); delete cards[k]; }
+    g.cards.forEach(function(k){
+      if (cards[k]){
+        cards[k].setAttribute("data-group", g.key);
+        frag.appendChild(cards[k]);
+        delete cards[k];
+      }
     });
   });
   Object.keys(cards).forEach(function(k){ frag.appendChild(cards[k]); });
   root.appendChild(frag);
+  buildJumpBar();
 }
 
 mergeWhiteCard();
@@ -5794,7 +6166,7 @@ layoutControl();
     bar.addEventListener("click", function (e) {
       var el = e.target;
       while (el && el !== bar){
-        var key = el.getAttribute && el.getAttribute("data-jump");
+        var key = el.getAttribute && el.getAttribute("data-group");
         if (key){ jumpTo(key); return; }
         el = el.parentNode;
       }

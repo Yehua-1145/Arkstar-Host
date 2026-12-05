@@ -1,0 +1,19 @@
+{
+  "id": "recall",
+  "name": "撤回记录",
+  "version": "0.1.0",
+  "description": "记录消息撤回事件；默认关闭，启用后会在群里提示一句",
+  "author": "arkstar",
+  "license": "NonCommercial-1.0",
+  "enabled": false,
+  "requires": ["send"],
+  "trigger": [
+    {"type": "event", "name": "recall",
+     "kinds": ["recall", "group_recall", "friend_recall"]}
+  ],
+  "permissions": {"roles": ["owner", "admin", "member"], "default_role": "member"},
+  "rate_limit": {"per_user": 20, "window": 60},
+  "action": {"type": "builtin", "name": "recall_log"},
+  "reply": "⚠️ {{user_name}} 撤回了一条消息",
+  "on_error": ""
+}

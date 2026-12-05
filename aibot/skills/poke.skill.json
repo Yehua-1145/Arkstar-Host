@@ -1,0 +1,17 @@
+{
+  "id": "poke",
+  "name": "被戳回应",
+  "version": "0.1.0",
+  "description": "有人戳机器人时随机回一句（离线，不需要模型）",
+  "author": "arkstar",
+  "license": "NonCommercial-1.0",
+  "enabled": true,
+  "requires": ["send"],
+  "trigger": [
+    {"type": "event", "name": "poke", "kinds": ["poke"]}
+  ],
+  "permissions": {"roles": ["owner", "admin", "member"], "default_role": "member"},
+  "rate_limit": {"per_user": 5, "window": 60},
+  "action": {"type": "builtin", "name": "poke_reply"},
+  "on_error": ""
+}

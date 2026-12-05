@@ -69,6 +69,8 @@ MARKET_URL = "https://api.soulter.top/astrbot/plugins"
 REGISTRY_URL = "https://api.soulter.top/astrbot/plugins"
 
 MARKET_TIMEOUT = 20          # 市场索引请求超时（秒）
+MIN_FETCH_INTERVAL = 60.0   # 合规自律：两次联网抓取至少间隔 60 秒
+_LAST_ATTEMPT = [0.0]      # 上次联网抓取尝试时间（无论成功失败）
 INSTALL_TIMEOUT = 180        # 安装是同步长请求（下 zip + pip 依赖），必须长超时
 UNINSTALL_TIMEOUT = 60       # 卸载正常很快，给 60s 余量
 CACHE_TTL = 30 * 60          # 市场索引缓存 30 分钟
@@ -365,6 +367,12 @@ def fetch_index(force=False):
                     _set_memory(disk[0], disk[1])
                     if _memory_age() <= CACHE_TTL:
                         return _index_result(disk[1], cached=True)
+        # 合规自律：距上次联网尝试不足 MIN_FETCH_INTERVAL 时，直接复用缓存
+        if now - _LAST_ATTEMPT[0] < MIN_FETCH_INTERVAL:
+            cached_items = _memory_items()
+            if cached_items is not None:
+                return _index_result(cached_items, cached=True)
+        _LAST_ATTEMPT[0] = now
         try:
             items, fetched_at = _fetch_remote()
         except Exception as exc:  # noqa: BLE001 - 全部翻译成结构化错误

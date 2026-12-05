@@ -112,3 +112,15 @@ export PATH=/opt/node24/bin:$PATH     # prootEnv() 的 PATH 只有 /usr/sbin:/us
 - **自测**：`python -X utf8 tools\test_market_koishi.py`（mock 索引服务器，不联网/
   不碰设备）—— 132 项 PASS，覆盖缓存/TTL/限速/ETag/回退/搜索分页排序/
   记录写入与 arkstar 合并/去重/install_size 阻断/API 形状。
+
+## 9. 国内可达性（2026-12-05 实测补充）
+
+`
+registry.koishi.chat / koishi-registry.yumetsuki.moe 均在境外：
+  设备直连 → Network is unreachable（国内网络不可达）
+  需要代理（梯子）才能拉取索引；npm 安装本身走 registry.npmmirror.com（国内可达）
+产品处理：
+  · 界面明确注明「Koishi 市场需要代理」
+  · 失败时给替代路径：本地导入 .fwpkg / 打开 Koishi 面板手动安装 / npm 手动装
+  · 不视为产品缺陷
+`

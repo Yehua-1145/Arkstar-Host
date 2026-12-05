@@ -22,6 +22,9 @@
 - [抓图模块打包说明](prefetch-packaging.md)
 
 ## 历史与规划
+- [生存策略（上游失效应对）](survival-strategy.md)
+- [常驻代理名单](agent-roster.md)
+- [合规与条款评估](legal-compliance.md)
 - [跨端宿主规划（Host Core · 后续计划）](host-core-plan.md)
 - [下一轮计划](roadmap-next.md)
 - [UX 升级方案](ux-upgrade-plan.md)
