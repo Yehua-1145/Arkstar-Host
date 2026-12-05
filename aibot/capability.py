@@ -23,6 +23,10 @@ API 形状（协议第 3 节，由 webui.py 暴露）：
         -> {"ok": true, "handled_by": "koishi:echo", "reply": "...", "via": "koishi"}
         -> {"ok": false, "error": "没有能力命中"}
 
+协议 v1（可选、向后兼容）：dispatch 额外接受
+    sender / group / quote / attachments / bot，规整后原样放进发给桥的 JSON；
+    缺省为 {} / []，v0 桥忽略未知字段即可。
+
 线程 / 进程模型：
   · webui 进程的 HTTP handler 调 register / unregister / list_caps / dispatch；
   · qq_bot 进程直接 import 本模块调 dispatch（两个进程内存不共享），
@@ -65,6 +69,15 @@ MIN_TIMEOUT = 0.2                # caps.timeout 允许范围（秒）
 MAX_TIMEOUT = 60.0
 MAX_PRIORITY = 16
 CAPS_CONFIG_KEYS = ("enabled", "priority", "timeout")
+
+# 协议 v1：扩展上下文（dispatch 的可选附加字段，缺省 {}/[]，非法类型一律忽略）
+CTX_SENDER_ROLES = ("owner", "admin", "member")
+CTX_ATTACHMENT_KINDS = ("image", "audio", "file")
+MAX_CTX_STR = 64                 # sender/group/bot 名字、attachment media_id
+MAX_CTX_TEXT = 500               # 被引用文本
+MAX_CTX_URL = 1000               # 附件 url
+MAX_ATTACHMENTS = 8              # 单条消息最多透传的附件数
+MAX_CTX_INT = 2 ** 53 - 1        # 整数上限（JS 安全整数）
 
 _FW_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,31}$")
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -198,6 +211,120 @@ def _norm_endpoint(endpoint):
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise CapabilityError("endpoint 必须是 http:// 或 https:// 地址")
     return ep
+
+
+# ---------------------------------------------------------------------------
+# 协议 v1：扩展上下文（sender / group / quote / attachments / bot）
+# ---------------------------------------------------------------------------
+def _ctx_str(raw, limit):
+    """取一个非空字符串并截断；不是字符串 / 空串 -> ""（调用方丢弃该字段）。"""
+    if not isinstance(raw, str):
+        return ""
+    s = raw.strip()
+    if not s:
+        return ""
+    return s[:limit]
+
+
+def _ctx_int(raw):
+    """取一个非负整数；bool / 小数 / 非数字 / 越界 -> None（调用方丢弃）。
+
+    接受 JSON 里常见的 123 / 123.0 / "123"，其余一律当非法类型忽略。
+    """
+    if isinstance(raw, bool) or raw is None:
+        return None
+    if isinstance(raw, int):
+        val = raw
+    elif isinstance(raw, float):
+        if raw != raw or not raw.is_integer():
+            return None
+        val = int(raw)
+    elif isinstance(raw, str):
+        s = raw.strip()
+        if not re.match(r"^\d{1,16}$", s):
+            return None
+        val = int(s)
+    else:
+        return None
+    if val < 0 or val > MAX_CTX_INT:
+        return None
+    return int(val)
+
+
+def normalize_context(sender=None, group=None, quote=None, attachments=None,
+                      bot=None):
+    """把协议 v1 的扩展上下文规整成原样透传给能力桥的 5 个字段。
+
+    返回固定形状（缺省 `{}` / `[]`）：
+
+        {"sender": {}, "group": {}, "quote": {}, "attachments": [], "bot": {}}
+
+    非法类型 / 非法取值只丢弃对应字段（或其子字段），绝不抛异常 ——
+    webui / qq_bot / 其它调用方传什么进来都能安全分发；v0 桥忽略这些
+    未知字段即可，不受影响。
+    """
+    out = {"sender": {}, "group": {}, "quote": {}, "attachments": [], "bot": {}}
+    if isinstance(sender, dict):
+        name = _ctx_str(sender.get("name"), MAX_CTX_STR)
+        if name:
+            out["sender"]["name"] = name
+        role = _ctx_str(sender.get("role"), 16).lower()
+        if role in CTX_SENDER_ROLES:
+            out["sender"]["role"] = role
+    if isinstance(group, dict):
+        name = _ctx_str(group.get("name"), MAX_CTX_STR)
+        if name:
+            out["group"]["name"] = name
+        count = _ctx_int(group.get("member_count"))
+        if count is not None:
+            out["group"]["member_count"] = count
+    if isinstance(quote, dict):
+        text = _ctx_str(quote.get("text"), MAX_CTX_TEXT)
+        if text:
+            out["quote"]["text"] = text
+        uid = _ctx_int(quote.get("user_id"))
+        if uid is not None:
+            out["quote"]["user_id"] = uid
+    if isinstance(attachments, (list, tuple)):
+        for index, item in enumerate(attachments):
+            if (len(out["attachments"]) >= MAX_ATTACHMENTS
+                    or index >= MAX_ATTACHMENTS * 2):
+                break
+            if not isinstance(item, dict):
+                continue
+            kind = _ctx_str(item.get("kind"), 16).lower()
+            if kind not in CTX_ATTACHMENT_KINDS:
+                continue
+            att = {"kind": kind}
+            media_id = _ctx_str(item.get("media_id"), MAX_CTX_STR)
+            if media_id:
+                att["media_id"] = media_id
+            url = _ctx_str(item.get("url"), MAX_CTX_URL)
+            if url:
+                att["url"] = url
+            out["attachments"].append(att)
+    if isinstance(bot, dict):
+        self_id = _ctx_int(bot.get("self_id"))
+        if self_id is not None:
+            out["bot"]["self_id"] = self_id
+        nickname = _ctx_str(bot.get("nickname"), MAX_CTX_STR)
+        if nickname:
+            out["bot"]["nickname"] = nickname
+    return out
+
+
+def context_brief(ctx):
+    """日志摘要用：只记 v1 上下文里携带了哪些字段 / 附件数量，不记内容。"""
+    if not isinstance(ctx, dict):
+        return "-"
+    flags = []
+    for key in ("sender", "group", "quote", "bot"):
+        if ctx.get(key):
+            flags.append(key)
+    atts = ctx.get("attachments") or []
+    if isinstance(atts, (list, tuple)) and atts:
+        flags.append("att=%d" % len(atts))
+    return ",".join(flags) or "-"
 
 
 # ---------------------------------------------------------------------------
@@ -789,12 +916,15 @@ class CapabilityRuntime(object):
         return "", "空回复", ms
 
     def dispatch(self, text, user_id=0, group_id=0, is_group=False, at_me=False,
-                 prefer=None, source="builtin"):
+                 prefer=None, source="builtin", sender=None, group=None,
+                 quote=None, attachments=None, bot=None):
         """按协议分发一条文本；任何情况都返回结构化 dict，不抛异常。"""
         try:
             return self._dispatch(text, user_id=user_id, group_id=group_id,
                                   is_group=is_group, at_me=at_me,
-                                  prefer=prefer, source=source)
+                                  prefer=prefer, source=source,
+                                  sender=sender, group=group, quote=quote,
+                                  attachments=attachments, bot=bot)
         except Exception as e:
             try:
                 self._log("dispatch 异常: %s" % e)
@@ -803,7 +933,8 @@ class CapabilityRuntime(object):
             return {"ok": False, "error": "能力分发异常：%s" % str(e)[:120]}
 
     def _dispatch(self, text, user_id=0, group_id=0, is_group=False, at_me=False,
-                  prefer=None, source="builtin"):
+                  prefer=None, source="builtin", sender=None, group=None,
+                  quote=None, attachments=None, bot=None):
         if not isinstance(text, str):
             text = "" if text is None else str(text)
         content = text.strip()
@@ -813,6 +944,11 @@ class CapabilityRuntime(object):
             return {"ok": False,
                     "error": "文本过长（上限 %d 字，当前 %d 字）"
                              % (MAX_TEXT_CHARS, len(content))}
+
+        # 协议 v1 扩展上下文：规整一次，命中/失败日志只记"带没带"，不记内容
+        ctx = normalize_context(sender=sender, group=group, quote=quote,
+                                attachments=attachments, bot=bot)
+        ctx_brief = context_brief(ctx)
 
         # 限流（每来源每分钟 N 次，默认 60）
         key = self._rate_key(user_id, source)
@@ -844,6 +980,7 @@ class CapabilityRuntime(object):
             "is_group": is_group,
             "at_me": at_me,
         }
+        payload.update(ctx)          # v1：sender/group/quote/attachments/bot
 
         with self._lock:
             names = self._order_names()
@@ -883,9 +1020,9 @@ class CapabilityRuntime(object):
                     for cap in fw_rec.get("caps") or []:
                         candidates.append((fw_rec, cap))
             if not candidates:
-                self._log("dispatch miss src=%s uid=%s prefer=%s skipped=%s"
+                self._log("dispatch miss src=%s uid=%s prefer=%s skipped=%s ctx=%s"
                           % (str(source)[:40], uid, prefer_id,
-                             ",".join(skipped)[:200]))
+                             ",".join(skipped)[:200], ctx_brief))
                 return {"ok": False, "error": "没有能力命中"}
             preferred = []
             for fw_rec, cap in candidates:
@@ -908,8 +1045,9 @@ class CapabilityRuntime(object):
                         skipped.append("%s:%s" % (cap.get("id") or "?", why))
 
         if not candidates:
-            self._log("dispatch miss src=%s uid=%s candidates=0 skipped=%s"
-                      % (str(source)[:40], uid, ",".join(skipped)[:300]))
+            self._log("dispatch miss src=%s uid=%s candidates=0 skipped=%s ctx=%s"
+                      % (str(source)[:40], uid, ",".join(skipped)[:300],
+                         ctx_brief))
             return {"ok": False, "error": "没有能力命中"}
 
         text_brief = content[:60].replace("\n", " ")
@@ -923,17 +1061,20 @@ class CapabilityRuntime(object):
             if reply:
                 self._mark_hit(fw)
                 self._log("dispatch hit cap=%s via=%s ms=%d src=%s uid=%s "
-                          "text=%r reply_len=%d"
+                          "text=%r reply_len=%d ctx=%s"
                           % (cap_id, fw, ms, str(source)[:40], uid,
-                             text_brief, len(reply)))
+                             text_brief, len(reply), ctx_brief))
                 return {"ok": True, "handled_by": cap_id,
                         "reply": reply, "via": fw}
-            self._log("dispatch fail cap=%s via=%s ms=%d src=%s uid=%s err=%s"
-                      % (cap_id, fw, ms, str(source)[:40], uid, err[:200]))
+            self._log("dispatch fail cap=%s via=%s ms=%d src=%s uid=%s err=%s "
+                      "ctx=%s"
+                      % (cap_id, fw, ms, str(source)[:40], uid, err[:200],
+                         ctx_brief))
 
-        self._log("dispatch miss src=%s uid=%s tried=%s"
+        self._log("dispatch miss src=%s uid=%s tried=%s ctx=%s"
                   % (str(source)[:40], uid,
-                     ",".join(str(c.get("id")) for _, c in candidates)[:300]))
+                     ",".join(str(c.get("id")) for _, c in candidates)[:300],
+                     ctx_brief))
         return {"ok": False, "error": "没有能力命中"}
 
     def _cap_ready(self, fw_rec, cap, at_me):
@@ -992,7 +1133,10 @@ def list_caps():
 
 
 def dispatch(text, user_id=0, group_id=0, is_group=False, at_me=False,
-             prefer=None, source="builtin"):
+             prefer=None, source="builtin", sender=None, group=None, quote=None,
+             attachments=None, bot=None):
     return get_runtime().dispatch(text, user_id=user_id, group_id=group_id,
                                   is_group=is_group, at_me=at_me,
-                                  prefer=prefer, source=source)
+                                  prefer=prefer, source=source,
+                                  sender=sender, group=group, quote=quote,
+                                  attachments=attachments, bot=bot)

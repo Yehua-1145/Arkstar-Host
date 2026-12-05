@@ -2278,6 +2278,26 @@ def _files_raw_status(code):
             "too_large": 413, "io_error": 500}.get(str(code or ""), 400)
 
 
+def _ctx_from_body(body):
+    """能力桥协议 v1 扩展上下文：从 dispatch body 里挑类型合法的字段。
+
+    sender / group / quote / bot 必须是小对象，attachments 必须是数组；
+    类型不对就整字段忽略（不报错、不 500），细项校验交给 capability 侧。
+    返回可直接 **kwargs 展开给 capability.dispatch / plugin_broker.dispatch。
+    """
+    ctx = {}
+    if not isinstance(body, dict):
+        return ctx
+    for key in ("sender", "group", "quote", "bot"):
+        value = body.get(key)
+        if isinstance(value, dict):
+            ctx[key] = value
+    attachments = body.get("attachments")
+    if isinstance(attachments, list):
+        ctx["attachments"] = attachments
+    return ctx
+
+
 class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     """单线程服务器会让一个长请求把 ping/控制按钮全堵死，这里改成多线程。"""
     daemon_threads = True
@@ -2901,6 +2921,42 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": str(e)[:200]})
             return
 
+        if path in ("/api/market/koishi/list", "/api/market/koishi/installed",
+                    "/api/market/koishi/status"):
+            # Koishi 插件市场（宿主端索引/搜索/记录，逻辑见 market_koishi.py）：
+            #   list      ?q=&page=&page_size=  本地过滤+分页（索引 6 小时缓存，
+            #                                    · >200MB 的插件带 blocked/reason）
+            #   installed                       安装记录 + ext/node_modules 存在性
+            #   status                          索引条数/是否缓存/抓取时间（不联网）
+            # 真正的 npm 安装由 Java 桥执行，成功后调 POST /record 落记录。
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            _kq = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query,
+                                        keep_blank_values=True)
+
+            def _kint(_name, _default):
+                try:
+                    return int((_kq.get(_name) or [_default])[0] or _default)
+                except Exception:
+                    return _default
+
+            try:
+                import market_koishi as _mk
+                if path == "/api/market/koishi/list":
+                    self._json(_mk.search(
+                        q=str((_kq.get("q") or [""])[0] or ""),
+                        page=_kint("page", 1),
+                        page_size=_kint("page_size", 20)))
+                elif path == "/api/market/koishi/installed":
+                    self._json(_mk.installed())
+                else:
+                    self._json(_mk.status())
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
         if path == "/api/cap/registry":
             # 能力注册表（能力桥协议第 3 节）：谁注册了什么能力、端点、是否 stale
             if not self._authorized():
@@ -2930,6 +2986,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             "timeout": view["timeout"]})
             except Exception as e:
                 self._json({"ok": False, "error": str(e)[:200]})
+            return
+
+        if path == "/api/broker/status":
+            # 插件中间人状态（GET）：总开关 / 链 / 各节点健康度、熔断、最近结果
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                import plugin_broker as _pb
+                st = _pb.status()
+                out = {"ok": True}
+                if isinstance(st, dict):
+                    out.update(st)
+                self._json(out)
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200],
+                            "enabled": False, "chain": [], "nodes": []})
             return
 
         if path == "/api/backups":
@@ -3239,6 +3313,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": str(e)[:200]})
             return
 
+        if path == "/api/market/koishi/record":
+            # 记录 Koishi 市场插件安装/卸载（真正的 npm 安装由 Java 桥先做完）：
+            #   {pkg, version, action:"install|uninstall"}
+            # install: 写 data/market_koishi.json + 合并 arkstar.json 的
+            #          plugins.extra（读-改-写，保留其它键，按 pkg 去重）
+            # uninstall: 删记录 + 从 plugins.extra 移除该 pkg（幂等）
+            body = self._read_json()
+            try:
+                import market_koishi as _mk
+                action = str(body.get("action") or "install").strip().lower()
+                pkg = str(body.get("pkg") or body.get("name") or "")
+                if action == "install":
+                    self._json(_mk.record_install(
+                        pkg, str(body.get("version") or ""),
+                        body.get("size_bytes")))
+                elif action == "uninstall":
+                    self._json(_mk.record_uninstall(pkg))
+                else:
+                    self._json({"ok": False, "code": "bad_request",
+                                "error": "action 只能是 install 或 uninstall"})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
         if path == "/api/alert_email":
             # 邮件告警配置（GET 读，POST 存）
             try:
@@ -3485,6 +3583,51 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json(out)
             except Exception as e:
                 self._json({"ok": False, "error": str(e)[:200], "reply": ""})
+            return
+
+        if path == "/api/skill/test_event":
+            # 事件技能调试（dry-run：不写存储、不发真实 http、不真的发消息）
+            if not self._guard_dangerous():
+                return
+            import json as _j
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = _j.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception as e:
+                self._json({"ok": False, "error": "解析失败: %s" % e,
+                            "messages": []})
+                return
+            sid = str(body.get("id") or "").strip()
+            kind = str(body.get("kind") or "").strip()
+            ev_ctx = body.get("ctx")
+            if not sid or not kind:
+                self._json({"ok": False, "error": "缺少 id/kind", "messages": []})
+                return
+            if not isinstance(ev_ctx, dict):
+                ev_ctx = {}
+            try:
+                import skills as _sk
+                rt = _sk.SkillRuntime()
+                try:
+                    owner = int((_cfg_read().get("owner_uid") or 0))
+                except Exception:
+                    owner = 0
+                ev = {}
+                for key in ("group_id", "user_id", "user_name", "operator_id",
+                            "target_id", "message_id", "text"):
+                    if key in ev_ctx:
+                        ev[key] = ev_ctx.get(key)
+                ev.setdefault("time", time.strftime("%Y-%m-%d %H:%M:%S"))
+                out = rt.test_event(sid, kind, {
+                    "event": ev,
+                    "group_id": ev.get("group_id"),
+                    "uid": ev.get("user_id") or owner,
+                    "role": "owner",
+                })
+                self._json(out)
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200],
+                            "messages": [], "reply": ""})
             return
 
         if path == "/api/persona":
@@ -3780,7 +3923,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/cap/dispatch" and self.command == "POST":
-            # 分发一条文本给能力桥：{text,user_id,group_id,is_group,at_me,prefer}
+            # 分发一条文本给能力桥：
+            # {text,user_id,group_id,is_group,at_me,prefer,source} + 协议 v1
+            # 可选 {sender,group,quote,attachments,bot}（非法类型忽略，不报错）
             if not self._guard_dangerous():
                 return
             import json as _j
@@ -3808,7 +3953,75 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     is_group=bool(body.get("is_group")),
                     at_me=bool(body.get("at_me")),
                     prefer=body.get("prefer") or None,
-                    source=str(body.get("source") or "webui")))
+                    source=str(body.get("source") or "webui"),
+                    **_ctx_from_body(body)))
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
+        # ==================== 插件中间人（Plugin Broker）====================
+        # 所有插件调用统一在这里编排：astrbot -> host_caps -> skills + 熔断 + 审计。
+        if path == "/api/broker/config" and self.command == "POST":
+            # 写 config.json 的 broker 段：
+            # {enabled, chain, timeout, failure_threshold, cooldown}
+            # 只接受这 5 个键；改完下一次分发就生效（中间人每次调用都热读配置）。
+            if not self._guard_dangerous():
+                return
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception as e:
+                self._json({"ok": False, "error": "解析失败: %s" % e})
+                return
+            if not isinstance(body, dict):
+                self._json({"ok": False, "error": "body 必须是 JSON 对象"})
+                return
+            try:
+                import plugin_broker as _pb
+                self._json(_pb.get_runtime().update_config(body))
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
+        if path in ("/api/broker/dispatch", "/api/broker/test") \
+                and self.command == "POST":
+            # 分发一条文本 / 调试跑一次链：
+            # {text,user_id,group_id,is_group,at_me} + 协议 v1 可选
+            # {sender,group,quote,attachments,bot}（非法类型忽略，不报错）
+            # test 忽略 enabled 与熔断、返回完整 chain 明细（只调试，不改状态）。
+            if not self._guard_dangerous():
+                return
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception as e:
+                self._json({"ok": False, "error": "解析失败: %s" % e})
+                return
+            if not isinstance(body, dict):
+                self._json({"ok": False, "error": "body 必须是 JSON 对象"})
+                return
+            try:
+                _uid = int(body.get("user_id") or 0)
+            except Exception:
+                _uid = 0
+            try:
+                _gid = int(body.get("group_id") or 0)
+            except Exception:
+                _gid = 0
+            try:
+                import plugin_broker as _pb
+                _text = body.get("text") or ""
+                _ctx = _ctx_from_body(body)
+                if path == "/api/broker/test":
+                    self._json(_pb.test(
+                        _text, user_id=_uid, group_id=_gid,
+                        is_group=bool(body.get("is_group")),
+                        at_me=bool(body.get("at_me")), **_ctx))
+                else:
+                    self._json(_pb.dispatch(
+                        _text, user_id=_uid, group_id=_gid,
+                        is_group=bool(body.get("is_group")),
+                        at_me=bool(body.get("at_me")), **_ctx))
             except Exception as e:
                 self._json({"ok": False, "error": str(e)[:200]})
             return
