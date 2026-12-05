@@ -32,6 +32,8 @@ public class MainActivity extends Activity {
 
     /** 进程级启动时间；静态只初始化一次，供 perfSnapshot 的 uptime_s 用。 */
     static final long PROCESS_START_MS = System.currentTimeMillis();
+    /** 框架存活校准节流（onResume 可能频繁触发）。 */
+    static volatile long LAST_FW_RECONCILE = 0L;
 
     WebView web;
     /** 当前是否停在框架 WebUI（返回键要回控制台）。 */
@@ -210,6 +212,20 @@ public class MainActivity extends Activity {
         }
         final String s = spec.trim();
         new Thread(new FwJob(this, s)).start();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // App 冷启动/恢复时校准框架状态：状态文件写 running 但进程已死的要标回 stopped
+        try {
+            long now = System.currentTimeMillis();
+            if (now - LAST_FW_RECONCILE > 5000L) {
+                LAST_FW_RECONCILE = now;
+                new Thread(new FwReconcileTask(this), "fw-reconcile").start();
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
@@ -1864,7 +1880,8 @@ class Bridge {
                 return "";
             }
             long pid = st.optLong("pid", 0);
-            if (pid > 0 && !Frameworks.alive(pid)) {
+            if (Frameworks.livePid(act, id, st) <= 0
+                    && (pid > 0 || !Frameworks.startingGrace(st))) {
                 return "";
             }
             int port = 0;
@@ -2878,8 +2895,29 @@ class XvfbKeeper implements Runnable {
 }
 
 
-class FwJob implements Runnable {
+/** App 启动/恢复时后台校准框架 running 状态。 */
+class FwReconcileTask implements Runnable {
 
+    private final MainActivity act;
+
+    FwReconcileTask(MainActivity a) {
+        this.act = a;
+    }
+
+    @Override
+    public void run() {
+        try {
+            int n = Frameworks.reconcileAll(act);
+            if (n > 0) {
+                android.util.Log.i("botagent", "FW 状态校准：修正 " + n + " 个");
+            }
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "FW 状态校准异常 " + t);
+        }
+    }
+}
+
+class FwJob implements Runnable {
     private final MainActivity act;
     private final String spec;
 
@@ -2905,6 +2943,9 @@ class FwJob implements Runnable {
             } else if ("astrbotbridge".equals(action)) {
                 out = Frameworks.ensureAstrBotBridge(act, act).toString();
                 act.uiLog("FW[astrbotbridge] " + out);
+            } else if ("koishiaiconf".equals(action)) {
+                out = Frameworks.ensureKoishiAiPlugin(act).toString();
+                act.uiLog("FW[koishiaiconf] " + out);
             } else if ("stop".equals(action)) {
                 out = Frameworks.stop(act, id, c);
             } else if ("status".equals(action)) {

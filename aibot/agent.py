@@ -2899,6 +2899,8 @@ def t_plugin_list():
 
 
 def execute_tool(name, a):
+    if getattr(_TLS, "no_tools", False):
+        return "(当前接口只做文本对话，不开放工具)"
     if _restricted_now():
         allowed = set(GUEST_TOOLS)
         if _adult_now():
@@ -3161,8 +3163,12 @@ def stream_chat(messages, on_text=None, max_tokens=None, timeout=120, use_tools=
         "stream": True,
     }
     if use_tools:
-        base_body["tools"] = _tools_for_session()
-        base_body["tool_choice"] = "auto"
+        _tool_defs = _tools_for_session()
+        if _tool_defs:
+            base_body["tools"] = _tool_defs
+            base_body["tool_choice"] = "auto"
+        else:
+            base_body["tool_choice"] = "none"
     else:
         base_body["tool_choice"] = "none"
     if _thinking_mode() == "off":
@@ -3299,7 +3305,10 @@ def _tools_for_session():
 
     访客（restricted）只能看到 GUEST_TOOLS（+成人图源），
     管理员/禁言这类工具根本不下发给模型 —— 从"能力"层面就放不出来。
+    no_tools=True 用于轻量 Agent 接口（框架插件聊天）：纯文本，不碰任何工具。
     """
+    if getattr(_TLS, "no_tools", False):
+        return []
     if not _restricted_now():
         return TOOLS_SPEC
     allowed = set(GUEST_TOOLS)
@@ -3366,7 +3375,8 @@ def call_api(messages):
         raise
 
 
-def _exec_one(tc, restricted, adult, verbose, on_tool, on_result, turn_ctx=None):
+def _exec_one(tc, restricted, adult, verbose, on_tool, on_result, turn_ctx=None,
+              no_tools=False):
     """执行一个工具调用（可被线程池并发调用）。"""
     fn = tc.get("function") or {}
     name = fn.get("name", "")
@@ -3377,6 +3387,7 @@ def _exec_one(tc, restricted, adult, verbose, on_tool, on_result, turn_ctx=None)
     _TLS.restricted = bool(restricted)
     _TLS.adult = bool(adult)
     _TLS.turn_ctx = turn_ctx
+    _TLS.no_tools = bool(no_tools)
     if on_tool:
         try:
             on_tool(name, args)
@@ -3432,13 +3443,15 @@ def api_error_recent(window=180):
 
 
 def run_agent(task, verbose=True, mode="normal", images=None, restricted=False, adult=False,
-              on_text=None, on_tool=None, on_result=None, turn_ctx=None, history=None):
+              on_text=None, on_tool=None, on_result=None, turn_ctx=None, history=None,
+              no_tools=False):
     """跑一轮对话。
 
     on_text(delta)        —— 收到模型输出的每个片段（流式）
     on_tool(name, args)   —— 开始执行某个工具
     on_result(name, res)  —— 工具执行完
     不给回调时行为和以前完全一样（返回最终文本）。
+    no_tools=True：轻量 Agent 接口用，纯文本对话，不向模型下发任何工具。
     """
     user_content = task
     if images:
@@ -3451,6 +3464,7 @@ def run_agent(task, verbose=True, mode="normal", images=None, restricted=False, 
         user_content = parts
     set_restricted(restricted, adult)
     _TLS.turn_ctx = turn_ctx
+    _TLS.no_tools = bool(no_tools)
     prompt = build_system_prompt(mode)
     # 允许调用方（qq_bot）按场景追加临时规则，比如"互怼模式"
     try:
@@ -3546,11 +3560,12 @@ def run_agent(task, verbose=True, mode="normal", images=None, restricted=False, 
             import concurrent.futures as _cf
             with _cf.ThreadPoolExecutor(max_workers=min(TOOL_WORKERS, len(calls))) as ex:
                 futs = [ex.submit(_exec_one, tc, restricted, adult, verbose, on_tool,
-                                  on_result, turn_ctx)
+                                  on_result, turn_ctx, no_tools)
                         for tc in calls]
                 results = [f.result() for f in futs]
         else:
-            results = [_exec_one(tc, restricted, adult, verbose, on_tool, on_result, turn_ctx)
+            results = [_exec_one(tc, restricted, adult, verbose, on_tool, on_result,
+                                 turn_ctx, no_tools)
                        for tc in calls]
         t_tool = time.time() - t_start
         for tc, res in zip(calls, results):

@@ -437,22 +437,22 @@ def _skills_runtime():
         return _SKILL_RT["rt"]
 
 
-def _skill_dispatch(ws, mtype, uid, group_id, text):
-    """技能优先分发。返回 True 表示已处理（不再走模型）。"""
+def _skill_reply(text, mtype, uid, group_id, role=None):
+    """技能匹配（只算回复，不发消息）。命中返回 {skill_id, reply,...}，否则 None。"""
     rt = _skills_runtime()
     if rt is None or not text:
-        return False
+        return None
     try:
         res = rt.handle_text(text, {
             "uid": uid, "mtype": mtype, "group_id": group_id,
-            "role": "owner" if uid == OWNER_UID else "member",
+            "role": role or ("owner" if uid == OWNER_UID else "member"),
             "now": time.time(),
         })
     except Exception as e:
         log("skill dispatch error: %s" % e)
-        return False
+        return None
     if not res:
-        return False
+        return None
     try:
         log("skill hit: %s uid=%s%s" % (
             res.get("skill_id"), uid,
@@ -461,11 +461,22 @@ def _skill_dispatch(ws, mtype, uid, group_id, text):
     except Exception:
         pass
     reply = (res.get("reply") or "").strip()
-    if reply:
-        try:
-            _reply(ws, mtype, uid, group_id, reply)
-        except Exception as e:
-            log("skill reply failed: %s" % e)
+    if not reply:
+        return None
+    return {"skill_id": res.get("skill_id") or "", "reply": reply,
+            "rate_limited": bool(res.get("rate_limited")),
+            "error": res.get("error") or ""}
+
+
+def _skill_dispatch(ws, mtype, uid, group_id, text):
+    """技能优先分发。返回 True 表示已处理（不再走模型）。"""
+    res = _skill_reply(text, mtype, uid, group_id)
+    if not res:
+        return False
+    try:
+        _reply(ws, mtype, uid, group_id, res["reply"])
+    except Exception as e:
+        log("skill reply failed: %s" % e)
     # 命中即视为已处理：限流提示/失败兜底也算，不再回模型
     return True
 
@@ -734,30 +745,39 @@ def _caps_runtime():
         return _CAPS_RT["rt"]
 
 
-def _caps_dispatch(ws, mtype, uid, group_id, text, at_me, source="builtin"):
-    """能力路由分发（排在技能之后、模型之前）。返回 True 表示已回复。"""
+def _caps_reply(text, mtype, uid, group_id, at_me, source="builtin"):
+    """能力路由（只算回复，不发消息）。命中返回 dict，否则 None。"""
     rt = _caps_runtime()
     if rt is None or not text:
-        return False
+        return None
     try:
         res = rt.dispatch(text, user_id=uid, group_id=group_id or 0,
                           is_group=(mtype == "group"), at_me=bool(at_me),
                           source=source)
     except Exception as e:
         log("caps dispatch error: %s" % e)
-        return False
+        return None
     if not res or not res.get("ok"):
         err = str((res or {}).get("error") or "")
         if err and err != "没有能力命中":
             log("caps miss: %s" % err[:160])
-        return False
+        return None
     reply = (res.get("reply") or "").strip()
     if not reply:
-        return False
+        return None
     log("caps hit: %s via=%s uid=%s" % (res.get("handled_by") or "?",
                                         res.get("via") or "?", uid))
+    return {"reply": reply, "handled_by": res.get("handled_by") or "",
+            "via": res.get("via") or ""}
+
+
+def _caps_dispatch(ws, mtype, uid, group_id, text, at_me, source="builtin"):
+    """能力路由分发（排在技能之后、模型之前）。返回 True 表示已回复。"""
+    res = _caps_reply(text, mtype, uid, group_id, at_me, source=source)
+    if not res:
+        return False
     try:
-        _reply(ws, mtype, uid, group_id, reply)
+        _reply(ws, mtype, uid, group_id, res["reply"])
     except Exception as e:
         log("caps reply failed: %s" % e)
     return True
@@ -800,33 +820,184 @@ def _broker_enabled():
         return False
 
 
-def _broker_dispatch(ws, mtype, uid, group_id, text, at_me):
-    """插件中间人分发（排在技能之后、模型之前）。返回 True 表示已回复。"""
+def _broker_reply(text, mtype, uid, group_id, at_me):
+    """插件中间人（只算回复，不发消息）。命中返回 dict，否则 None。"""
     rt = _broker_runtime()
     if rt is None or not text:
-        return False
+        return None
     try:
         res = rt.dispatch(text, user_id=uid, group_id=group_id or 0,
                           is_group=(mtype == "group"), at_me=bool(at_me))
     except Exception as e:
         log("broker dispatch error: %s" % e)
-        return False
+        return None
     if not res or not res.get("ok"):
         err = str((res or {}).get("error") or "")
         if err and err != "插件中间人未启用":
             log("broker miss: %s" % err[:160])
-        return False
+        return None
     reply = (res.get("reply") or "").strip()
     if not reply:
-        return False
+        return None
     log("broker hit: %s via=%s uid=%s degraded=%s" % (
         res.get("handled_by") or "?", res.get("via") or "?", uid,
         bool(res.get("degraded"))))
+    return {"reply": reply, "handled_by": res.get("handled_by") or "",
+            "via": res.get("via") or ""}
+
+
+def _broker_dispatch(ws, mtype, uid, group_id, text, at_me):
+    """插件中间人分发（排在技能之后、模型之前）。返回 True 表示已回复。"""
+    res = _broker_reply(text, mtype, uid, group_id, at_me)
+    if not res:
+        return False
     try:
-        _reply(ws, mtype, uid, group_id, reply)
+        _reply(ws, mtype, uid, group_id, res["reply"])
     except Exception as e:
         log("broker reply failed: %s" % e)
     return True
+
+
+# ==================== 轻量 Agent 接口（框架插件共用）====================
+# POST /api/agent/chat 和 qq_bot 收消息路径共用这一条链路：
+#   技能(skills) -> 插件中间人(broker) -> 能力路由(capability) -> 宿主模型(model)
+# 本函数不发 QQ 消息、不落 QQ 对话历史；deferred=True 只跑到"该不该用模型"，
+# qq_bot 自己带流式/图片/上下文再调模型（模型阶段仍是同一个 agent.run_agent）。
+_AGENT_TIMEOUT_DEFAULT = 60
+_AGENT_MAX_TEXT = 4000
+
+
+def _as_int(value, default=0):
+    try:
+        return int(value)
+    except Exception:
+        return default
+
+
+def _agent_result(ok, reply="", handled_by="none", via="", error="", **extra):
+    out = {"ok": bool(ok), "reply": reply or "", "handled_by": handled_by,
+           "via": via or "", "error": error or ""}
+    out.update(extra)
+    return out
+
+
+def _agent_ctx(ctx=None):
+    if not isinstance(ctx, dict):
+        ctx = {}
+    sender = ctx.get("sender") if isinstance(ctx.get("sender"), dict) else {}
+    uid = _as_int(ctx.get("user_id", ctx.get("uid")), 0)
+    group_id = _as_int(ctx.get("group_id"), 0)
+    is_group = bool(ctx.get("is_group")) or group_id > 0
+    role = str(ctx.get("role") or sender.get("role") or "").strip().lower()
+    if role not in ("owner", "admin", "member"):
+        role = "owner" if uid and uid == OWNER_UID else "member"
+    return {
+        "user_id": uid, "group_id": group_id, "is_group": is_group,
+        "at_me": bool(ctx.get("at_me")),
+        "role": role,
+        "sender": sender,
+        "platform": str(ctx.get("platform") or "")[:32],
+        "mtype": "group" if is_group else "private",
+    }
+
+
+def _agent_model_reply(text, info, timeout):
+    """轻量模型阶段：纯文本、无工具、无历史、可超时。返回结构化结果。"""
+    try:
+        timeout = max(1.0, float(timeout or _AGENT_TIMEOUT_DEFAULT))
+    except Exception:
+        timeout = float(_AGENT_TIMEOUT_DEFAULT)
+    box = {"reply": "", "error": ""}
+
+    def _run():
+        try:
+            box["reply"] = agent.run_agent(
+                text, verbose=False, mode="normal",
+                restricted=(info["role"] != "owner"), adult=False,
+                turn_ctx={"agent_api": True, "platform": info["platform"],
+                          "sender": info["sender"]},
+                no_tools=True)
+        except Exception as e:
+            box["error"] = str(e)[:200]
+
+    th = threading.Thread(target=_run, daemon=True)
+    th.start()
+    th.join(timeout)
+    if th.is_alive():
+        log("agent api model timeout: uid=%s %.0fs" % (info["user_id"], timeout))
+        return _agent_result(False, "", "model", "", "模型超时（%.0fs）" % timeout)
+    if box.get("error"):
+        log("agent api model error: %s" % box["error"][:160])
+        return _agent_result(False, "", "model", "",
+                             "模型不可用：%s" % box["error"][:160])
+    reply = str(box.get("reply") or "").strip()
+    if not reply:
+        return _agent_result(False, "", "model", "", "模型没有返回内容")
+    for marker in ("(本鱼卡了一下", "(收尾失败", "(agent error", "(没查到结果"):
+        if reply.startswith(marker):
+            log("agent api model failed: %s" % reply[:120])
+            return _agent_result(False, "", "model", "", reply[:200])
+    return _agent_result(True, reply, "model", "", "")
+
+
+def agent_reply(text, ctx=None, timeout=_AGENT_TIMEOUT_DEFAULT, deferred=False):
+    """轻量 Agent 入口（不发 QQ 消息、不落 QQ 历史、群聊不做多人历史）。
+
+    ctx: {"user_id","group_id","is_group","at_me",
+          "sender":{"name","role"},"platform"}（role 也可直接给）。
+    返回 {"ok","reply","handled_by","via","error"}；
+    deferred=True 时只跑 技能/中间人/能力路由，未命中返回 handled_by="model"，
+    由调用方（qq_bot）自己带流式/图片/上下文去调模型。
+    """
+    text = "" if text is None else str(text)
+    text = text.strip()
+    info = _agent_ctx(ctx)
+    if not text:
+        return _agent_result(False, "", "none", "", "text 不能为空")
+    if len(text) > _AGENT_MAX_TEXT:
+        return _agent_result(False, "", "none", "",
+                             "text 太长（上限 %d 字）" % _AGENT_MAX_TEXT)
+    if info["is_group"] and not info["group_id"]:
+        return _agent_result(False, "", "none", "",
+                             "is_group=true 时必须给 group_id")
+    # 1) 技能
+    try:
+        res = _skill_reply(text, info["mtype"], info["user_id"],
+                           info["group_id"] or None, role=info["role"])
+    except Exception as e:
+        log("agent_reply skill error: %s" % str(e)[:120])
+        res = None
+    if res:
+        return _agent_result(True, res["reply"], "skills",
+                             res.get("skill_id") or "")
+    # 2) 插件中间人
+    try:
+        res = _broker_reply(text, info["mtype"], info["user_id"],
+                            info["group_id"], info["at_me"])
+    except Exception as e:
+        log("agent_reply broker error: %s" % str(e)[:120])
+        res = None
+    if res:
+        return _agent_result(True, res["reply"], "broker",
+                             res.get("via") or "")
+    # 3) 能力路由（和 qq_bot 一致：broker 开着时不再走老路径）
+    try:
+        if not _broker_enabled():
+            res = _caps_reply(text, info["mtype"], info["user_id"],
+                              info["group_id"], info["at_me"],
+                              source="agent_api")
+        else:
+            res = None
+    except Exception as e:
+        log("agent_reply caps error: %s" % str(e)[:120])
+        res = None
+    if res:
+        return _agent_result(True, res["reply"], "capability",
+                             res.get("via") or "")
+    if deferred:
+        return _agent_result(True, "", "model", "", "", deferred=True)
+    # 4) 宿主模型（轻量纯文本）
+    return _agent_model_reply(text, info, timeout)
 
 
 def _skill_timer_loop():
@@ -2207,22 +2378,25 @@ def _process_one(item):
     segs = _parse_cq(raw)
     text = re.sub(r"\[CQ:[^\]]+\]", "", raw).strip()
 
-    # ---- 技能优先：命中就执行并回复，不再走模型（省 token）----
+    # ---- 技能 → 插件中间人 → 能力路由：与 /api/agent/chat 共用 agent_reply ----
     # 群聊是否要 @ 已在 _on_message_inner 里按现有群规则挡过，这里不重复处理。
-    if text and _skill_dispatch(ws, mtype, uid, item.get("group_id"), text):
-        return
-
-    # ---- 插件中间人（可选，默认关）：技能没命中时按 broker.chain 编排 ----
-    # 命中就回复并 return；全失败继续往下（模型）。
-    if text and _broker_dispatch(ws, mtype, uid, item.get("group_id"), text,
-                                 bool(item.get("at_me", True))):
-        return
-
-    # ---- 能力路由（可选，默认关）：只在 broker 关闭时走老路径，两者互不冲突 ----
-    if (text and not _broker_enabled()
-            and _caps_dispatch(ws, mtype, uid, item.get("group_id"), text,
-                               bool(item.get("at_me", True)))):
-        return
+    if text:
+        _chain = agent_reply(text, {
+            "user_id": uid, "group_id": item.get("group_id"),
+            "is_group": mtype == "group",
+            "at_me": bool(item.get("at_me", True)),
+            "role": "owner" if uid == OWNER_UID else "member",
+            "platform": "qq",
+            "sender": {"role": "owner" if uid == OWNER_UID else "member"},
+        }, deferred=True)
+        if _chain.get("handled_by") in ("skills", "broker", "capability"):
+            _chain_text = (_chain.get("reply") or "").strip()
+            if _chain_text:
+                try:
+                    _reply(ws, mtype, uid, item.get("group_id"), _chain_text)
+                except Exception as e:
+                    log("agent chain reply failed: %s" % e)
+            return
 
     # 模型刚超时过：先降温，这段时间不调接口，免得排队+重试叠成"循环"
     if time.time() < _API_COOLDOWN[0]:
