@@ -2610,6 +2610,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": str(e)[:200], "caps": []})
             return
 
+        if path == "/api/caps/config":
+            # 能力共享总开关（GET）：enabled / priority / timeout
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                import capability as _cap
+                view = _cap.caps_config_view(_cfg_read())
+                self._json({"ok": True, "enabled": view["enabled"],
+                            "priority": view["priority"],
+                            "timeout": view["timeout"]})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
         if path == "/api/backups":
             if not self._guard_dangerous():
                 return
@@ -3356,6 +3372,41 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
 
         # ==================== 能力桥（Capability Bridge，协议见 docs/capability-bridge.md）====================
+        if path == "/api/caps/config" and self.command == "POST":
+            # 能力共享总开关：{enabled, priority, timeout} -> 写 config.json 的 caps 段
+            # 只接受这三个键；改完不需要重启（qq_bot 每次分发前按 mtime 重读配置）。
+            if not self._guard_dangerous():
+                return
+            import json as _j
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = _j.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception as e:
+                self._json({"ok": False, "error": "解析失败: %s" % e})
+                return
+            if not isinstance(body, dict):
+                self._json({"ok": False, "error": "body 必须是 JSON 对象"})
+                return
+            try:
+                import capability as _cap
+                upd, err = _cap.normalize_caps_config_update(body)
+                if err:
+                    self._json({"ok": False, "error": err})
+                    return
+                cfg = dict(_cfg_read())
+                caps = cfg.get("caps")
+                caps = dict(caps) if isinstance(caps, dict) else {}
+                caps.update(upd)          # 已有未知字段保留，不破坏用户配置
+                cfg["caps"] = caps
+                _cfg_write(cfg)
+                view = _cap.caps_config_view(cfg)
+                self._json({"ok": True, "enabled": view["enabled"],
+                            "priority": view["priority"],
+                            "timeout": view["timeout"]})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
         if path == "/api/cap/register" and self.command == "POST":
             # 框架启动时上报能力：{framework, caps:[capability...], endpoint}
             if not self._guard_dangerous():

@@ -16,6 +16,8 @@
   · 重启后注册表保留 + stale 标记、坏 caps.json 不影响启动
   · needs 判断（需要 @ 的能力在没 @ 时跳过）
   · WebUI：GET /api/cap/registry、POST /api/cap/{register,unregister,dispatch}
+  · 能力共享总开关：GET/POST /api/caps/config（只允许 enabled/priority/timeout）
+    + 改完不重启热生效（qq_bot 按 config.json mtime 重读）
 """
 
 import json
@@ -548,6 +550,90 @@ qb._CAPS_RT["rt"] = None
 check("qq_bot：caps.enabled=false 时不调用能力路由",
       qb._caps_dispatch(None, "private", 10001, None, "echo 测试", True) is False)
 qb._BOT_CFG = {}
+
+# ---------------------------------------------------------------------------
+# 10. 能力共享总开关 API（GET/POST /api/caps/config）+ 改完不用重启
+# ---------------------------------------------------------------------------
+cfg_path = os.path.join(CAP_DIR, "config.json")
+if os.path.exists(cfg_path):
+    os.remove(cfg_path)
+
+SERVER2 = webui.ThreadedHTTPServer(("127.0.0.1", 0), webui.Handler)
+PORT2 = SERVER2.server_address[1]
+threading.Thread(target=SERVER2.serve_forever, daemon=True).start()
+BASE2 = "http://127.0.0.1:%d" % PORT2
+
+
+def request2(path, method="GET", body=None):
+    data = None
+    headers = {}
+    if body is not None:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json; charset=utf-8"
+    req = urllib.request.Request(BASE2 + path, data=data, headers=headers,
+                                 method=method)
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+try:
+    d = request2("/api/caps/config")
+    check("GET /api/caps/config 默认值",
+          d.get("ok") is True and d.get("enabled") is False
+          and d.get("priority") == cap.DEFAULT_PRIORITY
+          and d.get("timeout") == cap.DEFAULT_TIMEOUT, d)
+
+    d = request2("/api/caps/config", "POST",
+                 {"enabled": True, "priority": ["koishi", "astrbot"],
+                  "timeout": 3})
+    check("POST /api/caps/config ok=True", d.get("ok") is True, d)
+    with open(cfg_path, encoding="utf-8") as f:
+        written = json.load(f)
+    check("写入 config.json 的 caps 段",
+          written.get("caps") == {"enabled": True,
+                                  "priority": ["koishi", "astrbot"],
+                                  "timeout": 3}, written.get("caps"))
+    d = request2("/api/caps/config")
+    check("GET 反映新值", d.get("enabled") is True
+          and d.get("priority") == ["koishi", "astrbot"]
+          and d.get("timeout") == 3, d)
+
+    # 热生效：qq_bot / 能力路由都不重启，按 config.json mtime 重读
+    check("qq_bot 无需重启读到 enabled=true", qb._caps_enabled() is True)
+    rt_live = cap.get_runtime()
+    check("能力路由 timeout 热生效（3s）", rt_live._timeout() == 3.0,
+          rt_live._timeout())
+    check("能力路由 priority 热生效", rt_live.priority() == ["koishi", "astrbot"],
+          rt_live.priority())
+
+    qb._CAPS_RT["tried"] = True
+    qb._CAPS_RT["rt"] = rt9
+    QQ_REPLIES.clear()
+    check("打开开关后 qq_bot 立即分发命中",
+          qb._caps_dispatch(None, "private", 10001, None, "echo 测试", True)
+          is True and len(QQ_REPLIES) == 1, QQ_REPLIES)
+
+    d = request2("/api/caps/config", "POST", {"enabled": False})
+    check("只改 enabled 时保留 priority/timeout",
+          d.get("ok") is True and d.get("enabled") is False
+          and d.get("priority") == ["koishi", "astrbot"]
+          and d.get("timeout") == 3, d)
+    check("关闭开关后 qq_bot 无需重启立即停用",
+          qb._caps_dispatch(None, "private", 10001, None, "echo 测试", True)
+          is False)
+
+    for bad in ({"foo": 1}, {"priority": "koishi"}, {"timeout": 999},
+                {"enabled": "yes"}, {"priority": []}):
+        d = request2("/api/caps/config", "POST", bad)
+        check("非法配置被拒绝 %s" % str(bad)[:20], d.get("ok") is False, d)
+    d = request2("/api/caps/config", "POST", {"enabled": False})
+    check("收尾恢复关闭", d.get("ok") is True and d.get("enabled") is False, d)
+finally:
+    SERVER2.shutdown()
+    try:
+        SERVER2.server_close()
+    except Exception:
+        pass
 
 # ---------------------------------------------------------------------------
 # 收尾
