@@ -408,17 +408,26 @@ public final class Frameworks {
             tmp = new File(ctx.getCacheDir(), "fw_" + id + ".tar.gz");
             tmp.delete();
             JSONObject pre = null;
-            byte[] ab = assetBytes(ctx, ASSET_DIR + "/" + id + ".manifest.json");
+            byte[] ab = assetBytes(ctx, id + ".manifest.json");
+            if (ab == null) {
+                ab = assetBytes(ctx, ASSET_DIR + "/" + id + ".manifest.json");
+            }
             if (ab != null) {
                 pre = new JSONObject(new String(ab, StandardCharsets.UTF_8));
             }
-            String[] pkgNames = {id + ".tar.gz", id + ".fwpkg", id + ".tar", id + ".zip"};
+            // 新打包：assets 根平铺 <id>.fwpkg；旧包仍在 assets/frameworks/ 下，两个都兼容
+            String[] pkgNames = {id + ".fwpkg", id + ".tar.gz", id + ".tar", id + ".zip"};
             boolean hasPkg = false;
             String usedName = "";
             for (String pn : pkgNames) {
-                if (copyAssetTo(ctx, ASSET_DIR + "/" + pn, tmp)) {
+                if (copyAssetTo(ctx, pn, tmp)) {
                     hasPkg = true;
                     usedName = pn;
+                    break;
+                }
+                if (copyAssetTo(ctx, ASSET_DIR + "/" + pn, tmp)) {
+                    hasPkg = true;
+                    usedName = ASSET_DIR + "/" + pn;
                     break;
                 }
             }
@@ -427,8 +436,8 @@ public final class Frameworks {
             }
             if (!hasPkg) {
                 tmp.delete();
-                String err = "缺少安装包 assets/" + ASSET_DIR + "/" + id
-                        + ".tar.gz（把真实框架包放进去再装）";
+                String err = "缺少安装包 assets/" + id + ".fwpkg 或 assets/"
+                        + ASSET_DIR + "/" + id + ".fwpkg（把真实框架包放进去再装）";
                 setErrorState(ctx, id, err);
                 return "安装失败：" + err;
             }
@@ -540,6 +549,104 @@ public final class Frameworks {
             }
             out.put("dirs", dirList);
 
+            // 4) APK 内置包：优先 assets 根平铺（<id>.fwpkg），兼容旧 assets/frameworks/。
+            //    部分 ROM 的 list("frameworks") 不可见，根 list("") 或固定 id 探测兜底。
+            try {
+                java.util.ArrayList<String[]> builtin = new java.util.ArrayList<String[]>();
+                HashSet<String> seenBuiltin = new HashSet<String>();
+
+                String[] rootNames = null;
+                try {
+                    rootNames = ctx.getAssets().list("");
+                } catch (Throwable t) {
+                    android.util.Log.i("botagent", "FW assets.list(root) 失败 " + t);
+                }
+                if (rootNames != null) {
+                    Arrays.sort(rootNames);
+                    for (String n : rootNames) {
+                        if (n == null || !n.toLowerCase().endsWith(".fwpkg")) {
+                            continue;
+                        }
+                        String id = n.substring(0, n.length() - ".fwpkg".length());
+                        if ("demo".equalsIgnoreCase(id) || !safeId(id)) {
+                            continue;
+                        }
+                        if (seenBuiltin.add(id)) {
+                            builtin.add(new String[]{id, n});
+                        }
+                    }
+                }
+
+                // 旧路径：assets/frameworks/<id>.fwpkg
+                if (builtin.isEmpty()) {
+                    String[] oldNames = null;
+                    try {
+                        oldNames = ctx.getAssets().list("frameworks");
+                    } catch (Throwable ignored) {
+                    }
+                    if (oldNames != null) {
+                        Arrays.sort(oldNames);
+                        for (String n : oldNames) {
+                            if (n == null || !n.toLowerCase().endsWith(".fwpkg")) {
+                                continue;
+                            }
+                            String id = n.substring(0, n.length() - ".fwpkg".length());
+                            if ("demo".equalsIgnoreCase(id) || !safeId(id)) {
+                                continue;
+                            }
+                            if (seenBuiltin.add(id)) {
+                                builtin.add(new String[]{id, "frameworks/" + n});
+                            }
+                        }
+                    }
+                }
+
+                // list 全失败时按打包约定候选探测（根 + 旧路径）
+                if (builtin.isEmpty()) {
+                    String[] candidates = {"astrbot", "nonebot2", "koishi", "yunzai"};
+                    for (String id : candidates) {
+                        String p = id + ".fwpkg";
+                        if (!assetExists(ctx, p)) {
+                            p = "frameworks/" + id + ".fwpkg";
+                        }
+                        if (assetExists(ctx, p) && seenBuiltin.add(id)) {
+                            builtin.add(new String[]{id, p});
+                        }
+                    }
+                }
+
+                if (builtin.isEmpty()) {
+                    out.put("builtinError", "assets 根/旧 frameworks 目录都没有可用 .fwpkg");
+                }
+                for (String[] pair : builtin) {
+                    String id = pair[0];
+                    String pkgPath = pair[1];
+                    JSONObject mf = null;
+                    try {
+                        byte[] mb = assetBytes(ctx, id + ".manifest.json");
+                        if (mb == null) {
+                            mb = assetBytes(ctx, ASSET_DIR + "/" + id + ".manifest.json");
+                        }
+                        if (mb != null && mb.length > 0) {
+                            mf = new JSONObject(new String(mb, StandardCharsets.UTF_8));
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    JSONObject o = new JSONObject();
+                    o.put("path", "builtin:" + id);
+                    o.put("file", "builtin:" + id);
+                    o.put("filename", pkgPath.substring(pkgPath.lastIndexOf('/') + 1));
+                    o.put("id", id);
+                    o.put("name", mf == null ? id : mf.optString("name", id));
+                    o.put("version", mf == null ? "" : mf.optString("version", ""));
+                    o.put("size", assetLength(ctx, pkgPath));
+                    o.put("source", "builtin");
+                    items.put(o);
+                }
+            } catch (Throwable t) {
+                android.util.Log.i("botagent", "FW 扫描内置包失败 " + t);
+            }
+
             HashSet<String> seenFiles = new HashSet<String>();
             HashSet<String> seenDirs = new HashSet<String>();
             for (int i = 0; i < dirs.size(); i++) {
@@ -596,6 +703,8 @@ public final class Frameworks {
                         }
                         JSONObject o = new JSONObject();
                         o.put("file", f.getAbsolutePath());
+                        o.put("path", f.getAbsolutePath());
+                        o.put("filename", n);
                         o.put("id", id);
                         o.put("name", mf.optString("name", id));
                         o.put("version", mf.optString("version", ""));
@@ -1971,6 +2080,130 @@ public final class Frameworks {
             }
             return res;
         }
+    }
+
+    /** 调试/实用：按顺序启动 2~3 个框架，等待各自 ready；不停已运行的框架。 */
+    public static JSONObject multiStart(Context ctx, String idList, Container c,
+                                        MainActivity ui) {
+        JSONObject out = new JSONObject();
+        try {
+            JSONArray started = new JSONArray();
+            JSONArray failed = new JSONArray();
+            JSONArray statusArr = new JSONArray();
+            out.put("ok", false);
+            out.put("started", started);
+            out.put("failed", failed);
+            out.put("status", statusArr);
+
+            long avail = -1;
+            try {
+                android.app.ActivityManager am = (android.app.ActivityManager)
+                        ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE);
+                android.app.ActivityManager.MemoryInfo mi =
+                        new android.app.ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                avail = mi.availMem / 1048576L;
+            } catch (Throwable ignored) {
+            }
+            if (avail >= 0 && avail < 300) {
+                out.put("error", "可用内存不足：" + avail + " MB < 300 MB，已拒绝启动");
+                return out;
+            }
+
+            java.util.ArrayList<String> ids = new java.util.ArrayList<String>();
+            String[] raw = (idList == null ? "" : idList).split(",");
+            for (String s : raw) {
+                String v = s == null ? "" : s.trim();
+                if (!safeId(v) || ids.contains(v)) {
+                    continue;
+                }
+                ids.add(v);
+                if (ids.size() > 3) {
+                    break;
+                }
+            }
+            if (ids.size() < 2 || ids.size() > 3) {
+                out.put("error", "multi 需要 2~3 个合法框架 id（逗号分隔）");
+                return out;
+            }
+
+            for (String id : ids) {
+                String r;
+                try {
+                    r = start(ctx, id, c, ui);
+                } catch (Throwable t) {
+                    r = "启动失败：" + t;
+                }
+                if (r == null || r.contains("失败") || r.contains("正在安装")) {
+                    failed.put(id);
+                    continue;
+                }
+                boolean ready = waitFrameworkReady(ctx, id, 120000L);
+                if (ready) {
+                    started.put(id);
+                } else {
+                    failed.put(id);
+                }
+            }
+
+            for (String id : ids) {
+                JSONObject st = status(ctx, id);
+                JSONObject one = new JSONObject();
+                one.put("id", id);
+                one.put("running", "running".equals(st.optString("status", "")));
+                one.put("port", st.optInt("port", 0));
+                statusArr.put(one);
+            }
+            out.put("ok", failed.length() == 0);
+            out.put("error", failed.length() == 0 ? ""
+                    : "部分框架未就绪：" + failed.toString());
+            android.util.Log.i("botagent", "FW[multi] " + out);
+            return out;
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "FW[multi] 异常 " + t);
+            try {
+                out.put("ok", false);
+                out.put("error", "multi 异常：" + t);
+            } catch (Throwable ignored) {
+            }
+            return out;
+        }
+    }
+
+    /** 轮询 status，直到 running 且健康端口可连（无端口则以 running 为准）。 */
+    static boolean waitFrameworkReady(Context ctx, String id, long timeoutMs) {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        JSONArray ports = null;
+        try {
+            JSONObject mf = readJson(manifestFile(ctx, id));
+            ports = mf == null ? null : mf.optJSONArray("ports");
+        } catch (Throwable ignored) {
+        }
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                JSONObject st = status(ctx, id);
+                if ("running".equals(st.optString("status", ""))) {
+                    if (ports == null || ports.length() == 0) {
+                        return true;
+                    }
+                    int port = st.optInt("port", 0);
+                    if (port > 0 && MainActivity.portOpen(port, 250)) {
+                        return true;
+                    }
+                    if (st.optBoolean("healthy", false)) {
+                        return true;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                Thread.sleep(1500);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return false;
     }
 
     /** 分配端口 → 生成 run.sh → 后台 proot 启动 run.cmd，输出进 logs/run.log。 */
@@ -3670,6 +3903,49 @@ public final class Frameworks {
         } catch (Throwable ignored) {
         } finally {
             closeQuietly(out);
+        }
+    }
+
+    static boolean assetExists(Context ctx, String path) {
+        android.content.res.AssetFileDescriptor fd = null;
+        try {
+            fd = ctx.getAssets().openFd(path);
+            return true;
+        } catch (Throwable ignored) {
+        } finally {
+            try {
+                if (fd != null) {
+                    fd.close();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        InputStream in = null;
+        try {
+            in = ctx.getAssets().open(path);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            closeQuietly(in);
+        }
+    }
+
+    static long assetLength(Context ctx, String path) {
+        android.content.res.AssetFileDescriptor fd = null;
+        try {
+            fd = ctx.getAssets().openFd(path);
+            long n = fd.getLength();
+            return n > 0 ? n : 0;
+        } catch (Throwable t) {
+            return 0;
+        } finally {
+            try {
+                if (fd != null) {
+                    fd.close();
+                }
+            } catch (Throwable ignored) {
+            }
         }
     }
 

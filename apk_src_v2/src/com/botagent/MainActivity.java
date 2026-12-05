@@ -2952,6 +2952,14 @@ class FwJob implements Runnable {
             } else if ("yunzaiaiconf".equals(action)) {
                 out = Frameworks.ensureYunzaiAiConfig(act).toString();
                 act.uiLog("FW[yunzaiaiconf] " + out);
+            } else if ("multi".equals(action)) {
+                int ci = spec.indexOf(':');
+                String list = ci >= 0 ? spec.substring(ci + 1).trim() : "";
+                out = Frameworks.multiStart(act, list, c, act).toString();
+                act.uiLog("FW[multi] " + out);
+            } else if ("scanimport".equals(action)) {
+                out = Frameworks.scanImportDir(act).toString();
+                act.uiLog("FW[scanimport] " + out);
             } else if ("stop".equals(action)) {
                 out = Frameworks.stop(act, id, c);
             } else if ("status".equals(action)) {
@@ -3965,6 +3973,20 @@ class FrameworkImportJob implements Runnable {
                 }
                 if (p.length() == 0) {
                     fail("?", "导入路径为空");
+                    return;
+                }
+                if (p.startsWith("builtin:")) {
+                    String bid = p.substring("builtin:".length()).trim();
+                    if (!Frameworks.safeId(bid)) {
+                        fail(bid.length() == 0 ? "?" : bid, "内置框架 id 非法");
+                        return;
+                    }
+                    android.util.Log.i("botagent", prefix(bid) + "start builtin assets/" + bid);
+                    act.uiLog(prefix(bid) + "开始安装内置包 " + bid);
+                    String br = Frameworks.install(act, bid, act.container(), act);
+                    android.util.Log.i("botagent", prefix(bid) + br);
+                    act.uiLog(prefix(bid) + br);
+                    act.uiRefresh();
                     return;
                 }
                 pkg = new File(p);
