@@ -1031,6 +1031,110 @@ public final class Frameworks {
     }
 
     /**
+     * 给 Yunzai 的 arkstar-ai 插件写宿主配置：data/arkstar.json 顶层 host/token。
+     * 保留已有其它键；运行中拒绝写。
+     */
+    public static JSONObject ensureYunzaiAiConfig(Context ctx) {
+        JSONObject res = new JSONObject();
+        try {
+            res.put("ok", false);
+            res.put("changed", false);
+            res.put("file", "/opt/yunzai/data/arkstar.json");
+            res.put("token_set", false);
+            res.put("token_len", 0);
+            res.put("error", "");
+
+            JSONObject st = readState(ctx, "yunzai");
+            if ("running".equals(normalizeStatus(st))
+                    && livePid(ctx, "yunzai", st) > 0) {
+                res.put("error", "Yunzai 正在运行，请先停止再修改 AI 插件配置");
+                return res;
+            }
+
+            File f = new File(dataDir(ctx, "yunzai"), "arkstar.json");
+            File parent = f.getParentFile();
+            if (parent != null) {
+                parent.mkdirs();
+            }
+            JSONObject cfg;
+            if (f.isFile()) {
+                cfg = readJson(f);
+                if (cfg == null) {
+                    res.put("error", "arkstar.json 不是合法 JSON");
+                    return res;
+                }
+            } else {
+                cfg = new JSONObject();
+            }
+
+            boolean changed = !f.isFile();
+            String hostUrl = "http://127.0.0.1:" + RuntimeManager.port;
+            String token = hostWebToken(ctx);
+            if (!hostUrl.equals(cfg.optString("host", ""))) {
+                cfg.put("host", hostUrl);
+                changed = true;
+            }
+            if (token.length() > 0) {
+                if (!token.equals(cfg.optString("token", ""))) {
+                    cfg.put("token", token);
+                    changed = true;
+                }
+            } else if (!cfg.has("token")) {
+                cfg.put("token", "");
+                changed = true;
+            }
+            if (!cfg.has("enabled")) {
+                cfg.put("enabled", true);
+                changed = true;
+            }
+            if (!cfg.has("debounce_ms")) {
+                cfg.put("debounce_ms", 3000);
+                changed = true;
+            }
+            if (!cfg.has("timeout")) {
+                cfg.put("timeout", 60000);
+                changed = true;
+            }
+
+            res.put("token_set", token.length() > 0);
+            res.put("token_len", token.length());
+            res.put("changed", changed);
+            res.put("ok", true);
+            if (!changed) {
+                return res;
+            }
+
+            if (f.isFile()) {
+                File bak = new File(parent, f.getName() + ".bak");
+                java.nio.file.Files.copy(f.toPath(), bak.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            File tmp = new File(parent, f.getName() + ".tmp");
+            writeText(tmp, cfg.toString(2));
+            boolean written = tmp.renameTo(f);
+            if (!written) {
+                writeText(f, cfg.toString(2));
+                tmp.delete();
+            }
+            if (!f.isFile()) {
+                res.put("ok", false);
+                res.put("error", "写入 arkstar.json 失败：" + f.getAbsolutePath());
+                return res;
+            }
+            android.util.Log.i("botagent", "FW yunzai ai 配置已写入 " + f);
+            return res;
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "FW yunzai ai 配置异常 " + t);
+            try {
+                res.put("ok", false);
+                res.put("error", "Yunzai AI 配置异常：" + t);
+            } catch (Throwable ignored) {
+            }
+            return res;
+        }
+    }
+
+    /**
      * 给 NoneBot2 的 ai_chat 插件写宿主配置：data/config.json 的 arkstar.host/token。
      * 保留 arkstar 下的其它子键与 config.json 其它键；运行中拒绝写。
      */
@@ -1921,6 +2025,14 @@ public final class Frameworks {
                 JSONObject ai = ensureNoneBotAiConfig(ctx);
                 if (!ai.optBoolean("ok", false)) {
                     android.util.Log.i("botagent", "FW nonebot ai 配置失败 "
+                            + ai.optString("error", ""));
+                }
+            }
+            // Yunzai 的 arkstar-ai 插件配置随启动刷新；失败不阻塞本体
+            if ("yunzai".equals(id)) {
+                JSONObject ai = ensureYunzaiAiConfig(ctx);
+                if (!ai.optBoolean("ok", false)) {
+                    android.util.Log.i("botagent", "FW yunzai ai 配置失败 "
                             + ai.optString("error", ""));
                 }
             }

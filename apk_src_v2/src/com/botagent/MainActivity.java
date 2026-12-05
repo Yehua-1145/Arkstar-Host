@@ -2949,6 +2949,9 @@ class FwJob implements Runnable {
             } else if ("nonebotaiconf".equals(action)) {
                 out = Frameworks.ensureNoneBotAiConfig(act).toString();
                 act.uiLog("FW[nonebotaiconf] " + out);
+            } else if ("yunzaiaiconf".equals(action)) {
+                out = Frameworks.ensureYunzaiAiConfig(act).toString();
+                act.uiLog("FW[yunzaiaiconf] " + out);
             } else if ("stop".equals(action)) {
                 out = Frameworks.stop(act, id, c);
             } else if ("status".equals(action)) {
