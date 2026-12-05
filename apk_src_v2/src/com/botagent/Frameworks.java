@@ -218,7 +218,7 @@ public final class Frameworks {
         return o;
     }
 
-    /** 解包 assets/frameworks/&lt;id&gt;.tar.gz → root/，再执行 manifest.install.steps[]。 */
+    /** 从 APK assets 安装：只负责把包复制到 cache，再走统一的 installPackage。 */
     public static String install(Context ctx, String id, Container c) {
         return install(ctx, id, c, null);
     }
@@ -226,35 +226,18 @@ public final class Frameworks {
     /** 同上，但把每一步的容器输出写进界面日志（排障用）。 */
     public static String install(Context ctx, String id, Container c,
                                  MainActivity ui) {
+        File tmp = null;
         try {
             if (!safeId(id)) {
                 return "安装失败：无效的框架 id";
             }
-            File d = dir(ctx, id);
-            File root = rootDir(ctx, id);
-            if (!d.isDirectory() && !d.mkdirs()) {
-                return "安装失败：建不了目录 " + d;
-            }
-            logsDir(ctx, id).mkdirs();
-            dataDir(ctx, id).mkdirs();
-            JSONObject installing = freshState();
-            installing.put("status", "installing");
-            writeState(ctx, id, installing);
-
-            // 1) manifest：assets 骨架 > 本地旧 manifest > 包内 manifest.json（解包后覆盖）
-            JSONObject mf = null;
+            tmp = new File(ctx.getCacheDir(), "fw_" + id + ".tar.gz");
+            tmp.delete();
+            JSONObject pre = null;
             byte[] ab = assetBytes(ctx, ASSET_DIR + "/" + id + ".manifest.json");
             if (ab != null) {
-                mf = new JSONObject(new String(ab, StandardCharsets.UTF_8));
-                writeBytes(manifestFile(ctx, id), ab);
+                pre = new JSONObject(new String(ab, StandardCharsets.UTF_8));
             }
-            if (mf == null) {
-                mf = readJson(manifestFile(ctx, id));
-            }
-
-            // 2) 解包
-            File tmp = new File(ctx.getCacheDir(), "fw_" + id + ".tar.gz");
-            tmp.delete();
             String[] pkgNames = {id + ".tar.gz", id + ".fwpkg", id + ".tar", id + ".zip"};
             boolean hasPkg = false;
             String usedName = "";
@@ -275,36 +258,412 @@ public final class Frameworks {
                 setErrorState(ctx, id, err);
                 return "安装失败：" + err;
             }
+            return installPackage(ctx, id, tmp, c, ui, pre);
+        } catch (Throwable t) {
+            try {
+                setErrorState(ctx, id, "安装异常：" + t);
+            } catch (Throwable ignored) {
+            }
+            return "安装失败：" + t;
+        } finally {
+            if (tmp != null) {
+                tmp.delete();
+            }
+        }
+    }
+
+    /** 从外部 .fwpkg 安装（目录扫描 / SAF 复制后的文件）；不删除 pkg。 */
+    public static String installFromFile(Context ctx, String id, File pkg,
+                                         Container c, MainActivity ui) {
+        try {
+            if (!safeId(id)) {
+                return "安装失败：无效的框架 id";
+            }
+            if (pkg == null || !pkg.isFile() || pkg.length() <= 0) {
+                return "安装失败：文件不存在或为空";
+            }
+            JSONObject mf = packageManifest(pkg);
+            if (mf == null) {
+                String err = "安装包缺少 manifest.json";
+                setErrorState(ctx, id, err);
+                return "安装失败：" + err;
+            }
+            String pid = mf.optString("id", "").trim();
+            if (pid.length() > 0 && !pid.equals(id)) {
+                String err = "包内 id（" + pid + "）与请求的 id（" + id + "）不一致";
+                setErrorState(ctx, id, err);
+                return "安装失败：" + err;
+            }
+            android.util.Log.i("botagent", "FW[import:" + id + "] pkg=" + pkg.getAbsolutePath()
+                    + " size=" + pkg.length());
+            return installPackage(ctx, id, pkg, c, ui, null);
+        } catch (Throwable t) {
+            try {
+                setErrorState(ctx, id, "导入异常：" + t);
+            } catch (Throwable ignored) {
+            }
+            return "安装失败：" + t;
+        }
+    }
+
+    /** 只读 fwpkg 根目录的 manifest.json（不解整包）；供扫描/导入复用。 */
+    static JSONObject packageManifest(File pkg) {
+        try {
+            byte[] b = TarExtractor.readEntry(pkg, "manifest.json");
+            if (b == null || b.length == 0) {
+                return null;
+            }
+            return new JSONObject(new String(b, StandardCharsets.UTF_8));
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "FW 读包内 manifest 失败 " + pkg + " : " + t);
+            return null;
+        }
+    }
+
+    /**
+     * 扫描多个目录并合并：
+     *   1) config.json 的 import.dir（配置了优先）
+     *   2) getExternalFilesDir("import")（App 私有外部目录，Android 11+ 一定能读）
+     *   3) Download/Arkstar（能读就列，读不到跳过）
+     * items 里的 source 标记来源：config / private / download。
+     */
+    public static JSONObject scanImportDir(Context ctx) {
+        JSONObject out = new JSONObject();
+        JSONArray items = new JSONArray();
+        try {
+            out.put("ok", true);
+            out.put("items", items);
+
+            File cfg = configImportDir(ctx);
+            File priv = null;
+            try {
+                priv = ctx.getExternalFilesDir("import");
+            } catch (Throwable ignored) {
+            }
+            File dl = new File(
+                    android.os.Environment.getExternalStoragePublicDirectory(
+                            android.os.Environment.DIRECTORY_DOWNLOADS),
+                    "Arkstar");
+
+            List<File> dirs = new ArrayList<File>();
+            List<String> sources = new ArrayList<String>();
+            if (cfg != null) {
+                dirs.add(cfg);
+                sources.add("config");
+            }
+            if (priv != null) {
+                dirs.add(priv);
+                sources.add("private");
+            }
+            dirs.add(dl);
+            sources.add("download");
+
+            File primary = priv != null ? priv : (cfg != null ? cfg : dl);
+            out.put("dir", primary.getAbsolutePath());
+            JSONArray dirList = new JSONArray();
+            for (File d : dirs) {
+                dirList.put(d.getAbsolutePath());
+            }
+            out.put("dirs", dirList);
+
+            HashSet<String> seenFiles = new HashSet<String>();
+            HashSet<String> seenDirs = new HashSet<String>();
+            for (int i = 0; i < dirs.size(); i++) {
+                File dir = dirs.get(i);
+                String src = sources.get(i);
+                try {
+                    String dk = dir.getCanonicalPath();
+                    if (!seenDirs.add(dk)) {
+                        continue;
+                    }
+                } catch (Throwable ignored) {
+                }
+                if (!dir.isDirectory()) {
+                    continue;
+                }
+                String[] names;
+                try {
+                    names = dir.list();
+                } catch (Throwable t) {
+                    names = null;
+                }
+                if (names == null) {
+                    android.util.Log.i("botagent", "FW 扫描目录不可读：" + dir + " (" + src + ")");
+                    continue;
+                }
+                Arrays.sort(names);
+                for (String n : names) {
+                    try {
+                        if (n == null || !n.toLowerCase().endsWith(".fwpkg")) {
+                            continue;
+                        }
+                        File f = new File(dir, n);
+                        if (!f.isFile() || f.length() <= 0) {
+                            continue;
+                        }
+                        String fk;
+                        try {
+                            fk = f.getCanonicalPath();
+                        } catch (Throwable t) {
+                            fk = f.getAbsolutePath();
+                        }
+                        if (!seenFiles.add(fk)) {
+                            continue;
+                        }
+                        JSONObject mf = packageManifest(f);
+                        if (mf == null) {
+                            android.util.Log.i("botagent", "FW 扫描跳过无 manifest：" + f);
+                            continue;
+                        }
+                        String id = mf.optString("id", "").trim();
+                        if (!safeId(id)) {
+                            android.util.Log.i("botagent", "FW 扫描跳过非法 id：" + f + " id=" + id);
+                            continue;
+                        }
+                        JSONObject o = new JSONObject();
+                        o.put("file", f.getAbsolutePath());
+                        o.put("id", id);
+                        o.put("name", mf.optString("name", id));
+                        o.put("version", mf.optString("version", ""));
+                        o.put("size", f.length());
+                        o.put("source", src);
+                        items.put(o);
+                    } catch (Throwable t) {
+                        android.util.Log.i("botagent", "FW 扫描单文件失败 " + n + " : " + t);
+                    }
+                }
+            }
+            if (items.length() == 0) {
+                out.put("hint", "把 .fwpkg 放进 Download/Arkstar/，"
+                        + "或点『导入框架包』用文件选择器选择");
+            }
+        } catch (Throwable t) {
+            try {
+                out.put("ok", false);
+                out.put("error", String.valueOf(t));
+            } catch (Throwable ignored) {
+            }
+        }
+        return out;
+    }
+
+    /** config.json 的 import.dir；没配置/为空返回 null。 */
+    static File configImportDir(Context ctx) {
+        try {
+            JSONObject host = readJson(new File(ctx.getFilesDir(), "aibot/config.json"));
+            if (host != null) {
+                String p = host.optString("import.dir", "").trim();
+                if (p.length() > 0) {
+                    return new File(p);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /**
+     * 框架配置的建议预填值（控制台只填空字段）。
+     * 未安装/无 manifest 返回 {}；模型 Key 只返回是否已设置，绝不返回明文。
+     */
+    public static JSONObject preset(Context ctx, String id) {
+        JSONObject out = new JSONObject();
+        try {
+            if (!safeId(id)) {
+                return out;
+            }
+            JSONObject mf = readJson(manifestFile(ctx, id));
+            if (mf == null) {
+                return out;
+            }
+
+            JSONObject onebot = new JSONObject();
+            onebot.put("endpoint", "ws://127.0.0.1:3001");
+            onebot.put("self_id", qqUin(ctx));
+            out.put("onebot", onebot);
+
+            JSONObject host = readJson(new File(ctx.getFilesDir(), "aibot/config.json"));
+            JSONObject model = new JSONObject();
+            String base = host == null ? "" : strOf(host.opt("base_url")).trim();
+            String name = host == null ? "" : strOf(host.opt("model")).trim();
+            String key = host == null ? "" : strOf(host.opt("api_key")).trim();
+            model.put("base_url", base);
+            model.put("model", name);
+            model.put("api_key_set", key.length() > 0);
+            out.put("model", model);
+
+            JSONObject ports = new JSONObject();
+            JSONArray arr = mf.optJSONArray("ports");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject p = arr.optJSONObject(i);
+                    if (p == null) {
+                        continue;
+                    }
+                    String pn = p.optString("name", "").trim();
+                    if (pn.length() == 0) {
+                        pn = "port" + (i + 1);
+                    }
+                    ports.put(pn, p.optInt("default", 0));
+                }
+            }
+            out.put("ports", ports);
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "FW preset 失败 " + id + " : " + t);
+            return new JSONObject();
+        }
+        return out;
+    }
+
+    /** 优先 qq_state.json 的 self_id/uin，再退回 NapCat 的 onebot11_<uin>.json / .bot_uin。 */
+    static String qqUin(Context ctx) {
+        try {
+            File qs = new File(ctx.getFilesDir(), "aibot/qq_state.json");
+            JSONObject st = readJson(qs);
+            if (st != null) {
+                String[] keys = {"self_id", "uin", "bot_uin", "qq"};
+                for (String k : keys) {
+                    String v = strOf(st.opt(k)).trim();
+                    if (v.matches("\\d{4,12}")) {
+                        return v;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            File qs = new File(ctx.getFilesDir(), "aibot/config.json");
+            JSONObject cfg = readJson(qs);
+            if (cfg != null) {
+                String[] keys = {"self_id", "uin", "bot_uin", "qq"};
+                for (String k : keys) {
+                    String v = strOf(cfg.opt(k)).trim();
+                    if (v.matches("\\d{4,12}")) {
+                        return v;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            File dir = new File(new Container(ctx).dir(),
+                    "opt/QQ/resources/app/napcat");
+            File lock = new File(dir, ".bot_uin");
+            if (lock.isFile()) {
+                String v = readText(lock).trim();
+                if (v.matches("\\d{4,12}")) {
+                    return v;
+                }
+            }
+            File cdir = new File(dir, "config");
+            String[] names = cdir.list();
+            if (names != null) {
+                Arrays.sort(names);
+                for (String n : names) {
+                    if (n == null || !n.startsWith("onebot11_") || !n.endsWith(".json")) {
+                        continue;
+                    }
+                    String v = n.substring("onebot11_".length(), n.length() - ".json".length());
+                    if (v.matches("\\d{4,12}")) {
+                        return v;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    /**
+     * 配置文件的元信息：从框架包 console.json 的 file 字段定位，返回 mtime（秒）。
+     * 无 console.json / file 字段 / 文件不存在 → {"ok":false}。
+     */
+    public static JSONObject configMeta(Context ctx, String id) {
+        JSONObject out = new JSONObject();
+        try {
+            out.put("ok", false);
+            if (!safeId(id)) {
+                return out;
+            }
+            File cj = new File(rootDir(ctx, id), "console.json");
+            JSONObject c = readJson(cj);
+            if (c == null) {
+                return out;
+            }
+            String rel = strOf(c.opt("file")).trim();
+            if (rel.length() == 0) {
+                return out;
+            }
+            File f = resolveConfigFile(ctx, id, rel);
+            if (!f.isFile()) {
+                return out;
+            }
+            out.put("ok", true);
+            out.put("file", rel);
+            out.put("mtime", f.lastModified() / 1000L);
+            out.put("exists", true);
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "FW configMeta 失败 " + id + " : " + t);
+            try {
+                out.put("ok", false);
+            } catch (Throwable ignored) {
+            }
+        }
+        return out;
+    }
+
+    /** 统一安装流程：pkg 已就绪，pre 为 assets 骨架（外部导入传 null）。 */
+    static String installPackage(Context ctx, String id, File pkg, Container c,
+                                 MainActivity ui, JSONObject pre) {
+        try {
+            if (!safeId(id)) {
+                return "安装失败：无效的框架 id";
+            }
+            if (pkg == null || !pkg.isFile()) {
+                return "安装失败：安装包不存在";
+            }
+            File d = dir(ctx, id);
+            File root = rootDir(ctx, id);
+            if (!d.isDirectory() && !d.mkdirs()) {
+                return "安装失败：建不了目录 " + d;
+            }
+            logsDir(ctx, id).mkdirs();
+            dataDir(ctx, id).mkdirs();
+            JSONObject installing = freshState();
+            installing.put("status", "installing");
+            writeState(ctx, id, installing);
+
+            // manifest：assets 骨架 > 本地旧 manifest > 包内 manifest.json（解包后覆盖）
+            JSONObject mf = pre;
+            if (mf != null) {
+                writeText(manifestFile(ctx, id), mf.toString(2));
+            } else {
+                mf = readJson(manifestFile(ctx, id));
+            }
+
             deleteTree(root);
             if (!root.mkdirs() && !root.isDirectory()) {
-                tmp.delete();
                 setErrorState(ctx, id, "建不了 root 目录");
                 return "安装失败：建不了 root 目录";
             }
             int n;
             try {
-                n = TarExtractor.extract(tmp, root, null);
+                n = TarExtractor.extract(pkg, root, null);
             } catch (Throwable t) {
-                tmp.delete();
                 setErrorState(ctx, id, "解包失败：" + t);
                 return "安装失败：解包失败 " + t;
             }
-            tmp.delete();
             if (n <= 0) {
                 setErrorState(ctx, id, "安装包解压结果为空");
                 return "安装失败：安装包解压结果为空";
             }
-            if (mf == null) {
-                mf = readJson(new File(root, "manifest.json"));
+            JSONObject embeddedManifest = readJson(new File(root, "manifest.json"));
+            if (embeddedManifest != null) {
+                mf = embeddedManifest;
             }
             if (mf == null) {
                 setErrorState(ctx, id, "安装包和 assets 里都没有 manifest.json");
                 return "安装失败：安装包和 assets 里都没有 manifest.json";
-            }
-            // 包内 manifest 优先于 assets 里的骨架；装完统一写一份到框架目录
-            JSONObject embeddedManifest = readJson(new File(root, "manifest.json"));
-            if (embeddedManifest != null) {
-                mf = embeddedManifest;
             }
             writeText(manifestFile(ctx, id), mf.toString(2));
 

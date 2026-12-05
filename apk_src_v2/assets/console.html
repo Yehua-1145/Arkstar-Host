@@ -92,7 +92,7 @@
     white-space:nowrap;-webkit-appearance:none;appearance:none;cursor:pointer}
   .jumpchip.on{color:var(--cyan);border-color:var(--cyan);
     background:rgba(42,212,198,.14)}
-  #v-status .card[data-jump]{scroll-margin-top:46px}
+  #v-status .card[data-jump]{scroll-margin-top:84px}
   .row{display:flex;justify-content:space-between;align-items:center;
     padding:9px 0;font-size:13.5px;border-bottom:1px solid rgba(255,255,255,.04)}
   .row:last-child{border-bottom:0}
@@ -272,6 +272,9 @@
 /* ---- 框架配置表单（行内展开） ---- */
 .fwcfg{margin-top:9px;border-top:1px solid var(--line);padding-top:8px}
 .fwcfg .fwcfglink{color:var(--dim);font-size:11px;line-height:1.6;margin-top:2px;word-break:break-all}
+.fwcfg .fwcfgrefresh{width:100%;margin-top:6px;border:1px solid rgba(42,212,198,.3);
+  background:rgba(42,212,198,.08);color:var(--cyan);border-radius:9px;
+  padding:7px 0;font-size:12px;-webkit-appearance:none;appearance:none}
 .fwcfg label{display:block;color:#cfe9e6;font-size:12px;margin-top:9px}
 .fwcfg .fwin{width:100%;padding:9px 10px;border-radius:9px;border:1px solid rgba(42,212,198,.25);
   background:#08181b;color:#e6f5f3;font-size:13.5px;margin-top:3px;outline:none;
@@ -290,7 +293,7 @@
 .fwbtns button.fwgray{opacity:.4}
 .fwbtns.fwplugins{margin-top:6px}
 /* ---- 技能（Skills，宿主技能库） ---- */
-.grouphead{position:sticky;top:0;z-index:7;background:var(--bg);
+.grouphead{position:sticky;top:44px;z-index:7;background:var(--bg);
   padding:10px 2px 6px;margin:2px 0;color:#8fd8d2;font-size:12px;
   font-weight:600;letter-spacing:.6px}
 .grouplabel{font-size:12px;font-weight:600;color:#cfe9e6;margin-top:12px}
@@ -320,7 +323,11 @@
   color:var(--cyan);border-radius:9px;padding:7px 12px;font-size:11.5px;
   -webkit-appearance:none;appearance:none}
 .skrefresh:disabled{opacity:.45}
-.skrefresh.on{background:rgba(42,212,198,.2);border-color:var(--cyan)}
+.mpresets{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.mpresets button{flex:1;min-width:70px;border:1px solid rgba(42,212,198,.3);
+  background:rgba(42,212,198,.08);color:var(--cyan);border-radius:9px;
+  padding:7px 0;font-size:12px;-webkit-appearance:none;appearance:none}
+.mpresets button:active{background:rgba(42,212,198,.18)}
 .skrow{border:1px solid var(--line);border-radius:12px;background:var(--card2);
   padding:10px 12px;margin-top:8px}
 .sktop{display:flex;align-items:center;gap:8px;cursor:pointer;
@@ -453,6 +460,25 @@
 
     <div class="view" id="v-status">
       <div class="hint" style="margin:2px 0 10px">日常操作都在这里：状态、框架、模型、插件</div>
+      <div class="jumpbar" id="jumpbar" aria-label="快捷跳转">
+        <button type="button" class="jumpchip on" data-jump="status">状态</button>
+        <button type="button" class="jumpchip" data-jump="perf">性能</button>
+        <button type="button" class="jumpchip" data-jump="quick">常用</button>
+        <button type="button" class="jumpchip" data-jump="mode">接管</button>
+        <button type="button" class="jumpchip" data-jump="model">模型</button>
+        <button type="button" class="jumpchip" data-jump="persona">人设</button>
+        <button type="button" class="jumpchip" data-jump="group">群</button>
+        <button type="button" class="jumpchip" data-jump="fw">框架</button>
+        <button type="button" class="jumpchip" data-jump="plugin">插件</button>
+        <button type="button" class="jumpchip" data-jump="skills">技能</button>
+        <button type="button" class="jumpchip" data-jump="caps">能力</button>
+        <button type="button" class="jumpchip" data-jump="gallery">图库</button>
+        <button type="button" class="jumpchip" data-jump="files">文件</button>
+        <button type="button" class="jumpchip" data-jump="tasks">任务</button>
+        <button type="button" class="jumpchip" data-jump="log">日志</button>
+        <button type="button" class="jumpchip" data-jump="keepalive">保活</button>
+        <button type="button" class="jumpchip" data-jump="notify">通知</button>
+      </div>
 
       <div class="card" data-jump="status"><h3>运行状态</h3>
         <div class="hint" style="margin-top:0">机器人、QQ、协议端与掉线</div>
@@ -501,6 +527,15 @@
         <div class="hint" style="margin-top:14px">兜底链（拖动排序，失败时按顺序尝试）</div>
         <div id="chainList" style="margin-top:6px;display:flex;flex-direction:column;gap:8px"></div>
         <div style="display:flex;gap:8px;margin-top:10px"><button class="ghost" id="m-add" style="flex:2">＋ 添加模型</button><button class="ghost" id="m-test" style="flex:1">测当前</button></div>
+
+        <div class="hint" style="margin-top:10px">服务商预设（只填空字段，不覆盖已填）</div>
+        <div class="mpresets">
+          <button type="button" data-mpreset="deepseek">DeepSeek</button>
+          <button type="button" data-mpreset="siliconflow">硅基流动</button>
+          <button type="button" data-mpreset="openai">OpenAI 官方</button>
+          <button type="button" data-mpreset="custom">自定义</button>
+        </div>
+        <div class="hint" id="m-preset-msg"></div>
 
         <div style="display:flex;gap:8px;margin-top:12px">
           <div style="flex:1">
@@ -1139,6 +1174,7 @@ function show(v){
   // 对话页要看到最新一条；其它页从顶部开始
   if (v === "chat") chatToBottom(true);
   else $("main").scrollTop = 0;
+  if (v === "status") setTimeout(jumpUpdate, 150);
 }
 document.querySelectorAll(".tab").forEach(function (t) {
   t.onclick = function () { show(t.dataset.v); };
@@ -1274,6 +1310,7 @@ function pageResume(){
     perfStart();
     logStart();
     loadTasks();
+    setTimeout(jumpUpdate, 150);
   } else if (view === "market"){
     try { marketEnter(); } catch (e) {}
   } else if (view === "settings"){
@@ -1810,7 +1847,7 @@ function jumpUpdate(){
   if (!main) return;
   var cards = document.querySelectorAll('#v-status .card[data-jump]');
   if (!cards.length) return;
-  var threshold = main.getBoundingClientRect().top + 52;
+  var threshold = main.getBoundingClientRect().top + 84;
   var cur = cards[0];
   for (var i = 0; i < cards.length; i++){
     var r = cards[i].getBoundingClientRect();
@@ -2805,6 +2842,47 @@ async function modelSave(){
     if ($("m-msg")) $("m-msg").textContent = "保存失败：" + e;
   }
 }
+
+var MODEL_PRESETS = {
+  deepseek: {label:"DeepSeek", url:"https://api.deepseek.com", model:"deepseek-chat"},
+  siliconflow: {label:"硅基流动", url:"https://api.siliconflow.cn/v1",
+                model:"deepseek-ai/DeepSeek-V3"},
+  openai: {label:"OpenAI 官方", url:"https://api.openai.com/v1", model:"gpt-4o-mini"}
+};
+function modelPreset(key){
+  var box = $("m-preset-msg");
+  if (key === "custom"){
+    if (box) box.textContent = "";
+    openAddModel();
+    return;
+  }
+  var p = MODEL_PRESETS[key];
+  if (!p) return;
+  var urlEl = $("m-url"), modelEl = $("m-model"), chainEl = $("m-chain");
+  var changed = false;
+  if (urlEl && !String(urlEl.value || "").trim()){
+    urlEl.value = p.url;
+    changed = true;
+  }
+  if (modelEl && !String(modelEl.value || "").trim()){
+    modelEl.value = p.model;
+    changed = true;
+    if (chainEl && !String(chainEl.value || "").trim()){
+      chainEl.value = p.model;
+    }
+  }
+  if (!changed){
+    if (box) box.textContent = "已有配置，未覆盖";
+    toast("已有配置，未覆盖");
+    return;
+  }
+  if (box) box.textContent = "已填入 " + p.label + " 预设；Key 请点「添加模型」填写";
+  toast("已填入 " + p.label + " 预设");
+  modelSave();
+}
+document.querySelectorAll("[data-mpreset]").forEach(function(b){
+  b.onclick = function(){ modelPreset(this.getAttribute("data-mpreset")); };
+});
 
 async function loadMoreSettings(){
   try{
@@ -5298,7 +5376,8 @@ function fwDetail(id){
 /* ---------- 框架配置表单：schema + get + set，全部行内展开 ---------- */
 function fwCfgState(id){
   if (!FW_CFG[id]){
-    FW_CFG[id] = {open:false, loading:false, canSave:false, err:"", fields:[], values:{}, file:"", exists:false};
+    FW_CFG[id] = {open:false, loading:false, canSave:false, err:"", fields:[],
+                  values:{}, file:"", exists:false, prefilled:{}, mtime:null};
   }
   return FW_CFG[id];
 }
@@ -5315,19 +5394,69 @@ function fwCfgToggleEl(sp){
   while (lab && lab.nodeType !== 1){ lab = lab.nextSibling; }
   if (lab) lab.textContent = on ? "已开启" : "已关闭";
 }
-function fwCfgOpen(id){
-  var c = fwCfgState(id);
-  if (c.open){ c.open = false; fwPaint(); return; }
-  /* 同一时间只展开一个框架的配置表单 */
-  for (var k in FW_CFG){
-    if (k !== id && FW_CFG[k]) FW_CFG[k].open = false;
+function fwCfgTimeText(c){
+  var v = c ? c.mtime : null;
+  if (v != null && v !== ""){
+    var t = (typeof v === "number") ? v
+      : (/^\d+$/.test(String(v)) ? Number(v) : Date.parse(String(v)));
+    if (t){
+      if (t < 1e12) t = t * 1000;
+      var d = new Date(t);
+      if (!isNaN(d.getTime())){
+        function p(x){ return (x < 10 ? "0" : "") + x; }
+        return p(d.getHours()) + ":" + p(d.getMinutes());
+      }
+    }
   }
-  c.open = true;
+  return "刚刚";
+}
+function fwCfgPresetVal(p, key){
+  if (!p || typeof p !== "object") return undefined;
+  if (p[key] !== undefined && (p[key] === null || typeof p[key] !== "object")) return p[key];
+  if (p.onebot && p.onebot[key] !== undefined) return p.onebot[key];
+  if (p.model && p.model[key] !== undefined) return p.model[key];
+  return undefined;
+}
+function fwCfgApplyPreset(c, id){
+  c.prefilled = {};
+  if (!fwHasBridge("frameworkPreset")) return;
+  var p = null;
+  try{ p = fwJson(call("frameworkPreset", id)); }catch(e){ p = null; }
+  if (!p || typeof p !== "object") return;
+  var fields = c.fields || [];
+  if (c.groups && c.groups.length){
+    fields = [];
+    for (var gi = 0; gi < c.groups.length; gi++){
+      var gfs = (c.groups[gi] && c.groups[gi].fields) || [];
+      for (var gj = 0; gj < gfs.length; gj++) fields.push(gfs[gj]);
+    }
+  }
+  for (var i = 0; i < fields.length; i++){
+    var f = fields[i] || {};
+    var key = String(f.key == null ? "" : f.key);
+    if (!key) continue;
+    var type = String(f.type || "text");
+    if (type === "password" || type === "switch" || type === "select") continue;
+    var cur = c.values ? c.values[key] : null;
+    if (cur != null && String(cur) !== "") continue;
+    var v = fwCfgPresetVal(p, key);
+    if (v === undefined || v === null || String(v) === "") continue;
+    c.values[key] = v;
+    c.prefilled[key] = true;
+  }
+}
+function fwCfgReload(id, keep){
+  var c = fwCfgState(id);
   c.loading = true;
-  c.canSave = false;
   c.err = "";
-  c.fields = [];
-  c.values = {};
+  c.canSave = false;
+  if (!keep){
+    c.fields = [];
+    c.groups = null;
+    c.values = {};
+    c.prefilled = {};
+    c.mtime = null;
+  }
   fwPaint();
   setTimeout(function(){
     if (!c.open) return;
@@ -5353,17 +5482,37 @@ function fwCfgOpen(id){
     c.values = got.values || {};
     c.file = got.file || c.file;
     c.exists = got.exists === true;
+    c.mtime = (got.mtime == null) ? null : got.mtime;
     c.canSave = true;
     c.err = "";
+    fwCfgApplyPreset(c, id);
     fwPaint();
   }, 30);
+}
+function fwCfgOpen(id){
+  var c = fwCfgState(id);
+  if (c.open){ c.open = false; fwPaint(); return; }
+  for (var k in FW_CFG){
+    if (k !== id && FW_CFG[k]) FW_CFG[k].open = false;
+  }
+  c.open = true;
+  fwCfgReload(id, false);
+}
+function fwCfgRefresh(id){
+  askConfirm("刷新框架配置？\n会覆盖当前表单里未保存的修改。", "刷新").then(function(ok){
+    if (ok) fwCfgReload(id, true);
+  });
 }
 function fwCfgHtml(id){
   var c = FW_CFG[id];
   if (!c) return "";
   var h = '<div class="fwcfg" data-cfgid="' + fwEsc(id) + '">' +
           '<div class="fwcfglink">' + (c.file ? "写入 " + fwEsc(c.file) : "框架配置") +
-          (c.exists ? "" : "（还没生成，保存后创建）") + '</div>';
+          (c.exists ? "" : "（还没生成，保存后创建）") + '</div>' +
+          '<div class="fwcfglink">配置读取于 ' + fwEsc(fwCfgTimeText(c)) +
+          '（在框架自己的面板里改了后，点刷新同步）</div>' +
+          '<button type="button" class="fwcfgrefresh" data-fwcfg="refresh" data-id="' +
+          fwEsc(id) + '">刷新配置</button>';
   if (c.loading && !c.fields.length){
     h += '<div class="fwcfglink">读取中…</div></div>';
     return h;
@@ -5417,6 +5566,7 @@ function fwCfgHtml(id){
              fwEsc(val == null ? "" : String(val)) + '" autocomplete="off">';
     }
     if (help) one += '<div class="fwhint">' + fwEsc(help) + '</div>';
+    if (c.prefilled && c.prefilled[key]) one += '<div class="fwhint">自动填入</div>';
     return one;
   };
   var groups = c.groups || null;
@@ -5480,10 +5630,9 @@ function fwCfgSave(id, btn){
       fwPaint();
       return;
     }
-    c.open = false;
     c.err = "";
     toast("已保存（重启框架后生效）");
-    fwLoad();
+    fwCfgReload(id, true);
   }, 30);
 }
 
@@ -5556,6 +5705,7 @@ function fwEnter(id){
           if (cfg === "open") fwCfgOpen(cid);
           else if (cfg === "none") toast("该框架没有可配置项");
           else if (cfg === "save") fwCfgSave(cid, el);
+          else if (cfg === "refresh") fwCfgRefresh(cid);
           else if (cfg === "cancel"){
             if (FW_CFG[cid]) FW_CFG[cid].open = false;
             fwPaint();
@@ -5638,6 +5788,21 @@ function layoutControl(){
 
 mergeWhiteCard();
 layoutControl();
+(function(){
+  var bar = $("jumpbar");
+  if (bar){
+    bar.addEventListener("click", function (e) {
+      var el = e.target;
+      while (el && el !== bar){
+        var key = el.getAttribute && el.getAttribute("data-jump");
+        if (key){ jumpTo(key); return; }
+        el = el.parentNode;
+      }
+    });
+  }
+  var main = $("main");
+  if (main) main.addEventListener("scroll", jumpScroll);
+})();
 show("chat");
 </script>
 
