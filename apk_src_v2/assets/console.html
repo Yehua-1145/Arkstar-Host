@@ -803,6 +803,7 @@
         <div class="row"><span>许可</span><span class="v">非商业许可（见 LICENSE）</span></div>
         <div class="row"><span>致谢</span><span class="v">NapCat / AstrBot 等</span></div>
         <button class="ghost" id="btn-feat">它能做什么（功能介绍）</button>
+        <button class="ghost" id="btn-native-ui" style="margin-top:6px">试用原生界面（测试）</button>
         <div class="hint" style="margin-top:14px">版本 / 更新</div>
         <div class="hint" id="upd-cur" style="margin-top:2px;white-space:pre-line">当前 APK 版本：—</div>
         <button class="ghost" id="upd-btn" style="width:100%;margin-top:4px">检查更新</button>
@@ -2391,6 +2392,12 @@ $("feat-ok").onclick = function(){
   try{ localStorage.setItem("featSeen", "1"); }catch(e){}
 };
 $("btn-feat").onclick = showFeat;
+$("btn-native-ui").onclick = function(){
+  try{
+    if (window.Android && Android.openNativeUi) Android.openNativeUi();
+    else toast("当前版本不支持原生界面");
+  }catch(e){ toast("打开原生界面失败：" + e); }
+};
 try{
   if(!localStorage.getItem("featSeen")){
     setTimeout(showFeat, 900);
