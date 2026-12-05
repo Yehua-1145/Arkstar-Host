@@ -469,16 +469,43 @@ def _skill_dispatch(ws, mtype, uid, group_id, text):
 # 只做文本进出，超时/失败由 capability 模块结构化兜底，这里失败就继续走模型。
 _CAPS_LOCK = threading.Lock()
 _CAPS_RT = {"rt": None, "tried": False}
+# caps 开关/优先级要热生效（WebUI 改完不用重启）：按 config.json 的 mtime 重读
+_CAPS_CFG_CACHE = {"mtime": None, "caps": None}
+
+
+def _caps_live_conf():
+    """读 config.json 的 caps 段（mtime 缓存）；改了开关下一次分发就生效。"""
+    path = _HOME_ROOT + "/aibot/config.json"
+    try:
+        mtime = os.stat(path).st_mtime
+    except OSError:
+        mtime = None
+    cache = _CAPS_CFG_CACHE
+    if mtime is not None and cache["mtime"] == mtime and cache["caps"] is not None:
+        return cache["caps"]
+    caps = None
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            c = d.get("caps")
+            caps = c if isinstance(c, dict) else {}
+    except Exception:
+        caps = None
+    if caps is None:
+        # 文件读不到（还没生成/坏了）就退回启动时的配置，别把功能弄没
+        c = _BOT_CFG.get("caps")
+        caps = c if isinstance(c, dict) else {}
+    cache["mtime"] = mtime
+    cache["caps"] = caps
+    return caps
 
 
 def _caps_enabled():
     try:
-        cfg = _BOT_CFG.get("caps")
-        if isinstance(cfg, dict):
-            return bool(cfg.get("enabled"))
+        return bool(_caps_live_conf().get("enabled"))
     except Exception:
-        pass
-    return False
+        return False
 
 
 def _caps_runtime():

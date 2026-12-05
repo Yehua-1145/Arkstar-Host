@@ -82,6 +82,17 @@
     padding:16px;margin-bottom:12px}
   .card h3{font-size:13px;color:var(--dim);font-weight:600;margin:0 0 12px;
     letter-spacing:.3px}
+  .jumpbar{position:sticky;top:0;z-index:8;display:flex;gap:6px;overflow-x:auto;
+    padding:5px 0 7px;margin:0 0 10px;background:var(--bg);
+    scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .jumpbar::-webkit-scrollbar{display:none}
+  .jumpchip{flex:0 0 auto;border:1px solid rgba(42,212,198,.25);
+    background:rgba(255,255,255,.03);color:var(--dim);border-radius:999px;
+    padding:5px 10px;font-family:inherit;font-size:11.5px;line-height:1.2;
+    white-space:nowrap;-webkit-appearance:none;appearance:none;cursor:pointer}
+  .jumpchip.on{color:var(--cyan);border-color:var(--cyan);
+    background:rgba(42,212,198,.14)}
+  #v-status .card[data-jump]{scroll-margin-top:46px}
   .row{display:flex;justify-content:space-between;align-items:center;
     padding:9px 0;font-size:13.5px;border-bottom:1px solid rgba(255,255,255,.04)}
   .row:last-child{border-bottom:0}
@@ -118,6 +129,9 @@
   .card input.mi:focus{border-color:var(--cyan)}
   .ghost{width:100%;border:1px solid var(--line);background:rgba(255,255,255,.04);
     color:var(--txt);border-radius:12px;padding:12px;font-size:13.5px;margin-top:12px}
+  .ghost:disabled{opacity:.45}
+  .ghost.danger{border-color:rgba(244,119,109,.45);color:#ffb3ad;
+    background:rgba(244,119,109,.08)}
   .ghost:active{background:rgba(255,255,255,.08)}
   .savebtn{width:100%;border:0;border-radius:13px;padding:14px;font-weight:600;
     color:#04211f;background:linear-gradient(135deg,#2ad4c6,#14a89b);margin-top:12px}
@@ -243,6 +257,15 @@
 .fwbtns button{flex:1;border:1px solid rgba(42,212,198,.35);background:rgba(42,212,198,.12);
   color:var(--cyan);border-radius:9px;padding:7px 0;font-size:12px}
 .fwbtns button:disabled{opacity:.45}
+.fwimpbtn{border:1px solid rgba(42,212,198,.35);background:rgba(42,212,198,.12);
+  color:var(--cyan);border-radius:9px;padding:6px 10px;font-size:12px;flex:0 0 auto}
+.fwimpbtn:disabled{opacity:.45}
+.pluginrow{display:flex;align-items:center;gap:6px;padding:8px 0;
+  border-bottom:1px solid rgba(255,255,255,.04);flex-wrap:wrap}
+.pluginrow:last-child{border-bottom:0}
+.pluginrow .pname{flex:1;min-width:110px;font-size:13px;word-break:break-all}
+.pluginrow .pbtn{border:1px solid rgba(42,212,198,.35);background:rgba(42,212,198,.12);
+  color:var(--cyan);border-radius:9px;padding:6px 9px;font-size:11.5px}
 .fwdet{margin-top:9px;border-top:1px solid var(--line);padding-top:2px}
 .fwerr{color:var(--red);font-size:11.5px;line-height:1.6;margin-top:4px;word-break:break-all}
 .fwempty{font-size:12px;color:var(--dim);line-height:1.8;word-break:break-all}
@@ -265,6 +288,47 @@
   color:var(--txt)}
 .fwcfgerr{color:var(--red);font-size:11.5px;line-height:1.6;margin-top:7px;word-break:break-all}
 .fwbtns button.fwgray{opacity:.4}
+.fwbtns.fwplugins{margin-top:6px}
+/* ---- 技能（Skills，宿主技能库） ---- */
+.skbar{display:flex;align-items:flex-start;gap:10px;margin-top:2px}
+.skbar .skhint{flex:1;color:var(--dim);font-size:12px;line-height:1.7}
+.skrefresh{flex:0 0 auto;border:1px solid rgba(42,212,198,.35);background:rgba(42,212,198,.12);
+  color:var(--cyan);border-radius:9px;padding:7px 12px;font-size:11.5px;
+  -webkit-appearance:none;appearance:none}
+.skrefresh:disabled{opacity:.45}
+.skrow{border:1px solid var(--line);border-radius:12px;background:var(--card2);
+  padding:10px 12px;margin-top:8px}
+.sktop{display:flex;align-items:center;gap:8px;cursor:pointer;
+  -webkit-tap-highlight-color:transparent}
+.skname{flex:1;min-width:0;font-size:13.5px;font-weight:600;line-height:1.55;
+  word-break:break-all}
+.skname b{font-weight:400;font-size:11.5px;color:var(--dim);margin-left:4px}
+.sktag{display:inline-block;font-size:10.5px;line-height:1;padding:4px 6px;border-radius:7px;
+  border:1px solid rgba(42,212,198,.25);color:#8fd8d2;background:rgba(42,212,198,.07);
+  margin-left:5px;vertical-align:2px}
+.skchev{flex:0 0 auto;color:var(--dim);font-size:13px;line-height:1;
+  transition:transform .18s ease;transform:rotate(-90deg)}
+.skchev.open{transform:none}
+.skmore{margin-top:9px;border-top:1px solid var(--line);padding-top:8px}
+.skdesc{font-size:12px;color:#cfe9e6;line-height:1.7;white-space:pre-wrap;word-break:break-word}
+.skmeta{font-size:11.5px;color:var(--dim);line-height:1.6;margin-top:4px}
+.skerr{color:var(--red);font-size:11.5px;line-height:1.6;margin-top:4px;
+  word-break:break-all;white-space:pre-wrap}
+.skact{display:flex;gap:8px;margin-top:9px}
+.skact button{flex:1;border:1px solid rgba(42,212,198,.35);background:rgba(42,212,198,.12);
+  color:var(--cyan);border-radius:9px;padding:7px 0;font-size:12px}
+.skact button:disabled{opacity:.45}
+.skask .skinput{width:100%;padding:10px;border-radius:9px;border:1px solid rgba(42,212,198,.25);
+  background:#08181b;color:#e6f5f3;font-size:14px;outline:none;margin-top:4px;
+  -webkit-appearance:none;appearance:none}
+.skask .skinput:focus{border-color:var(--cyan)}
+.skask .skres{margin-top:10px;max-height:34vh;overflow:auto;display:none;
+  border:1px solid rgba(42,212,198,.18);background:rgba(42,212,198,.04);
+  border-radius:10px;padding:9px 10px;font-size:12.5px;line-height:1.65;
+  color:#dff3f1;white-space:pre-wrap;word-break:break-word}
+.skask .skres.on{display:block}
+.skask .skres.bad{color:#ffb3ad;border-color:rgba(244,119,109,.4);
+  background:rgba(244,119,109,.08)}
 </style>
 </head>
 <body>
@@ -283,21 +347,49 @@
     <div class="view on" id="v-chat"></div>
 
     <div class="view" id="v-status">
-      <div class="card"><h3>运行状态</h3><div id="st-run">读取中…</div></div>
+      <div class="hint" style="margin:2px 0 10px">日常操作都在这里：状态、框架、模型、插件</div>
+      <div class="jumpbar" id="jumpbar" aria-label="快捷跳转">
+        <button type="button" class="jumpchip on" data-jump="status">状态</button>
+        <button type="button" class="jumpchip" data-jump="perf">性能</button>
+        <button type="button" class="jumpchip" data-jump="quick">快捷</button>
+        <button type="button" class="jumpchip" data-jump="mode">接管</button>
+        <button type="button" class="jumpchip" data-jump="model">模型</button>
+        <button type="button" class="jumpchip" data-jump="persona">人设</button>
+        <button type="button" class="jumpchip" data-jump="group">群权限</button>
+        <button type="button" class="jumpchip" data-jump="white">白名单</button>
+        <button type="button" class="jumpchip" data-jump="fw">框架</button>
+        <button type="button" class="jumpchip" data-jump="plugin">插件</button>
+        <button type="button" class="jumpchip" data-jump="skills">技能</button>
+        <button type="button" class="jumpchip" data-jump="caps">能力</button>
+        <button type="button" class="jumpchip" data-jump="gallery">图库</button>
+        <button type="button" class="jumpchip" data-jump="keepalive">保活</button>
+        <button type="button" class="jumpchip" data-jump="notify">通知</button>
+      </div>
 
-      <div class="card">
+      <div class="card" data-jump="status"><h3>运行状态</h3>
+        <div class="hint" style="margin-top:0">机器人、QQ、协议端与掉线</div>
+        <div id="st-run">读取中…</div>
+      </div>
+
+      <div class="card" data-jump="perf"><h3>性能</h3>
+        <div class="hint" style="margin-top:0">CPU、内存与运行中框架</div>
+        <div id="st-perf">读取中…</div>
+      </div>
+
+      <div class="card" data-jump="quick">
         <h3>快捷操作</h3>
         <div class="hint" style="margin-top:0">常用动作都放这里，不用来回翻页。</div>
         <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
           <button class="ghost" id="c-qr" style="flex:1;min-width:96px">扫码 / 换码</button>
           <button class="ghost" id="c-restart" style="flex:1;min-width:96px">重启协议端</button>
           <button class="ghost" id="c-test" style="flex:1;min-width:96px">测当前模型</button>
+          <button class="ghost" id="c-stopfw" style="flex:1;min-width:96px" disabled>停止当前框架</button>
         </div>
         <div class="hint" id="c-msg" style="margin-top:8px"></div>
       </div>
 
-      <div class="card">
-        <h3>机器人接管</h3>
+      <div class="card" data-jump="mode">
+        <h3>接管</h3>
         <div class="hint" style="margin-top:0">同一个 QQ 只能有一个机器人在回消息，否则会双回复。</div>
         <div id="c-mode" class="hint" style="margin-top:6px">读取中…</div>
         <div style="display:flex;gap:8px;margin-top:10px">
@@ -307,48 +399,13 @@
         <div class="hint" id="c-mode-msg" style="margin-top:8px"></div>
       </div>
 
-      <div class="card">
-        <h3>框架</h3>
-        <div class="hint" style="margin-top:0">在这里安装/启动机器人框架（.fwpkg 包）。点「设置」可直接改框架配置，不用跳框架自己的 WebUI。</div>
-        <div id="fw-list" style="margin-top:10px"></div>
-      </div>
+      <div class="card" data-jump="model">
+        <h3>模型</h3>
+        <div class="hint" style="margin-top:0">当前模型、Key、步数、输出上限与测试</div>
+        <div id="st-model" style="margin-top:6px">读取中…</div>
+        <div id="st-cfg" class="hint" style="margin-top:6px">读取中…</div>
 
-      <div class="card"><h3>保活</h3><div id="st-keepalive">读取中…</div></div>
-      <div class="card"><h3>模型</h3><div id="st-model">读取中…</div></div>
-      <div class="card"><h3>图库</h3><div id="st-gallery">读取中…</div></div>
-    </div>
-
-    <div class="view" id="v-log">
-      <div class="logwrap">
-        <div class="logbar">
-          <button id="logpause" class="on">实时跟随</button>
-          <button id="logrefresh">刷新</button>
-          <button id="logcopy">复制</button>
-        </div>
-        <pre id="logbox">读取中…</pre>
-      </div>
-    </div>
-
-    <div class="view" id="v-tasks">
-      <div class="card"><h3>定时任务</h3><div id="tasklist">读取中…</div></div>
-    </div>
-
-    <div class="view" id="v-settings">
-      <div class="card"><h3>人设（系统提示词）</h3>
-        <textarea id="persona" placeholder="留空则用默认人设"></textarea>
-        <div class="hint" id="persona-count" style="margin:6px 0 2px">—</div>
-        <div style="display:flex;gap:8px">
-          <button class="ghost" id="pdefault" style="flex:1">填入默认人设</button>
-          <button class="ghost" id="pclear" style="flex:1">清空</button>
-        </div>
-        <button class="savebtn" id="psave" style="margin-top:8px">保存人设</button>
-      </div>
-      <div class="card"><h3>接入</h3><div id="st-cfg">读取中…</div></div>
-
-      <div class="card">
-        <h3>模型接入</h3>
-
-        <div class="hint" style="margin-top:0">当前模型</div>
+        <div class="hint" style="margin-top:12px">当前模型</div>
         <div id="m-cur" style="margin-top:6px;padding:12px;border-radius:10px;
              border:1px solid rgba(42,212,198,.28);background:rgba(42,212,198,.06);
              font-size:15px;color:#e6f5f3;word-break:break-all">—</div>
@@ -375,22 +432,103 @@
         <div class="hint" style="margin-top:6px">改上面两个数字会自动保存，机器人会自动重启一次以生效</div>
         <div class="hint" id="m-msg" style="margin-top:8px"></div>
 
-        <!-- 隐藏字段：沿用原有保存逻辑 -->
         <input type="hidden" id="m-model">
         <input type="hidden" id="m-chain">
         <input type="hidden" id="m-url">
         <input type="hidden" id="m-key">
       </div>
 
-      <div class="card">
-        <h3>框架</h3>
-        <div class="hint" style="margin-top:0">在这里安装/启动机器人框架（.fwpkg 包）。点「设置」可直接改框架配置，不用跳框架自己的 WebUI。</div>
-        <div id="fw-list" style="margin-top:10px"></div>
+      <div class="card" data-jump="persona">
+        <h3>人设</h3>
+        <div class="hint" style="margin-top:0">系统提示词，决定机器人的说话风格</div>
+        <textarea id="persona" placeholder="留空则用默认人设"></textarea>
+        <div class="hint" id="persona-count" style="margin:6px 0 2px">—</div>
+        <div style="display:flex;gap:8px">
+          <button class="ghost" id="pdefault" style="flex:1">填入默认人设</button>
+          <button class="ghost" id="pclear" style="flex:1">清空</button>
+        </div>
+        <button class="savebtn" id="psave" style="margin-top:8px">保存人设</button>
       </div>
 
-      <div class="card">
-        <h3>邮件通知</h3>
-        <div class="hint" style="margin-top:0">QQ 掉线或恢复时发一封邮件到你的邮箱。QQ 邮箱请填「授权码」，不是登录密码。</div>
+      <div class="card" data-jump="group">
+        <h3>群权限</h3>
+        <div class="hint" style="margin-top:0">群白名单、安全群与机器人回复范围</div>
+        <div class="hint" style="margin-top:6px">只有写在这里的群才会回（群里需要 @机器人）。留空 = 不接群。</div>
+        <textarea id="gall" placeholder="允许的群号，逗号或换行：123456789" style="min-height:70px"></textarea>
+        <div class="hint">安全模式的群：强制普通模式，只发二次元/cos 图。</div>
+        <textarea id="gsafe" placeholder="安全模式的群号（可空）" style="min-height:70px;margin-top:8px"></textarea>
+        <button class="ghost" id="btn-groups">保存群聊</button>
+        <button class="ghost" id="btn-restart-bot" style="margin-top:8px">重启机器人（让改动生效）</button>
+      </div>
+
+      <div class="card" data-jump="white">
+        <h3>白名单</h3>
+        <div class="hint" style="margin-top:0">深度抓图可用的 QQ 号与群</div>
+        <div class="hint" style="margin-top:6px">开启深度抓图后，只有下面的号和群能用。留空 = 谁都不能用。</div>
+        <textarea id="wuids" placeholder="允许的 QQ 号，逗号分隔：1000001, 1000002" style="min-height:70px"></textarea>
+        <textarea id="wgroups" placeholder="允许的群号：123456789" style="min-height:70px;margin-top:8px"></textarea>
+        <button class="ghost" id="btn-wl">保存白名单</button>
+      </div>
+
+      <div class="card" data-jump="fw">
+        <h3>框架</h3>
+        <div class="hint" style="margin-top:0">安装、启动框架并修改框架配置</div>
+        <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+          <button class="ghost" id="fw-pick" style="flex:1;min-width:120px;margin-top:0">＋ 导入框架包</button>
+          <button class="ghost" id="fw-scan" style="flex:1;min-width:120px;margin-top:0">刷新可导入</button>
+        </div>
+        <div id="fw-import-list" style="margin-top:4px"></div>
+        <div id="fw-list" style="margin-top:10px"></div>
+        <div class="fwerr" id="fw-import-msg" style="margin-top:6px"></div>
+      </div>
+
+      <div class="card" data-jump="plugin">
+        <h3>插件</h3>
+        <div class="hint" style="margin-top:0">每个已安装框架的插件入口都在这里。</div>
+        <div id="plugin-list" style="margin-top:10px">读取中…</div>
+        <div class="hint">插件由各框架自己管理；这里是进入各框架管理面板和插件商店的入口。内置机器人没有插件系统。</div>
+      </div>
+
+      <div class="card" data-jump="skills">
+        <h3>技能（Skills）</h3>
+        <div class="skbar">
+          <div class="skhint">技能由宿主执行，不依赖框架；命中后不再调用模型（省 token）</div>
+          <button type="button" class="skrefresh" id="sk-refresh">刷新</button>
+        </div>
+        <div id="skill-list" style="margin-top:10px"><div class="fwempty">读取中…</div></div>
+      </div>
+
+      <div class="card" data-jump="caps">
+        <h3>能力</h3>
+        <div class="skbar">
+          <div class="skhint">能力共享：让各框架的插件能力被宿主/其它框架调用；文本优先</div>
+          <button type="button" class="skrefresh" id="cap-refresh">刷新</button>
+        </div>
+        <div class="row" style="margin-top:8px"><span>启用能力共享（caps.enabled）</span><span id="cap-sw" class="sw"><i></i></span></div>
+        <div id="cap-frameworks" style="margin-top:8px"><div class="fwempty">读取中…</div></div>
+        <div id="cap-list" style="margin-top:8px"><div class="fwempty">读取中…</div></div>
+        <div class="hint" id="cap-msg"></div>
+      </div>
+
+      <div class="card" data-jump="gallery">
+        <h3>图库</h3>
+        <div class="hint" style="margin-top:0">图库数量、自动换新与缓存清理</div>
+        <div id="st-gallery">读取中…</div>
+        <div class="row" style="margin-top:6px"><span>自动换新</span><span id="s-rot" class="v">—</span></div>
+        <div class="row"><span>间隔</span><span id="s-rot-h" class="v">—</span></div>
+        <div class="hint">到点自动删最旧的一批，再抓新的补上。</div>
+        <button class="ghost" id="btn-rot">切换</button>
+        <button class="ghost" id="btn-rotate-now" style="margin-top:8px">立即换新</button>
+      </div>
+
+      <div class="card" data-jump="keepalive"><h3>保活</h3>
+        <div class="hint" style="margin-top:0">唤醒锁、电池白名单与后台采样</div>
+        <div id="st-keepalive">读取中…</div>
+      </div>
+
+      <div class="card" data-jump="notify">
+        <h3>通知</h3>
+        <div class="hint" style="margin-top:0">QQ 掉线或恢复时发一封邮件</div>
         <div class="row"><span>启用掉线/状态通知</span><span id="mail-sw" class="sw"><i></i></span></div>
 
         <div class="hint">SMTP 服务器</div>
@@ -415,72 +553,37 @@
         <button class="ghost" id="btn-mail-test">发送测试邮件</button>
         <div class="hint" id="mail-msg"></div>
       </div>
+    </div>
 
-      <div class="card">
-        <h3>抓图模式</h3>
-        <div class="row"><span>深度抓图</span><span id="s-r18" class="v">—</span></div>
-        <div class="hint">默认只抓普通图源。开启后范围更大，可能包含成人内容。</div>
-        <button class="ghost" id="btn-r18">开启深度抓图</button>
+    <div class="view" id="v-log">
+      <div class="logwrap">
+        <div class="logbar">
+          <button id="logpause" class="on">实时跟随</button>
+          <button id="logrefresh">刷新</button>
+          <button id="logcopy">复制</button>
+        </div>
+        <pre id="logbox">读取中…</pre>
       </div>
+    </div>
 
-      <div class="card">
-        <h3>抓图模式</h3>
-        <div class="row"><span>当前模式</span><span id="s-mode" class="v">—</span></div>
-        <div class="hint">普通模式只抓常规图源；深度模式才启用 JM / EH 等图源。</div>
-        <button class="ghost" id="btn-mode">切换模式</button>
-      </div>
+    <div class="view" id="v-tasks">
+      <div class="card"><h3>定时任务</h3><div id="tasklist">读取中…</div></div>
+    </div>
 
-      <div class="card">
-        <h3>深度抓图白名单</h3>
-        <div class="hint" style="margin-top:0">开启深度抓图后，只有下面的号和群能用。留空 = 谁都不能用。</div>
-        <textarea id="wuids" placeholder="允许的 QQ 号，逗号分隔：1000001, 1000002" style="min-height:70px"></textarea>
-        <textarea id="wgroups" placeholder="允许的群号：123456789" style="min-height:70px;margin-top:8px"></textarea>
-        <button class="ghost" id="btn-wl">保存白名单</button>
-      </div>
-
-      <div class="card">
-        <h3>群聊</h3>
-        <div class="hint" style="margin-top:0">只有写在这里的群才会回（群里需要 @机器人）。留空 = 不接群。</div>
-        <textarea id="gall" placeholder="允许的群号，逗号或换行：123456789" style="min-height:70px"></textarea>
-        <div class="hint">安全模式的群：强制普通模式，只发二次元/cos 图。</div>
-        <textarea id="gsafe" placeholder="安全模式的群号（可空）" style="min-height:70px;margin-top:8px"></textarea>
-        <button class="ghost" id="btn-groups">保存群聊</button>
-        <button class="ghost" id="btn-restart-bot" style="margin-top:8px">重启机器人（让改动生效）</button>
-      </div>
-
-      <div class="card">
-        <h3>图库自动换新</h3>
-        <div class="row"><span>自动换新</span><span id="s-rot" class="v">—</span></div>
-        <div class="row"><span>间隔</span><span id="s-rot-h" class="v">—</span></div>
-        <div class="hint">到点自动删最旧的一批，再抓新的补上。</div>
-        <button class="ghost" id="btn-rot">切换</button>
-        <button class="ghost" id="btn-rotate-now" style="margin-top:8px">立即换新</button>
-      </div>
-
-      <div class="card">
-        <h3>备份与恢复</h3>
-        <div class="hint" style="margin-top:0">把配置、图库索引、反馈记录打包到手机「下载」目录。</div>
-        <button class="ghost" id="btn-backup">立即备份</button>
-        <button class="ghost" id="btn-restore" style="margin-top:8px">从最新备份恢复</button>
-        <div class="hint" id="bk-info"></div>
-      </div>
-
-<div class="card">
-  <h3>Root（可选）</h3>
-  <div class="hint" style="margin-top:0">有 root 时能干更多（读写系统目录、改系统设置）。没 root 也能用，只是权限普通。</div>
-  <div class="row"><span>状态</span><span id="root-state" class="v">未检测</span></div>
-  <div class="row"><span>授权</span><span id="root-sw" class="sw"><i></i></span></div>
-  <button class="ghost" id="btn-root-check">检测 / 申请授权</button>
-  <div class="hint" id="root-msg"></div>
-</div>
+    <div class="view" id="v-settings">
+      <div class="hint" style="margin:2px 0 10px">只放系统级设置：关于、Root、备份、抓图模式</div>
 
       <div class="card">
         <h3>关于</h3>
-        <div class="row"><span>控制台版本</span><span class="v">v1.1</span></div>
+        <div class="hint" style="margin-top:0">版本、更新与致谢</div>
+        <div class="row"><span>页面版本</span><span id="s-page-ver" class="v">—</span></div>
         <div class="row"><span>APK 版本</span><span id="s-ver" class="v">—</span></div>
+        <div class="row"><span>开源地址</span><span id="s-repo" class="v" style="color:var(--cyan);cursor:pointer;text-decoration:underline">Yehua-1145/Arkstar-Host</span></div>
+        <div class="row"><span>许可</span><span class="v">见仓库 LICENSE</span></div>
+        <div class="row"><span>致谢</span><span class="v">NapCat / AstrBot 等</span></div>
         <button class="ghost" id="btn-feat">它能做什么（功能介绍）</button>
         <div class="hint" style="margin-top:14px">版本 / 更新</div>
-        <div class="hint" id="upd-cur" style="margin-top:2px">当前版本：—</div>
+        <div class="hint" id="upd-cur" style="margin-top:2px;white-space:pre-line">当前 APK 版本：—</div>
         <button class="ghost" id="upd-btn" style="width:100%;margin-top:4px">检查更新</button>
         <pre id="upd-body" class="hint"
              style="display:none;white-space:pre-wrap;max-height:180px;overflow:auto;
@@ -496,6 +599,35 @@
         <button class="ghost" id="btn-hot">应用热更新</button>
         <div class="hint" id="hot-msg"></div>
         <button class="ghost" id="btn-restart-nap" style="margin-top:8px">重启协议端（NapCat）</button>
+      </div>
+
+      <div class="card">
+        <h3>Root</h3>
+        <div class="hint" style="margin-top:0">检测 root 与授权开关</div>
+        <div class="row"><span>状态</span><span id="root-state" class="v">未检测</span></div>
+        <div class="row"><span>授权</span><span id="root-sw" class="sw"><i></i></span></div>
+        <button class="ghost" id="btn-root-check">检测 / 申请授权</button>
+        <div class="hint" id="root-msg"></div>
+      </div>
+
+      <div class="card">
+        <h3>抓图</h3>
+        <div class="hint" style="margin-top:0">深度抓图与运行模式</div>
+        <div class="row"><span>深度抓图</span><span id="s-r18" class="v">—</span></div>
+        <div class="hint">默认只抓普通图源。开启后范围更大，可能包含成人内容。</div>
+        <button class="ghost" id="btn-r18">开启深度抓图</button>
+        <div class="row" style="margin-top:6px"><span>当前模式</span><span id="s-mode" class="v">—</span></div>
+        <div class="hint">普通模式只抓常规图源；深度模式才启用 JM / EH 等图源。</div>
+        <button class="ghost" id="btn-mode">切换模式</button>
+      </div>
+
+      <div class="card">
+        <h3>备份恢复</h3>
+        <div class="hint" style="margin-top:0">导出配置、导入恢复与缓存清理</div>
+        <button class="ghost" id="btn-backup">立即备份</button>
+        <div class="hint" id="bk-info"></div>
+        <button class="ghost danger" id="btn-restore" style="margin-top:8px">从最新备份恢复</button>
+        <button class="ghost danger" id="btn-clean-cache" style="margin-top:8px">清理缓存</button>
       </div>
     </div>
   </main>
@@ -803,16 +935,31 @@ function show(v){
   });
   $("composer").classList.toggle("hide", v !== "chat");
 
-  clearInterval(logTimer);
-  if (v === "log"){ loadLog(); logTimer = setInterval(function () { if (followLog) loadLog(); }, 4000); }
-  if (v === "status") { statusStart(); try { fwEnter(); } catch (e) {} try { cModeLoad(); } catch (e) {} }
-  else statusStop();
+  logStop();
+  if (v === "log") logStart();
+  if (v === "status") {
+    statusStart();
+    try { fwEnter(); } catch (e) {}
+    try { skillEnter(); } catch (e) {}
+    try { capEnter(); } catch (e) {}
+    try { cModeLoad(); } catch (e) {}
+    perfStart();
+    loadSettings();
+    loadMoreSettings();
+    mailLoad();
+    modelLoad();
+  } else {
+    statusStop();
+    perfStop();
+  }
   if (v === "tasks") loadTasks();
-  if (v === "settings") { loadSettings(); loadMoreSettings(); mailLoad(); modelLoad(); fwEnter(); }
+  if (v === "settings") { loadMoreSettings(); try { updCheck(false); } catch (e) {} }
+  if (v !== "status") fwStop();
 
   // 对话页要看到最新一条；其它页从顶部开始
   if (v === "chat") chatToBottom(true);
   else $("main").scrollTop = 0;
+  if (v === "status") setTimeout(jumpUpdate, 120);
 }
 document.querySelectorAll(".tab").forEach(function (t) {
   t.onclick = function () { show(t.dataset.v); };
@@ -886,6 +1033,10 @@ async function refreshHead(){
 
 /* 在线 5 秒；未在线 2 秒 */
 function headSchedule(ms){
+  if (document.hidden){
+    if (HEAD_TIMER){ clearTimeout(HEAD_TIMER); HEAD_TIMER = null; }
+    return;
+  }
   if (HEAD_TIMER){ clearTimeout(HEAD_TIMER); HEAD_TIMER = null; }
   HEAD_TIMER = setTimeout(function(){
     HEAD_TIMER = null;
@@ -895,7 +1046,12 @@ function headSchedule(ms){
   }, ms);
 }
 
+function headStop(){
+  if (HEAD_TIMER){ clearTimeout(HEAD_TIMER); HEAD_TIMER = null; }
+}
+
 function headRefreshNow(){
+  if (document.hidden) return Promise.resolve(null);
   if (HEAD_TIMER){ clearTimeout(HEAD_TIMER); HEAD_TIMER = null; }
   return refreshHead().then(function(){
     headSchedule(HEAD_ONLINE ? 5000 : 2000);
@@ -904,6 +1060,7 @@ function headRefreshNow(){
 
 /* 动作后 1 秒内刷新（600ms 内只刷一次，避免重复请求） */
 function headKick(){
+  if (document.hidden) return;
   var now = Date.now();
   if (now - HEAD_KICK_T < 600) return;
   HEAD_KICK_T = now;
@@ -917,13 +1074,35 @@ function kickAll(){
   }
 }
 
-document.addEventListener("visibilitychange", function(){
-  if (!document.hidden){
-    headKick();
-    if (view === "status") statusStart();
+function pagePause(){
+  headStop();
+  statusStop();
+  fwStop();
+  perfStop();
+  logStop();
+}
+
+function pageResume(){
+  if (document.hidden) return;
+  headRefreshNow();
+  if (view === "status"){
+    statusStart();
+    try { fwEnter(); } catch (e) {}
+    try { skillEnter(); } catch (e) {}
+    try { capEnter(); } catch (e) {}
+    perfStart();
+    setTimeout(jumpUpdate, 120);
+  } else if (view === "settings"){
+    try { loadMoreSettings(); } catch (e) {}
   }
+  if (view === "log") logStart();
+}
+
+document.addEventListener("visibilitychange", function(){
+  if (document.hidden) pagePause();
+  else pageResume();
 });
-window.addEventListener("focus", function(){ headKick(); });
+window.addEventListener("focus", function(){ if (!document.hidden) headKick(); });
 
 const list = $("v-chat");
 
@@ -1256,6 +1435,117 @@ function renderStatusGallery(g){
       (g.cos || 0) + " / " + (g.set || 0) + " / " + (g.manga || 0));
 }
 
+var PERF_TIMER = null, PERF_BUSY = false, PERF_LAST = null;
+function perfJson(){
+  try{
+    var raw = call("perfSnapshot");
+    if (raw == null || raw === "") return null;
+    if (typeof raw === "object") return raw;
+    return JSON.parse(String(raw));
+  }catch(e){ return null; }
+}
+function perfNum(v){
+  var n = Number(v);
+  return isFinite(n) ? n : NaN;
+}
+function perfFmt(v, d){
+  return (isFinite(v) && v >= 0) ? v.toFixed(d) : "—";
+}
+function fwRunningIds(){
+  var ids = [];
+  try{
+    if (!FW_LIST || !FW_LIST.length) return ids;
+    for (var i = 0; i < FW_LIST.length; i++){
+      var it = FW_LIST[i] || {};
+      var id = String(it.id || "");
+      var st = (FW_ST[id] && FW_ST[id].status) || it.status || "";
+      if (id && st === "running") ids.push(id);
+    }
+  }catch(e){}
+  return ids;
+}
+function updateStopFwBtn(){
+  var b = $("c-stopfw");
+  if (!b) return;
+  var ids = fwRunningIds();
+  var n = Number(PERF_LAST && PERF_LAST.framework_running);
+  var can = ids.length > 0 || (isFinite(n) && n > 0);
+  b.disabled = !can;
+  b.title = can ? "" : "没有运行中的框架";
+  var msg = $("c-msg");
+  if (!can && msg && !String(msg.textContent || "").trim()){
+    msg.textContent = "没有运行中的框架";
+  } else if (can && msg && msg.textContent === "没有运行中的框架"){
+    msg.textContent = "";
+  }
+}
+function perfLoad(){
+  var box = $("st-perf");
+  if (!box) return;
+  var p = perfJson();
+  if (!p || typeof p !== "object"){
+    PERF_LAST = null;
+    box.innerHTML = '<div class="hint" style="margin-top:0">读不到性能数据（桥方法 perfSnapshot 不可用）</div>';
+    updateStopFwBtn();
+    return;
+  }
+  PERF_LAST = p;
+  var load1 = perfNum(p.load1), load5 = perfNum(p.load5);
+  var appCpu = perfNum(p.app_cpu);
+  if (!isFinite(appCpu) || appCpu < 0) appCpu = perfNum(p.cpu_busy);
+  var threads = perfNum(p.threads), mem = perfNum(p.mem_avail_mb);
+  var total = perfNum(p.mem_total_mb), run = perfNum(p.framework_running);
+  if ((!isFinite(appCpu) || appCpu < 0) && (!isFinite(threads) || threads < 0)
+      && (!isFinite(mem) || mem < 0) && (!isFinite(run) || run < 0)){
+    box.innerHTML = '<div class="hint" style="margin-top:0">读不到性能数据（桥方法 perfSnapshot 不可用）</div>';
+    updateStopFwBtn();
+    return;
+  }
+  var loadOk = isFinite(load1) && load1 >= 0;
+  var loadWarn = loadOk && load1 > 6, loadBad = loadOk && load1 > 10;
+  var cpuWarn = appCpu > 60, cpuBad = appCpu > 85;
+  var memWarn = mem >= 0 && mem < 800, memBad = mem >= 0 && mem < 400;
+  var high = cpuWarn || memWarn;
+  var advice = high ? "负载偏高：建议停止不用的框架" : "运行正常";
+  box.innerHTML =
+    (loadOk ? rowHtml("负载", perfFmt(load1, 2) + " / " + perfFmt(load5, 2),
+                      loadBad ? "bad" : (loadWarn ? "warn" : "ok"))
+            : '<div class="hint" style="margin-top:2px">负载：读取受限（系统不提供 /proc/loadavg）</div>') +
+    rowHtml("CPU", (appCpu >= 0 ? Math.round(appCpu) + "%" : "—"),
+            cpuBad ? "bad" : (cpuWarn ? "warn" : "ok")) +
+    rowHtml("线程", (threads >= 0 ? Math.round(threads) + " 个" : "—"), "") +
+    rowHtml("可用内存",
+            (mem >= 0 ? (Math.round(mem) + " MB / 总 "
+              + (total >= 0 ? Math.round(total) : "—") + " MB") : "—"),
+            memBad ? "bad" : (memWarn ? "warn" : "ok")) +
+    rowHtml("运行中框架", (run >= 0 ? Math.round(run) + " 个" : "—"),
+            run > 0 ? "warn" : "") +
+    '<div class="hint ' + (high ? "warn" : "ok") +
+    '" style="margin-top:6px">' + advice + '</div>';
+  updateStopFwBtn();
+}
+function perfTick(){
+  if (view !== "status" || document.hidden || PERF_BUSY) return;
+  PERF_BUSY = true;
+  try{
+    perfLoad();
+  }finally{
+    PERF_BUSY = false;
+  }
+}
+function perfStart(){
+  if (document.hidden) return;
+  if (!PERF_TIMER){
+    perfLoad();
+    PERF_TIMER = setInterval(perfTick, 5000);
+  } else {
+    perfLoad();
+  }
+}
+function perfStop(){
+  if (PERF_TIMER){ clearInterval(PERF_TIMER); PERF_TIMER = null; }
+}
+
 var STATUS_TIMER = null, STATUS_BUSY = false;
 async function loadStatus(fast){
   // 保活是桥同步返回，不等网络
@@ -1288,6 +1578,7 @@ function statusTick(){
   loadStatus(true).catch(function(){}).then(function(){ STATUS_BUSY = false; });
 }
 function statusStart(){
+  if (document.hidden) return;
   if (!STATUS_TIMER){
     /* 进入状态页：先完整拉一次（含模型/图库），之后只轮询易变状态 */
     STATUS_BUSY = true;
@@ -1301,6 +1592,74 @@ function statusStop(){
   if (STATUS_TIMER){ clearInterval(STATUS_TIMER); STATUS_TIMER = null; }
 }
 
+/* ---------- 控制页快捷跳转 ---------- */
+var JUMP_KEYS = ["status", "perf", "quick", "mode", "model", "persona",
+                 "group", "white", "fw", "plugin", "skills", "caps", "gallery", "keepalive", "notify"];
+function jumpPaint(key){
+  var bar = $("jumpbar");
+  if (!bar) return;
+  var chips = bar.querySelectorAll(".jumpchip");
+  var cur = null;
+  for (var i = 0; i < chips.length; i++){
+    var on = chips[i].getAttribute("data-jump") === key;
+    chips[i].classList.toggle("on", on);
+    if (on) cur = chips[i];
+  }
+  if (cur){
+    var left = cur.offsetLeft - bar.clientWidth / 2 + cur.offsetWidth / 2;
+    bar.scrollLeft = Math.max(0, left);
+  }
+}
+function jumpTo(key){
+  var el = document.querySelector('#v-status .card[data-jump="' + key + '"]');
+  if (!el) return;
+  try{
+    el.scrollIntoView({behavior: "smooth", block: "start"});
+  }catch(e){
+    el.scrollIntoView();
+  }
+  jumpPaint(key);
+}
+var JUMP_RAF = 0;
+function jumpUpdate(){
+  if (view !== "status") return;
+  var main = $("main");
+  if (!main) return;
+  var cards = document.querySelectorAll('#v-status .card[data-jump]');
+  if (!cards.length) return;
+  var threshold = main.getBoundingClientRect().top + 52;
+  var cur = cards[0];
+  for (var i = 0; i < cards.length; i++){
+    var r = cards[i].getBoundingClientRect();
+    if (r.top <= threshold + 2) cur = cards[i];
+    else break;
+  }
+  if (main.scrollTop + main.clientHeight >= main.scrollHeight - 6){
+    cur = cards[cards.length - 1];
+  }
+  var key = cur.getAttribute("data-jump");
+  if (key) jumpPaint(key);
+}
+function jumpScroll(){
+  if (JUMP_RAF) return;
+  JUMP_RAF = requestAnimationFrame(function(){ JUMP_RAF = 0; jumpUpdate(); });
+}
+(function(){
+  var bar = $("jumpbar");
+  if (bar){
+    bar.addEventListener("click", function (e) {
+      var el = e.target;
+      while (el && el !== bar){
+        var key = el.getAttribute && el.getAttribute("data-jump");
+        if (key){ jumpTo(key); return; }
+        el = el.parentNode;
+      }
+    });
+  }
+  var main = $("main");
+  if (main) main.addEventListener("scroll", jumpScroll);
+})();
+
 async function loadLog(){
   try{
     const d = await api("/api/log?lines=220");
@@ -1312,6 +1671,15 @@ async function loadLog(){
   }catch(e){
     $("logbox").textContent = "读不到日志（服务没启动？）";
   }
+}
+function logStop(){
+  if (logTimer){ clearInterval(logTimer); logTimer = null; }
+}
+function logStart(){
+  logStop();
+  if (view !== "log" || document.hidden) return;
+  loadLog();
+  logTimer = setInterval(function () { if (followLog) loadLog(); }, 4000);
 }
 $("logpause").onclick = function () {
   followLog = !followLog;
@@ -1461,6 +1829,42 @@ bindIf("c-test", "click", function(){
     if ($("c-msg")) $("c-msg").textContent = "测试失败：" + e;
   }
 });
+function cStopFwDo(id){
+  if ($("c-msg")) $("c-msg").textContent = "正在停止框架 " + id + "…";
+  var r = null;
+  try{
+    r = call("frameworkStop", id);
+  }catch(e){
+    if ($("c-msg")) $("c-msg").textContent = "停止失败：" + e;
+    return;
+  }
+  if ($("c-msg")) $("c-msg").textContent =
+    (r == null || r === "") ? "没反应（桥方法不可用）" : String(r);
+  setTimeout(function(){
+    try { fwLoad(); } catch (e) {}
+    perfLoad();
+    updateStopFwBtn();
+  }, 700);
+}
+function cStopFw(){
+  var ids = fwRunningIds();
+  if (ids.length){ cStopFwDo(ids[0]); return; }
+  var n = Number(PERF_LAST && PERF_LAST.framework_running);
+  if (isFinite(n) && n > 0){
+    if ($("c-msg")) $("c-msg").textContent = "正在刷新框架列表…";
+    try { fwLoad(); } catch (e) {}
+    setTimeout(function(){
+      var ids2 = fwRunningIds();
+      if (ids2.length){ cStopFwDo(ids2[0]); return; }
+      if ($("c-msg")) $("c-msg").textContent = "没找到运行中的框架 id，请稍后重试";
+      updateStopFwBtn();
+    }, 700);
+    return;
+  }
+  if ($("c-msg")) $("c-msg").textContent = "没有运行中的框架";
+  updateStopFwBtn();
+}
+bindIf("c-stopfw", "click", cStopFw);
 bindIf("mail-sw", "click", function(){ mailToggle(); });
 bindIf("btn-mail-test", "click", function(){ mailTest(); });
 bindIf("btn-mail-save", "click", function(){ mailSave(); });
@@ -1498,33 +1902,54 @@ $("btn-hot").onclick = async function(){
 
 let updData = null;
 
-async function updCheck(force){
-  $("upd-msg").textContent = "查询 GitHub…";
+function readAppVersion(){
   try{
-    const r = await fetch(API + "/api/update_check" + (force ? "?force=1" : ""),
-                          {cache: "no-store"});
-    const j = await r.json();
-    updData = j;
-    if (j.current) { $("s-ver").textContent = j.current; }
-    $("upd-cur").textContent = "当前版本：" + (j.current || "未知") +
-                               (j.latest ? "　最新：" + j.latest : "");
-    if (j.error){
-      $("upd-msg").textContent = "查询失败：" + j.error;
-      $("upd-links").style.display = "none";
+    var v = call("appVersion");
+    if (v != null && String(v).trim()) return String(v).trim();
+  }catch(e){}
+  return "";
+}
+var APK_VER = readAppVersion();
+if ($("s-ver")) $("s-ver").textContent = APK_VER || "—";
+
+function verGt(a, b){
+  var pa = String(a || "").replace(/^v/i, "").split(".");
+  var pb = String(b || "").replace(/^v/i, "").split(".");
+  for (var i = 0; i < 3; i++){
+    var x = parseInt(pa[i] || "0", 10);
+    var y = parseInt(pb[i] || "0", 10);
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+
+async function updCheck(force){
+  $("upd-msg").textContent = "";
+  $("upd-body").style.display = "none";
+  $("upd-links").style.display = "none";
+  try{
+    const j = await api("/api/version");
+    updData = j || {};
+    if (j && j.app != null && String(j.app).trim()) APK_VER = String(j.app).trim();
+    const local = (j && j.local != null) ? String(j.local) : "";
+    if ($("s-page-ver")) $("s-page-ver").textContent = local || "—";
+    const remote = (j && j.remote != null) ? String(j.remote).trim() : "";
+    const hasNew = /^\d+\.\d+\.\d+$/.test(remote) && verGt(remote, APK_VER);
+    $("s-ver").textContent = APK_VER || "—";
+    $("upd-cur").textContent = "当前 APK 版本：" + APK_VER + "\n更新检查：" +
+      (hasNew ? ("有新版本 " + remote) : "—（未配置更新源）");
+    $("upd-msg").textContent = hasNew ? ("有新版本 " + remote) : "";
+  }catch(e){
+    // 服务可能刚启动：静默重试一次，避免"关于"卡片一直显示"—"
+    if (!force){
+      setTimeout(function(){ try { updCheck(true); } catch (x) {} }, 2500);
       return;
     }
-    if (j.has_new){
-      $("upd-msg").textContent = "有新版本 " + j.latest + "（点下面的按钮拿链接）";
-      $("upd-body").style.display = "block";
-      $("upd-body").textContent = j.body || "(没有更新说明)";
-      $("upd-links").style.display = "block";
-    } else {
-      $("upd-msg").textContent = "已是最新（" + (j.current || "?") + "）";
-      $("upd-body").style.display = "none";
-      $("upd-links").style.display = "none";
-    }
-  }catch(e){
-    $("upd-msg").textContent = "查询失败：" + e;
+    if ($("s-page-ver")) $("s-page-ver").textContent = "—";
+    $("s-ver").textContent = APK_VER;
+    $("upd-cur").textContent = "当前 APK 版本：" + APK_VER +
+      "\n更新检查：—（未配置更新源）";
+    $("upd-msg").textContent = "检查失败：网络不通或未配置更新源";
   }
 }
 
@@ -1554,6 +1979,9 @@ try{
   }
 }catch(e){}
 // ---- 版本 / 更新 ----
+if ($("s-repo")) $("s-repo").onclick = function(){
+  fwOpenExternal("https://github.com/Yehua-1145/Arkstar-Host");
+};
 $("upd-btn").onclick = function(){ updCheck(true); };
 $("upd-apk").onclick = function(){ updCopy(updData && updData.apk_url, "APK"); };
 $("upd-hot").onclick = function(){
@@ -2298,10 +2726,23 @@ $("btn-backup").onclick = async function () {
 };
 
 $("btn-restore").onclick = async function () {
+  var _ok = await askConfirm("从最新备份恢复？\n会覆盖当前配置。", "恢复");
+  if (!_ok) return;
   this.disabled = true;
   try{
     const msg = await act("restore");
     toast((msg || "恢复中").slice(0, 40));
+  }catch(e){ toast("调用失败"); }
+  this.disabled = false;
+};
+
+$("btn-clean-cache").onclick = async function () {
+  var _ok = await askConfirm("清理缓存？\n不会删除配置和原图。", "清理");
+  if (!_ok) return;
+  this.disabled = true;
+  try{
+    const msg = await act("clean");
+    toast((msg || "已清理").slice(0, 40));
   }catch(e){ toast("调用失败"); }
   this.disabled = false;
 };
@@ -2987,6 +3428,706 @@ function fwEsc(s){
     return c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&quot;";
   });
 }
+
+/* ---------- 框架包导入 ---------- */
+var FW_IMP = {files:null, scanning:false, busy:false};
+function fwIsArr(v){
+  return Object.prototype.toString.call(v) === "[object Array]";
+}
+function fwHasBridge(name){
+  try{ return !!(B && typeof B[name] === "function"); }catch(e){ return false; }
+}
+function fwImportMsg(t){
+  var el = $("fw-import-msg");
+  if (!el) return;
+  var s = String(t == null ? "" : t).trim();
+  if (s.length > 200) s = s.slice(0, 200) + "…";
+  el.textContent = s;
+}
+function fwImportArr(j){
+  if (!j) return null;
+  if (fwIsArr(j)) return j;
+  var keys = ["files", "items", "packages", "list", "data"];
+  for (var i = 0; i < keys.length; i++){
+    if (fwIsArr(j[keys[i]])) return j[keys[i]];
+  }
+  return null;
+}
+function fwBaseName(p){
+  var a = String(p || "").split(/[\\/]/);
+  return a.length ? a[a.length - 1] : "";
+}
+function fwImportPath(it){
+  if (typeof it === "string") return it;
+  if (!it || typeof it !== "object") return "";
+  return String(it.path || it.file || it.fullPath || it.fullpath
+                || it.filepath || it.filePath || it.filename || "");
+}
+function fwImportPaint(){
+  var box = $("fw-import-list");
+  if (!box) return;
+  var title = '<div class="hint" style="margin-top:2px">可导入的框架包</div>';
+  if (FW_IMP.scanning){
+    box.innerHTML = title + '<div class="fwempty">扫描中…</div>';
+    return;
+  }
+  var files = FW_IMP.files;
+  if (!files || !files.length){
+    box.innerHTML = title + '<div class="fwempty">把 .fwpkg 放到 Download/Arkstar/ 目录，或点「导入框架包」选择文件</div>';
+    return;
+  }
+  var h = title, n = 0;
+  for (var i = 0; i < files.length; i++){
+    var it = files[i] || {};
+    var path = fwImportPath(it);
+    if (!path) continue;
+    var fn = String(it.filename || it.file_name || it.fileName || "") || fwBaseName(path);
+    var id = String(it.id || it.package || it.pkg || "—") || "—";
+    var ver = String(it.version || it.ver || "—") || "—";
+    var name = String(it.name || it.title || fn || id) || "未知框架";
+    var verHtml = (ver && ver !== "—")
+      ? ' <b>v' + fwEsc(ver.replace(/^v/i, "")) + '</b>' : "";
+    h += '<div class="fwrow" style="margin-top:6px">' +
+         '<div class="fwtop"><span class="fwname">' + fwEsc(name) + verHtml + '</span>' +
+         '<button class="fwimpbtn" data-fwimport="' + fwEsc(path) + '">导入</button></div>' +
+         '<div class="fwmeta">id: ' + fwEsc(id) + ' · 文件: ' + fwEsc(fn || path) + '</div>' +
+         '</div>';
+    n++;
+  }
+  if (!n){
+    h += '<div class="fwempty">把 .fwpkg 放到 Download/Arkstar/ 目录，或点「导入框架包」选择文件</div>';
+  }
+  box.innerHTML = h;
+}
+function fwScanImport(){
+  if (FW_IMP.scanning) return;
+  if (!fwHasBridge("frameworkScanImport")){
+    FW_IMP.files = [];
+    fwImportPaint();
+    return;
+  }
+  FW_IMP.scanning = true;
+  fwImportMsg("");
+  fwImportPaint();
+  var btn = $("fw-scan"), old = btn ? btn.textContent : "";
+  if (btn){ btn.disabled = true; btn.textContent = "扫描中…"; }
+  setTimeout(function(){
+    var raw = null, err = "";
+    try{ raw = call("frameworkScanImport"); }catch(e){ err = "扫描失败：" + e; }
+    var j = fwJson(raw);
+    FW_IMP.scanning = false;
+    if (btn && btn.parentNode){ btn.disabled = false; btn.textContent = old || "刷新可导入"; }
+    if (err){
+      fwImportMsg(err);
+    } else if (j && j.ok === false){
+      fwImportMsg(j.err || "扫描失败");
+    } else if (raw == null || raw === ""){
+      fwImportMsg("读不到可导入列表（桥方法不可用）");
+    }
+    var arr = fwImportArr(j);
+    FW_IMP.files = arr || [];
+    fwImportPaint();
+  }, 40);
+}
+function fwImportOne(path, btn){
+  if (FW_IMP.busy) return;
+  if (!fwHasBridge("frameworkImport")){
+    fwImportMsg("当前版本不支持导入框架包");
+    return;
+  }
+  FW_IMP.busy = true;
+  fwImportMsg("");
+  if (btn){ btn.disabled = true; btn.textContent = "导入中…"; }
+  setTimeout(function(){
+    var r = null;
+    try{ r = call("frameworkImport", path); }catch(e){ r = "导入失败：" + e; }
+    var txt = (r == null || r === "") ? "导入失败：没有返回结果" : String(r);
+    var bad = (r == null || r === "");
+    var j = fwJson(r);
+    if (j && typeof j === "object"){
+      if (j.ok === false) bad = true;
+      txt = String(j.err || j.msg || txt);
+    }
+    if (!bad && /(失败|错误|异常|无法|缺少|不存在|不是|invalid|error|fail|not\s*found)/i.test(txt)){
+      bad = true;
+    }
+    FW_IMP.busy = false;
+    if (bad){
+      fwImportMsg(txt);
+      if (btn && btn.parentNode){ btn.disabled = false; btn.textContent = "导入"; }
+      return;
+    }
+    toast(txt || "导入完成");
+    setTimeout(function(){
+      if (document.hidden) return;
+      fwScanImport();
+      if (view === "status" || view === "settings"){
+        try { fwEnter(); } catch (e) {}
+      }
+    }, 3000);
+  }, 40);
+}
+function fwPickFile(){
+  fwImportMsg("");
+  if (!fwHasBridge("frameworkPickFile")){
+    toast("请把 .fwpkg 放到 Download/Arkstar/ 后点刷新");
+    if (!FW_IMP.files || !FW_IMP.files.length){
+      FW_IMP.files = [];
+      fwImportPaint();
+    }
+    return;
+  }
+  try{
+    var r = call("frameworkPickFile");
+    if (r != null && r !== "") toast(String(r));
+  }catch(e){
+    fwImportMsg("打开文件选择器失败：" + e);
+  }
+}
+(function(){
+  var box = $("fw-import-list");
+  if (!box) return;
+  box.addEventListener("click", function (e) {
+    var el = e.target;
+    while (el && el !== box){
+      if (el.getAttribute){
+        var p = el.getAttribute("data-fwimport");
+        if (p !== null && p !== ""){ fwImportOne(p, el); return; }
+      }
+      el = el.parentNode;
+    }
+  });
+})();
+bindIf("fw-pick", "click", fwPickFile);
+bindIf("fw-scan", "click", fwScanImport);
+
+/* ---------- 插件入口 ---------- */
+var FW_PLUGIN_STORES = {
+  astrbot: "https://plugins.astrbot.app/",
+  koishi: "https://koishi.chat/zh-CN/plugins/",
+  nonebot2: "https://nonebot.dev/store/plugins",
+  yunzai: "https://github.com/yhArcadia/Yunzai-Bot-plugins-index"
+};
+function fwFindItem(id){
+  if (!FW_LIST) return null;
+  for (var i = 0; i < FW_LIST.length; i++){
+    var it = FW_LIST[i] || {};
+    if (String(it.id || "") === String(id || "")) return it;
+  }
+  return null;
+}
+function fwUrlPort(u){
+  var m = String(u || "").match(/:(\d{2,5})(?:\/|$|\?)/);
+  if (m) return Number(m[1]);
+  m = String(u || "").match(/\b(\d{2,5})\b/);
+  return m ? Number(m[1]) : 0;
+}
+function fwOpenWebui(id){
+  if (!id) return;
+  var url = "", port = 0;
+  try{ url = call("frameworkWebuiUrl", id); }catch(e){ url = ""; }
+  url = url == null ? "" : String(url).trim();
+  port = fwUrlPort(url);
+  if (!port){
+    var it = fwFindItem(id);
+    var st = (it && it.status) || (FW_ST[id] && FW_ST[id].status) || "";
+    if (st === "running"){
+      port = Number((FW_ST[id] && FW_ST[id].port) || (it && it.port) || 0);
+    }
+  }
+  if (!port){ toast("框架未运行，先启动"); return; }
+  call("openFramework", port);
+}
+function fwOpenExternal(url){
+  if (!url) return;
+  if (fwHasBridge("openExternal")){
+    try{ call("openExternal", url); return; }catch(e){}
+  }
+  try{ window.open(url, "_blank"); }catch(e){ toast("打开链接失败"); }
+}
+function fwOpenStore(id){
+  var url = FW_PLUGIN_STORES[String(id || "").toLowerCase()] || "";
+  if (!url){ toast("该框架暂无插件商店入口"); return; }
+  fwOpenExternal(url);
+}
+function fwPluginPaint(){
+  var box = $("plugin-list");
+  if (!box) return;
+  if (!FW_LIST){
+    box.innerHTML = '<div class="fwempty">读不到框架列表（桥方法不可用）</div>';
+    return;
+  }
+  var h = "", n = 0;
+  for (var i = 0; i < FW_LIST.length; i++){
+    var it = FW_LIST[i] || {};
+    if (it.installed === false) continue;
+    var id = String(it.id || "");
+    if (!id) continue;
+    var st = String((FW_ST[id] && FW_ST[id].status) || it.status || "stopped");
+    var b = FW_BADGE[st] || FW_BADGE.stopped;
+    h += '<div class="pluginrow"><span class="pname">' + fwEsc(it.name || id) +
+         ' · <span class="fwst ' + b[1] + '">' + fwEsc(st) + '</span></span>' +
+         '<button class="pbtn" data-plugin="manage" data-id="' + fwEsc(id) + '">在框架里管理</button>' +
+         '<button class="pbtn" data-plugin="store" data-id="' + fwEsc(id) + '">插件商店</button></div>';
+    n++;
+  }
+  box.innerHTML = n ? h : '<div class="fwempty">还没装框架</div>';
+}
+(function(){
+  var box = $("plugin-list");
+  if (!box) return;
+  box.addEventListener("click", function (e) {
+    var el = e.target;
+    while (el && el !== box){
+      if (el.getAttribute){
+        var act = el.getAttribute("data-plugin");
+        if (act){
+          var id = el.getAttribute("data-id") || "";
+          if (act === "manage") fwEnter(id);
+          else if (act === "store") fwOpenStore(id);
+          return;
+        }
+      }
+      el = el.parentNode;
+    }
+  });
+})();
+
+/* ---------- 技能（Skills）：宿主持有的技能库 ----------
+   后端接口（token 鉴权，本机回环免 token）：
+     GET  /api/skills        → {ok:true, skills:[{id,name,version,desc,requires,enabled,hits,last_error}]}
+     POST /api/skill/toggle  {id, enabled} → {ok:true}
+     POST /api/skill/test    {id, text}    → {ok:true, reply:"..."}
+   后端未更新（404/连不上）时统一降级成「技能服务未就绪」，不抛错、不卡页面。 */
+var SKILLS = null;        // null = 没拉到/服务未就绪；[] = 还没装技能
+var SK_LOADING = false;
+var SK_OPEN = {};         // id -> 详情是否展开
+var SK_MASK = null;       // 测试弹窗
+/* 后端没带示例命令时，按技能 id 给一条默认测试文本 */
+var SK_SAMPLE = {
+  reminder: "提醒 5分钟 喝水", remind: "提醒 5分钟 喝水",
+  alarm: "提醒 5分钟 喝水", timer: "提醒 5分钟 喝水",
+  weather: "天气 北京", aqi: "空气质量 北京",
+  search: "搜索 今天的热点新闻", websearch: "搜索 今天的热点新闻",
+  translate: "翻译 hello world",
+  stt: "语音转写", asr: "语音转写", tts: "说 你好呀",
+  vision: "看图说话", image: "看图说话",
+  rss: "订阅 https://example.com/feed.xml",
+  group: "欢迎新朋友", admin: "打开微信", app: "打开微信",
+  battery: "现在的电量多少", device: "现在的电量多少",
+  fun: "抽签"
+};
+
+function skillFind(id){
+  if (!SKILLS) return null;
+  var want = String(id == null ? "" : id);
+  for (var i = 0; i < SKILLS.length; i++){
+    var s = SKILLS[i] || {};
+    if (String(s.id == null ? "" : s.id) === want) return s;
+  }
+  return null;
+}
+
+function skillTags(s){
+  var req = (s && s.requires) || null;
+  if (!req || !req.length) return "";
+  if (typeof req === "string") req = req.split(/[,\s]+/);   // 兜底：后端给字符串也能显示
+  var h = "";
+  for (var i = 0; i < req.length; i++){
+    var t = req[i], name = "";
+    if (t && typeof t === "object") name = String(t.name || t.id || t.cap || t.key || "");
+    else name = String(t == null ? "" : t);
+    if (!name) continue;
+    h += '<span class="sktag">' + fwEsc(name) + '</span>';
+  }
+  return h;
+}
+
+function skillExample(s){
+  var cands = [s && s.example, s && s.sample, s && s.sample_text, s && s.test_text];
+  for (var i = 0; i < cands.length; i++){
+    if (cands[i] != null && String(cands[i]).trim() !== "") return String(cands[i]);
+  }
+  var id = String((s && (s.id || s.name)) || "").toLowerCase();
+  return SK_SAMPLE[id] || "";
+}
+
+function skillPaint(){
+  var box = $("skill-list");
+  if (!box) return;
+  if (SKILLS === null){
+    box.innerHTML = '<div class="fwempty">技能服务未就绪（后端未更新）</div>';
+    return;
+  }
+  if (!SKILLS.length){
+    box.innerHTML = '<div class="fwempty">还没有安装技能</div>';
+    return;
+  }
+  var h = "", i, s, id, name, ver, open, on, hits, le, desc;
+  for (i = 0; i < SKILLS.length; i++){
+    s = SKILLS[i] || {};
+    id = String(s.id == null ? "" : s.id);
+    if (!id) id = "sk" + i;
+    name = (s.name == null || s.name === "") ? id : s.name;
+    ver = (s.version == null || s.version === "") ? "" : '<b>v' + fwEsc(s.version) + '</b>';
+    open = !!SK_OPEN[id];
+    on = !!s.enabled;
+    hits = Number(s.hits);
+    if (!isFinite(hits) || hits < 0) hits = 0;
+    le = (s.last_error == null) ? "" : String(s.last_error);
+    desc = (s.desc == null || s.desc === "") ? "" : String(s.desc);
+    h += '<div class="skrow" data-skid="' + fwEsc(id) + '">' +
+         '<div class="sktop" title="点名称展开详情">' +
+         '<div class="skname">' + fwEsc(name) + ver + skillTags(s) + '</div>' +
+         '<span class="skchev' + (open ? " open" : "") + '">▾</span>' +
+         '<span class="sw' + (on ? " on" : "") + '" data-sksw="' + fwEsc(id) + '"><i></i></span>' +
+         '</div>' +
+         '<div class="skmore"' + (open ? "" : ' style="display:none"') + '>' +
+         '<div class="skdesc">' + (desc ? fwEsc(desc) : "（没有简述）") + '</div>' +
+         '<div class="skmeta">命中 ' + hits + ' 次' + (on ? " · 已启用" : " · 已停用") + '</div>' +
+         (le ? '<div class="skerr">' + fwEsc(le) + '</div>' : "") +
+         '<div class="skact"><button type="button" data-sktest="' + fwEsc(id) + '">测试</button></div>' +
+         '</div></div>';
+  }
+  box.innerHTML = h;
+}
+
+function skillLoad(force){
+  if (document.hidden && !force) return Promise.resolve(null);  // 后台不刷新
+  if (SK_LOADING) return Promise.resolve(null);
+  SK_LOADING = true;
+  var btn = $("sk-refresh");
+  if (btn){ btn.disabled = true; btn.textContent = "刷新中…"; }
+  return api("/api/skills").then(function(d){
+    if (!d || d.ok === false) throw new Error("not ready");
+    SKILLS = fwIsArr(d.skills) ? d.skills : [];
+    return SKILLS;
+  }).catch(function(){
+    SKILLS = null;
+  }).then(function(){
+    SK_LOADING = false;
+    if (btn){ btn.disabled = false; btn.textContent = "刷新"; }
+    try { skillPaint(); } catch (e) {}
+  });
+}
+
+function skillEnter(){
+  if (document.hidden) return;
+  skillLoad();
+}
+
+function skillToggleOpen(row, id){
+  if (!row || !id) return;
+  var more = row.querySelector(".skmore");
+  var chev = row.querySelector(".skchev");
+  var open = !SK_OPEN[id];
+  SK_OPEN[id] = open;
+  if (more) more.style.display = open ? "" : "none";
+  if (chev) chev.classList.toggle("open", open);
+}
+
+function skillToggle(id, swEl){
+  var s = skillFind(id);
+  if (!s || s._busy) return;
+  var want = !s.enabled;
+  s._busy = true;
+  s.enabled = want;
+  if (swEl) swEl.classList.toggle("on", want);
+  apiPost("/api/skill/toggle", {id: String(id), enabled: want}).then(function(r){
+    if (!r || r.ok === false) throw new Error("failed");
+    s._busy = false;
+    toast(want ? "已启用" : "已停用");
+    try { skillPaint(); } catch (e) {}
+  }).catch(function(){
+    s._busy = false;
+    s.enabled = !want;                       // 失败恢复原状
+    try { skillPaint(); } catch (e) {}
+    toast("切换失败：技能服务未就绪");
+  });
+}
+
+function skillCloseTest(){
+  if (SK_MASK && SK_MASK.parentNode) SK_MASK.parentNode.removeChild(SK_MASK);
+  SK_MASK = null;
+}
+
+function skillTest(id){
+  var s = skillFind(id);
+  if (!s) return;
+  skillCloseTest();
+  var mask = document.createElement("div");
+  mask.className = "askmask skask";
+  mask.innerHTML = '<div class="askbox">' +
+    '<p>测试「' + fwEsc(s.name || s.id) + '」</p>' +
+    '<div class="hint" style="margin:0 0 4px">发一条消息看技能怎么回；命中后不调用模型。</div>' +
+    '<input class="skinput" type="text" autocomplete="off" spellcheck="false" placeholder="输入测试消息">' +
+    '<div class="skres"></div>' +
+    '<div class="askrow" style="margin-top:12px">' +
+    '<button type="button" class="no">关闭</button>' +
+    '<button type="button" class="yes">运行</button></div></div>';
+  var inp = mask.querySelector(".skinput");
+  var res = mask.querySelector(".skres");
+  var run = mask.querySelector(".askrow .yes");
+  var close = mask.querySelector(".askrow .no");
+  inp.value = skillExample(s);
+  close.addEventListener("click", skillCloseTest);
+  mask.addEventListener("click", function(e){ if (e.target === mask) skillCloseTest(); });
+  run.addEventListener("click", function(){ skillRunTest(s, inp, res, run); });
+  inp.addEventListener("keydown", function(e){
+    if (e && (e.key === "Enter" || e.keyCode === 13)){
+      e.preventDefault();
+      skillRunTest(s, inp, res, run);
+    }
+  });
+  document.body.appendChild(mask);
+  SK_MASK = mask;
+  setTimeout(function(){ try { inp.focus(); } catch (e) {} }, 80);
+}
+
+function skillRunTest(s, inp, res, btn){
+  var text = String(inp.value || "").trim();
+  if (!text){ toast("先输入要测试的内容"); try { inp.focus(); } catch (e) {} return; }
+  if (btn){ btn.disabled = true; btn.textContent = "运行中…"; }
+  res.classList.add("on");
+  res.classList.remove("bad");
+  res.textContent = "运行中…";
+  apiPost("/api/skill/test", {id: String(s.id == null ? "" : s.id), text: text}).then(function(r){
+    if (!r) throw new Error("empty");
+    if (r.ok === false){
+      res.classList.add("bad");
+      res.textContent = String(r.error || r.err || r.msg || "测试失败");
+      return;
+    }
+    var reply = (r.reply == null) ? "" : String(r.reply);
+    res.classList.remove("bad");
+    res.textContent = reply ? reply : "（技能没有返回内容）";
+  }).catch(function(){
+    res.classList.add("bad");
+    res.textContent = "技能服务未就绪（后端未更新）";
+  }).then(function(){
+    if (btn){ btn.disabled = false; btn.textContent = "运行"; }
+  });
+}
+
+bindIf("sk-refresh", "click", function(){ skillLoad(true); });
+
+(function(){
+  var box = $("skill-list");
+  if (!box) return;
+  box.addEventListener("click", function(e){
+    var node = e.target, sw = null, test = null, top = null;
+    while (node && node !== box){
+      if (node.getAttribute){
+        if (!sw && node.getAttribute("data-sksw")) sw = node;
+        if (!test && node.getAttribute("data-sktest")) test = node;
+      }
+      if (!top && node.classList && node.classList.contains("sktop")) top = node;
+      node = node.parentNode;
+    }
+    if (sw){ skillToggle(sw.getAttribute("data-sksw"), sw); return; }
+    if (test){ skillTest(test.getAttribute("data-sktest")); return; }
+    if (top){
+      var row = null, p = top.parentNode;
+      while (p && p !== box){
+        if (p.classList && p.classList.contains("skrow")){ row = p; break; }
+        p = p.parentNode;
+      }
+      if (row) skillToggleOpen(row, row.getAttribute("data-skid") || "");
+    }
+  });
+})();
+
+/* ---------- 能力共享（Capability） ---------- */
+var CAP_REG = null, CAP_CFG = null, CAP_LOADING = false, CAP_BUSY = false;
+function capReq(path, opt){
+  var o = opt || {};
+  o.cache = "no-store";
+  if (typeof AbortController !== "undefined"){
+    var ctrl = new AbortController();
+    o.signal = ctrl.signal;
+    setTimeout(function(){ try { ctrl.abort(); } catch (e) {} }, 6000);
+  }
+  return fetch(API + path, o).then(function(r){
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  });
+}
+function capGet(path){ return capReq(path); }
+function capPost(path, obj){
+  return capReq(path, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(obj)
+  });
+}
+function capArr(v){
+  return fwIsArr(v) ? v : [];
+}
+function capAgo(v){
+  if (v == null || v === "") return "—";
+  var t;
+  if (typeof v === "number") t = v;
+  else {
+    var s = String(v);
+    t = /^\d+$/.test(s) ? Number(s) : Date.parse(s);
+  }
+  if (!t || !isFinite(t)) return "—";
+  if (t > 1e12) t = Math.floor(t / 1000);
+  var d = Math.floor(Date.now() / 1000 - t);
+  if (d < 0) d = 0;
+  if (d < 60) return d + " 秒前";
+  if (d < 3600) return Math.floor(d / 60) + " 分钟前";
+  if (d < 86400) return Math.floor(d / 3600) + " 小时前";
+  return Math.floor(d / 86400) + " 天前";
+}
+function capTags(v, label){
+  if (v == null || v === "") return "";
+  var arr = fwIsArr(v) ? v : [v];
+  var h = "";
+  for (var i = 0; i < arr.length; i++){
+    var x = arr[i], s = "";
+    if (x && typeof x === "object") s = String(x.name || x.id || x.type || x.key || x.value || "");
+    else s = String(x == null ? "" : x);
+    if (!s) continue;
+    h += '<span class="sktag">' + fwEsc(label + " " + s) + '</span>';
+  }
+  return h;
+}
+function capPaint(){
+  var fwBox = $("cap-frameworks"), list = $("cap-list"), sw = $("cap-sw");
+  if (!fwBox || !list) return;
+  if (!CAP_REG || !CAP_CFG){
+    if (sw) sw.classList.remove("on");
+    fwBox.innerHTML = "";
+    list.innerHTML = '<div class="fwempty">能力服务未就绪（后端未更新）</div>';
+    return;
+  }
+  if (sw) sw.classList.toggle("on", !!CAP_CFG.enabled);
+  var fws = capArr(CAP_REG.frameworks), caps = capArr(CAP_REG.caps);
+  if (!fws.length){
+    fwBox.innerHTML = '<div class="fwempty">还没有框架注册能力（启动一个带能力桥的框架后会出现）</div>';
+  } else {
+    var h = "";
+    for (var i = 0; i < fws.length; i++){
+      var f = fws[i] || {};
+      var fw = String(f.framework || f.id || "—");
+      var stale = !!f.stale;
+      h += '<div class="skrow"><div class="sktop" style="cursor:default">' +
+           '<div class="skname">' + fwEsc(fw) + '</div>' +
+           '<span class="fwst ' + (stale ? "error" : "running") + '">' +
+           (stale ? "已离线" : "在线") + '</span></div>' +
+           '<div class="skmeta">endpoint: ' + fwEsc(f.endpoint || "—") + '</div>' +
+           '<div class="skmeta">注册 ' + fwEsc(capAgo(f.registered_at)) +
+           ' · 最近 ' + fwEsc(capAgo(f.last_seen)) +
+           ' · ' + Number(f.count || 0) + ' 个能力</div>' +
+           '<div style="margin-top:8px;text-align:right">' +
+           '<button type="button" class="skrefresh" style="padding:6px 12px" ' +
+           'data-capunreg="' + fwEsc(fw) + '">注销</button></div></div>';
+    }
+    fwBox.innerHTML = h;
+  }
+  if (!caps.length){
+    list.innerHTML = fws.length ? '<div class="fwempty">还没有注册能力</div>' : "";
+    return;
+  }
+  var ch = "";
+  for (var j = 0; j < caps.length; j++){
+    var c = caps[j] || {};
+    var cfw = String(c.framework || "");
+    var cname = String(c.name || c.id || "—");
+    var title = String(c.title || c.desc || "");
+    var on = !!c.enabled;
+    ch += '<div class="skrow"><div class="sktop" style="cursor:default">' +
+          '<div class="skname">' + fwEsc(cfw ? cfw + ":" : "") + fwEsc(cname) + '</div>' +
+          '<span class="fwst ' + (on ? "running" : "stopped") + '">' +
+          (on ? "已启用" : "已停用") + '</span></div>' +
+          (title ? '<div class="skmeta">' + fwEsc(title) + '</div>' : "") +
+          '<div style="margin-top:5px">' +
+          capTags(c.accepts, "accepts") + capTags(c.returns, "returns") +
+          capTags(c.needs, "needs") + '</div></div>';
+  }
+  list.innerHTML = ch;
+}
+function capLoad(force){
+  if (document.hidden && !force) return Promise.resolve(null);
+  if (CAP_LOADING) return Promise.resolve(null);
+  CAP_LOADING = true;
+  var btn = $("cap-refresh");
+  if (btn){ btn.disabled = true; btn.textContent = "刷新中…"; }
+  return Promise.all([
+    capGet("/api/cap/registry"),
+    capGet("/api/caps/config")
+  ]).then(function(res){
+    var reg = res[0], cfg = res[1];
+    if (!reg || reg.ok === false || !cfg || cfg.ok === false) throw new Error("not ready");
+    CAP_REG = reg;
+    CAP_CFG = cfg;
+    if ($("cap-msg")) $("cap-msg").textContent = "";
+  }).catch(function(){
+    CAP_REG = null;
+    CAP_CFG = null;
+  }).then(function(){
+    CAP_LOADING = false;
+    if (btn){ btn.disabled = false; btn.textContent = "刷新"; }
+    try { capPaint(); } catch (e) {}
+  });
+}
+function capEnter(){
+  if (document.hidden) return;
+  capLoad();
+}
+function capToggle(el){
+  if (!CAP_CFG){ toast("能力服务未就绪（后端未更新）"); return; }
+  if (CAP_BUSY) return;
+  var want = !CAP_CFG.enabled;
+  CAP_BUSY = true;
+  el.classList.toggle("on", want);
+  capPost("/api/caps/config", {enabled: want}).then(function(r){
+    if (!r || r.ok === false) throw new Error("failed");
+    CAP_CFG.enabled = want;
+    toast(want ? "已启用能力共享" : "已关闭能力共享");
+  }).catch(function(){
+    el.classList.toggle("on", !want);
+    toast("切换失败：能力服务未就绪");
+  }).then(function(){
+    CAP_BUSY = false;
+  });
+}
+function capUnreg(fw, btn){
+  if (!fw || CAP_BUSY) return;
+  askConfirm('注销框架「' + fw + '」的能力注册？', "注销").then(function(ok){
+    if (!ok) return;
+    CAP_BUSY = true;
+    if (btn){ btn.disabled = true; btn.textContent = "注销中…"; }
+    capPost("/api/cap/unregister", {framework: fw}).then(function(r){
+      if (!r || r.ok === false) throw new Error("failed");
+      toast("已注销能力注册");
+      return capLoad(true);
+    }).catch(function(){
+      toast("注销失败：能力服务未就绪");
+      if (btn && btn.parentNode){ btn.disabled = false; btn.textContent = "注销"; }
+    }).then(function(){
+      CAP_BUSY = false;
+    });
+  });
+}
+if ($("cap-sw")) $("cap-sw").onclick = function(){ capToggle(this); };
+bindIf("cap-refresh", "click", function(){ capLoad(true); });
+(function(){
+  var box = $("cap-frameworks");
+  if (!box) return;
+  box.addEventListener("click", function (e) {
+    var el = e.target;
+    while (el && el !== box){
+      if (el.getAttribute){
+        var fw = el.getAttribute("data-capunreg");
+        if (fw){ capUnreg(fw, el); return; }
+      }
+      el = el.parentNode;
+    }
+  });
+})();
+
 /* uptime 秒 → 3 秒 / 3 分钟 / 2 小时 / 1 天 */
 function fwUp(sec){
   if (sec == null || sec === "") return "—";
@@ -3037,6 +4178,12 @@ function fwPaint(){
          '<button data-fwcfg="' + (it.hasConfig === false ? 'none' : 'open') + '" data-id="' + fwEsc(id) + '"' +
          (it.hasConfig === false ? ' class="fwgray" title="该框架没有可配置项"' : '') + '>设置</button>' +
          '</div>' +
+         (it.installed !== false
+           ? '<div class="fwbtns fwplugins">' +
+             '<button data-fwplugin="manage" data-id="' + fwEsc(id) + '">插件管理</button>' +
+             '<button data-fwplugin="store" data-id="' + fwEsc(id) + '">插件商店</button>' +
+             '</div>'
+           : '') +
          (it.hasConfig === false ? '<div class="fwmeta">该框架没有可配置项</div>' : '');
     if (FW_OPEN[id]){
       dl = '<div class="fwdet">' + rowHtml("状态", b[0], b[2]) +
@@ -3053,6 +4200,8 @@ function fwPaint(){
     h += "</div>";
   }
   box.innerHTML = h;
+  updateStopFwBtn();
+  fwPluginPaint();
 }
 
 /* 列表 + 运行中/已展开的框架的状态（frameworksList 后对它们调 frameworkStatus） */
@@ -3304,15 +4453,24 @@ function fwAct(id, act, btn){
   }, 50);
 }
 
-/* 唯一的轮询定时器：只在设置页且页面可见时才请求 */
+/* 框架列表轮询：状态页/设置页可见时每 8 秒 */
 function fwPoll(){
   if (FW_TIMER) return;
   FW_TIMER = setInterval(function () {
-    if (view !== "settings" || document.hidden) return;
+    if (document.hidden || (view !== "settings" && view !== "status")) return;
     fwLoad();
   }, 8000);
 }
-function fwEnter(){ fwPoll(); fwLoad(); }
+function fwStop(){
+  if (FW_TIMER){ clearInterval(FW_TIMER); FW_TIMER = null; }
+}
+function fwEnter(id){
+  if (id != null && id !== ""){ fwOpenWebui(String(id)); return; }
+  if (document.hidden) return;
+  fwPoll();
+  fwLoad();
+  if (FW_IMP.files === null) fwScanImport();
+}
 
 (function () {
   var box = $("fw-list");
@@ -3323,6 +4481,13 @@ function fwEnter(){ fwPoll(); fwLoad(); }
       if (el.getAttribute){
         var sw = el.getAttribute("data-fwsw");
         if (sw){ fwCfgToggleEl(el); return; }
+        var pl = el.getAttribute("data-fwplugin");
+        if (pl){
+          var pid = el.getAttribute("data-id") || "";
+          if (pl === "manage") fwEnter(pid);
+          else if (pl === "store") fwOpenStore(pid);
+          return;
+        }
         var cfg = el.getAttribute("data-fwcfg");
         if (cfg){
           var cid = el.getAttribute("data-id") || "";

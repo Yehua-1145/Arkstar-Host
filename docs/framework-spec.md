@@ -238,3 +238,44 @@ files/frameworks/<id>/            安装后的框架目录
 2. 断电/杀进程后，宿主能自动拉起（最多 3 次退避）
 3. 日志在宿主的"日志"页可看，不必进容器
 4. 卸载后磁盘干净（不留 rootfs 之外的垃圾）
+
+## 能力桥接入（第三方框架）
+> 协议全文见 [capability-bridge.md](capability-bridge.md)。语言不限：Koishi（JS）已验证，AstrBot / NoneBot2 按同一协议接。
+三步接入：
+```
+1. 打 .fwpkg：框架 + 桥插件按本规范打包，不改框架代码
+2. 写能力桥：启动时 POST 宿主 /api/cap/register 上报能力（带 endpoint）；框架内起本地 HTTP
+   收 POST /cap/dispatch -> 注入消息管线（模拟一条消息）-> 拦截回复 -> 返回 {"reply":"..."}；
+   退出时 POST /api/cap/unregister
+3. 可选 console.json：把框架常用配置列给 Arkstar 控制台，用户不用跳框架 WebUI
+```
+最小骨架（Python）：
+
+```python
+HOST = "http://127.0.0.1:8080"; TOKEN = "<webui token>"
+CAP = {"id": "astrbot:dispatch", "name": "dispatch", "kind": "tool",
+       "accepts": ["text"], "returns": ["text"], "needs": []}
+def register(endpoint):
+    post(HOST + "/api/cap/register?token=" + TOKEN,
+         {"framework": "astrbot", "caps": [CAP], "endpoint": endpoint})
+def on_dispatch(req):                     # POST /cap/dispatch
+    return {"reply": run_in_framework(req["text"], req["user_id"]) or ""}
+```
+最小骨架（JS / Koishi）：
+
+```js
+const HOST = 'http://127.0.0.1:8080'
+ctx.on('ready', () => http.post(HOST + '/api/cap/register?token=' + TOKEN, {
+  framework: 'koishi', endpoint: 'http://127.0.0.1:6197/cap/dispatch',
+  caps: [{ id: 'koishi:dispatch', name: 'dispatch', kind: 'tool' }] }))
+ctx.router.post('/cap/dispatch', async (c) => {
+  c.body = { reply: await dispatchToCommands(c.request.body) || '' } })
+```
+注意事项：
+
+```
+· v0 只做文本进出；图片/语音/群管理类能力在 needs 标注，宿主会直接跳过
+· 宿主导入 8s 超时；启动注册、退出注销；注册失败不影响框架自身启动
+· 桥失败必须返回结构化 JSON（{"reply":""} 或 {"ok":false,"error":"..."}），不能抛异常
+· 桥只走能力协议，不执行宿主命令、不读写宿主文件；endpoint 可给 host 或 host/cap/dispatch
+```

@@ -61,6 +61,10 @@ MAX_FRAMEWORKS = 32
 REGISTRY_VERSION = 1
 SYNC_INTERVAL = 1.0              # caps.json mtime 检查的最小间隔
 LOG_MAX_CHARS = 600
+MIN_TIMEOUT = 0.2                # caps.timeout 允许范围（秒）
+MAX_TIMEOUT = 60.0
+MAX_PRIORITY = 16
+CAPS_CONFIG_KEYS = ("enabled", "priority", "timeout")
 
 _FW_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,31}$")
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -197,6 +201,87 @@ def _norm_endpoint(endpoint):
 
 
 # ---------------------------------------------------------------------------
+# 能力共享总开关（config.json 的 caps 段，GET/POST /api/caps/config 用）
+# ---------------------------------------------------------------------------
+def caps_config_view(cfg):
+    """从整份 config.json 里取 caps 段的对外视图（缺省补默认值）。
+
+    返回 {"enabled": bool, "priority": [...], "timeout": 秒}，供 GET 接口直接展示。
+    """
+    caps = cfg.get("caps") if isinstance(cfg, dict) else None
+    if not isinstance(caps, dict):
+        caps = {}
+    enabled = caps.get("enabled", False)
+    if not isinstance(enabled, bool):
+        enabled = bool(enabled)
+    raw_prio = caps.get("priority")
+    prio = []
+    if isinstance(raw_prio, (list, tuple)):
+        for item in raw_prio:
+            s = str(item or "").strip().lower()
+            if s and s not in prio:
+                prio.append(s)
+    if not prio:
+        prio = list(DEFAULT_PRIORITY)
+    try:
+        timeout = float(caps.get("timeout"))
+        timeout = max(MIN_TIMEOUT, min(MAX_TIMEOUT, timeout))
+    except Exception:
+        timeout = DEFAULT_TIMEOUT
+    return {"enabled": enabled, "priority": prio, "timeout": timeout}
+
+
+def normalize_caps_config_update(body):
+    """校验 POST /api/caps/config 的 body：只允许 enabled / priority / timeout。
+
+    返回 (更新字段 dict, 错误字符串)；错误字符串非空表示不合法。
+    """
+    if not isinstance(body, dict):
+        return None, "body 必须是 JSON 对象"
+    unknown = [str(k) for k in body.keys() if k not in CAPS_CONFIG_KEYS]
+    if unknown:
+        return None, ("不支持的字段：%s（只允许 enabled / priority / timeout）"
+                      % "、".join(unknown[:5]))
+    out = {}
+    if "enabled" in body:
+        v = body.get("enabled")
+        if isinstance(v, bool):
+            out["enabled"] = v
+        elif isinstance(v, int) and v in (0, 1):
+            out["enabled"] = bool(v)
+        else:
+            return None, "enabled 必须是 true / false"
+    if "priority" in body:
+        v = body.get("priority")
+        if not isinstance(v, (list, tuple)):
+            return None, "priority 必须是数组"
+        prio = []
+        for item in v:
+            s = str(item or "").strip().lower()
+            if not s:
+                return None, "priority 里有空项"
+            if not _FW_RE.match(s):
+                return None, "priority 框架名不合法：%s（小写字母/数字/_.-）" % s[:40]
+            if s not in prio:
+                prio.append(s)
+        if not prio:
+            return None, "priority 不能为空"
+        if len(prio) > MAX_PRIORITY:
+            return None, "priority 最多 %d 个框架" % MAX_PRIORITY
+        out["priority"] = prio
+    if "timeout" in body:
+        try:
+            num = float(body.get("timeout"))
+        except Exception:
+            return None, "timeout 必须是数字（秒）"
+        if not (MIN_TIMEOUT <= num <= MAX_TIMEOUT):
+            return None, ("timeout 超出范围（%.1f ~ %.0f 秒）"
+                          % (MIN_TIMEOUT, MAX_TIMEOUT))
+        out["timeout"] = round(num, 2)
+    return out, ""
+
+
+# ---------------------------------------------------------------------------
 # 注册表 + 分发器
 # ---------------------------------------------------------------------------
 class CapabilityRuntime(object):
@@ -291,13 +376,13 @@ class CapabilityRuntime(object):
     def _timeout(self):
         if self._explicit_timeout is not None:
             try:
-                return max(0.2, min(60.0, float(self._explicit_timeout)))
+                return max(MIN_TIMEOUT, min(MAX_TIMEOUT, float(self._explicit_timeout)))
             except Exception:
                 return DEFAULT_TIMEOUT
         raw = self._caps_conf().get("timeout")
         if raw is not None:
             try:
-                return max(0.2, min(60.0, float(raw)))
+                return max(MIN_TIMEOUT, min(MAX_TIMEOUT, float(raw)))
             except Exception:
                 pass
         return DEFAULT_TIMEOUT
