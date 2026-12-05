@@ -300,7 +300,7 @@ public class RuntimeManager implements Runnable {
     }
 
 
-    /** 当前机器人接管模式：builtin（内置，默认）| astrbot。 */
+    /** 当前机器人接管模式：builtin（内置，默认）| framework（任意框架接管）。 */
     public static String botMode(android.content.Context ctx) {
         try {
             java.io.File f = new java.io.File(ctx.getFilesDir(), "aibot/bot_mode.txt");
@@ -309,7 +309,11 @@ public class RuntimeManager implements Runnable {
             }
             String s = new String(java.nio.file.Files.readAllBytes(f.toPath()),
                     "UTF-8").trim().toLowerCase();
-            return "astrbot".equals(s) ? "astrbot" : "builtin";
+            // 旧值 astrbot 兼容映射为 framework
+            if ("astrbot".equals(s) || "framework".equals(s)) {
+                return "framework";
+            }
+            return "builtin";
         } catch (Throwable t) {
             return "builtin";
         }
@@ -317,10 +321,10 @@ public class RuntimeManager implements Runnable {
 
     /** 内置机器人是否应该运行。 */
     public static boolean builtinEnabled(android.content.Context ctx) {
-        return !"astrbot".equals(botMode(ctx));
+        return "builtin".equals(botMode(ctx));
     }
 
-    /** 停掉内置机器人的子进程（切到 AstrBot 接管时用）。 */
+    /** 停掉内置机器人的子进程（切到任意框架接管时用）。 */
     public static void stopBot() {
         try {
             if (botProc != null) {

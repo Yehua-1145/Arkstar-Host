@@ -1790,9 +1790,20 @@ class Bridge {
     @JavascriptInterface
     public String frameworkStart(String id) {
         try {
-            return Frameworks.start(act, id, act.container());
+            return Frameworks.start(act, id, act.container(), act);
         } catch (Throwable t) {
             return "启动失败：" + t;
+        }
+    }
+
+    /** 一键修复 AstrBot 反向 ws 桥接（写 NapCat 配置 + 重启协议端）。 */
+    @JavascriptInterface
+    public String frameworkAstrBotBridge() {
+        try {
+            return Frameworks.ensureAstrBotBridge(act, act).toString();
+        } catch (Throwable t) {
+            return "{\"ok\":false,\"changed\":false,\"file\":\"\",\"error\":\""
+                    + t + "\"}";
         }
     }
 
@@ -2890,7 +2901,10 @@ class FwJob implements Runnable {
             } else if ("install".equals(action)) {
                 out = Frameworks.install(act, id, c, act);
             } else if ("start".equals(action)) {
-                out = Frameworks.start(act, id, c);
+                out = Frameworks.start(act, id, c, act);
+            } else if ("astrbotbridge".equals(action)) {
+                out = Frameworks.ensureAstrBotBridge(act, act).toString();
+                act.uiLog("FW[astrbotbridge] " + out);
             } else if ("stop".equals(action)) {
                 out = Frameworks.stop(act, id, c);
             } else if ("status".equals(action)) {

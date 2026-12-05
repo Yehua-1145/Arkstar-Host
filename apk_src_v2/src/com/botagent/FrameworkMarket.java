@@ -1561,7 +1561,7 @@ final class FrameworkMarket {
             return;
         }
         try {
-            String s = Frameworks.start(ctx, id, c != null ? c : new Container(ctx));
+            String s = Frameworks.start(ctx, id, c != null ? c : new Container(ctx), ui);
             boolean ok = s == null || s.indexOf("失败") < 0;
             if (out != null) {
                 out.put("restarted", ok);
@@ -1586,7 +1586,7 @@ final class FrameworkMarket {
                 android.util.Log.i("botagent", "市场重启前停止失败 " + t);
             }
             sleepMs(600);
-            String s = Frameworks.start(ctx, id, c != null ? c : new Container(ctx));
+            String s = Frameworks.start(ctx, id, c != null ? c : new Container(ctx), ui);
             boolean ok = s == null || s.indexOf("失败") < 0;
             if (out != null) {
                 out.put("startMsg", s);
