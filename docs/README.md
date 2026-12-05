@@ -5,6 +5,7 @@
 - [框架接入规范](framework-spec.md) —— 一个新的机器人框架怎么装进来
 
 ## 调研
+- [插件库与能力共享规划（skill + AI 许愿式插件）](skill-library-plan.md)
 - [插件通用化调研（跨框架插件 / 通用编译）](research-plugin-standard.md)
 - [同类项目调研](.../调研_同类项目.md)
 
