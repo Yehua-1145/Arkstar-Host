@@ -89,6 +89,77 @@ public final class Frameworks {
         return id != null && id.matches("[a-z0-9_-]{1,64}");
     }
 
+    /** 进程存活校验：优先 state.pid，其次容器内 /tmp/.fw_<id>.pid（启动线程写回前也可能命中）。 */
+    static long livePid(Context ctx, String id, JSONObject st) {
+        long pid = st == null ? 0 : st.optLong("pid", 0);
+        if (pid > 0 && alive(pid)) {
+            return pid;
+        }
+        try {
+            File pf = new File(new Container(ctx).dir(), "tmp/.fw_" + id + ".pid");
+            if (pf.isFile()) {
+                String s = readText(pf).trim();
+                if (s.matches("\\d{1,10}")) {
+                    long p = Long.parseLong(s);
+                    if (p > 0 && alive(p)) {
+                        return p;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0;
+    }
+
+    /** 刚启动 15 秒内允许 pid 尚未写回，避免误杀启动中的框架。 */
+    static boolean startingGrace(JSONObject st) {
+        long started = st == null ? 0 : st.optLong("startedAt", 0);
+        return started > 0 && (System.currentTimeMillis() - started) < 15000L;
+    }
+
+    /** App 启动/恢复时调用：把所有 running 但进程已死的框架标回 stopped。返回修正数量。 */
+    public static int reconcileAll(Context ctx) {
+        int fixed = 0;
+        try {
+            File b = base(ctx);
+            String[] names = b.list();
+            if (names == null) {
+                return 0;
+            }
+            for (String id : names) {
+                try {
+                    if (!safeId(id)) {
+                        continue;
+                    }
+                    JSONObject st = readState(ctx, id);
+                    if (!"running".equals(normalizeStatus(st))) {
+                        continue;
+                    }
+                    long oldPid = st.optLong("pid", 0);
+                    long live = livePid(ctx, id, st);
+                    if (live > 0) {
+                        if (oldPid != live) {
+                            st.put("pid", live);
+                            writeState(ctx, id, st);
+                            fixed++;
+                        }
+                    } else if (oldPid > 0 || !startingGrace(st)) {
+                        st.put("status", "stopped");
+                        st.put("pid", 0);
+                        st.put("startedAt", 0);
+                        st.put("lastError", oldPid > 0
+                                ? "进程已退出（pid " + oldPid + "）" : "进程未启动");
+                        writeState(ctx, id, st);
+                        fixed++;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return fixed;
+    }
+
     // ---------------------------------------------------------------- 列表
 
     /** 扫 files/frameworks/&lt;id&gt;/manifest.json。 */
@@ -113,8 +184,11 @@ public final class Frameworks {
                     JSONObject st = readState(ctx, id);
                     String status = normalizeStatus(st);
                     long pid = st.optLong("pid", 0);
-                    if ("running".equals(status) && pid > 0 && !alive(pid)) {
-                        status = "stopped";
+                    if ("running".equals(status)) {
+                        long live = livePid(ctx, id, st);
+                        if (live <= 0 && (pid > 0 || !startingGrace(st))) {
+                            status = "stopped";
+                        }
                     }
                     JSONObject o = new JSONObject();
                     o.put("id", id);
@@ -821,6 +895,205 @@ public final class Frameworks {
      * onebot11/onebot 子对象；都没有时新建 onebot11.json（NapCat 社区格式）。
      * 幂等；改前备份 .bak；改后重启协议端并等 3001 恢复（最多 120 秒）。
      */
+    /** 宿主 WebUI token：环境变量 → files/aibot/webui_token.txt → config.json 兼容字段。 */
+    static String hostWebToken(Context ctx) {
+        try {
+            String env = System.getenv("PHONEAGENT_TOKEN");
+            if (env == null || env.trim().length() == 0) {
+                env = System.getenv("BOTAGENT_TOKEN");
+            }
+            if (env != null && env.trim().length() > 0) {
+                return env.trim();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            String s = readText(new File(ctx.getFilesDir(), "aibot/webui_token.txt")).trim();
+            if (s.length() > 0) {
+                return s;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            JSONObject host = readJson(new File(ctx.getFilesDir(), "aibot/config.json"));
+            if (host != null) {
+                String[] keys = {"webui_token", "token", "access_token"};
+                for (String k : keys) {
+                    String v = strOf(host.opt(k)).trim();
+                    if (v.length() > 0) {
+                        return v;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    /**
+     * 给 Koishi 的 arkstar-ai 插件写配置：data/arkstar.json 的 plugins.extra。
+     * 只补/修正 package=arkstar-ai 的 host/token，保留其它键与其它 extra 项。
+     * Koishi 运行中拒绝写；备份 .bak + tmp/rename 原子写。
+     */
+    public static JSONObject ensureKoishiAiPlugin(Context ctx) {
+        JSONObject res = new JSONObject();
+        try {
+            res.put("ok", false);
+            res.put("changed", false);
+            res.put("file", "/opt/koishi/data/arkstar.json");
+            res.put("error", "");
+
+            JSONObject st = readState(ctx, "koishi");
+            if ("running".equals(normalizeStatus(st))
+                    && livePid(ctx, "koishi", st) > 0) {
+                res.put("error", "Koishi 正在运行，请先停止再修改 AI 插件配置");
+                return res;
+            }
+
+            File f = new File(dataDir(ctx, "koishi"), "arkstar.json");
+            File parent = f.getParentFile();
+            if (parent != null) {
+                parent.mkdirs();
+            }
+            JSONObject cfg;
+            if (f.isFile()) {
+                cfg = readJson(f);
+                if (cfg == null) {
+                    res.put("error", "arkstar.json 不是合法 JSON");
+                    return res;
+                }
+            } else {
+                cfg = new JSONObject();
+            }
+
+            boolean changed = !f.isFile();
+            JSONObject plugins = cfg.optJSONObject("plugins");
+            if (plugins == null) {
+                plugins = new JSONObject();
+                cfg.put("plugins", plugins);
+                changed = true;
+            }
+
+            // arkstar-ai 读的是 plugins.extra 对象（不是数组）。
+            // 老版本数组 {package,config} 统一转成 {"packages": <原数组>, ...}。
+            Object extraRaw = plugins.opt("extra");
+            JSONObject extra;
+            int packages = 0;
+            if (extraRaw instanceof JSONArray) {
+                JSONArray old = (JSONArray) extraRaw;
+                packages = old.length();
+                extra = new JSONObject();
+                extra.put("packages", old);
+                plugins.put("extra", extra);
+                changed = true;
+            } else if (extraRaw instanceof JSONObject) {
+                extra = (JSONObject) extraRaw;
+                JSONArray pkg = extra.optJSONArray("packages");
+                if (pkg != null) {
+                    packages = pkg.length();
+                }
+            } else {
+                extra = new JSONObject();
+                plugins.put("extra", extra);
+                changed = true;
+            }
+
+            String hostUrl = "http://127.0.0.1:" + RuntimeManager.port;
+            String token = hostWebToken(ctx);
+
+            if (!hostUrl.equals(extra.optString("host", ""))) {
+                extra.put("host", hostUrl);
+                changed = true;
+            }
+            if (token.length() > 0) {
+                if (!token.equals(extra.optString("token", ""))) {
+                    extra.put("token", token);
+                    changed = true;
+                }
+            } else if (!extra.has("token")) {
+                extra.put("token", "");
+                changed = true;
+            }
+            if (!extra.has("enabled")) {
+                extra.put("enabled", true);
+                changed = true;
+            }
+            Object awakeRaw = extra.opt("awake_keywords");
+            if (awakeRaw instanceof String) {
+                JSONArray awake = new JSONArray();
+                String[] parts = String.valueOf(awakeRaw).split("[,，\\n\\r]+");
+                for (String p : parts) {
+                    p = p.trim();
+                    if (p.length() > 0) {
+                        awake.put(p);
+                    }
+                }
+                if (awake.length() == 0) {
+                    awake.put("机器人");
+                    awake.put("bot");
+                }
+                extra.put("awake_keywords", awake);
+                changed = true;
+            } else if (!(awakeRaw instanceof JSONArray)) {
+                JSONArray awake = new JSONArray();
+                awake.put("机器人");
+                awake.put("bot");
+                extra.put("awake_keywords", awake);
+                changed = true;
+            }
+            if (!extra.has("group_only_at")) {
+                extra.put("group_only_at", true);
+                changed = true;
+            }
+            if (!extra.has("timeout")) {
+                extra.put("timeout", 60000);
+                changed = true;
+            }
+            if (!extra.has("debounce_ms")) {
+                extra.put("debounce_ms", 3000);
+                changed = true;
+            }
+
+            res.put("extra_shape", "object");
+            res.put("packages", packages);
+            res.put("token_set", token.length() > 0);
+            res.put("token_len", token.length());
+            res.put("changed", changed);
+            res.put("ok", true);
+            if (!changed) {
+                return res;
+            }
+
+            if (f.isFile()) {
+                File bak = new File(parent, f.getName() + ".bak");
+                java.nio.file.Files.copy(f.toPath(), bak.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            File tmp = new File(parent, f.getName() + ".tmp");
+            writeText(tmp, cfg.toString(2));
+            boolean written = tmp.renameTo(f);
+            if (!written) {
+                writeText(f, cfg.toString(2));
+                tmp.delete();
+            }
+            if (!f.isFile()) {
+                res.put("ok", false);
+                res.put("error", "写入 arkstar.json 失败：" + f.getAbsolutePath());
+                return res;
+            }
+            android.util.Log.i("botagent", "FW koishi ai 配置已写入 " + f);
+            return res;
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "FW koishi ai 配置异常 " + t);
+            try {
+                res.put("ok", false);
+                res.put("error", "Koishi AI 配置异常：" + t);
+            } catch (Throwable ignored) {
+            }
+            return res;
+        }
+    }
+
     /**
      * 把宿主模型写入 AstrBot 的 data/cmd_config.json：
      * provider_sources[arkstar_host] + provider[arkstar_host_model] + provider_settings。
@@ -1428,6 +1701,14 @@ public final class Frameworks {
                             + bridge.optString("error", "未知错误");
                 }
             }
+            // Koishi 的内置 AI 插件配置随启动刷新；失败不阻塞 Koishi 本体
+            if ("koishi".equals(id)) {
+                JSONObject ai = ensureKoishiAiPlugin(ctx);
+                if (!ai.optBoolean("ok", false)) {
+                    android.util.Log.i("botagent", "FW koishi ai 配置失败 "
+                            + ai.optString("error", ""));
+                }
+            }
 
             JSONObject run = mf.optJSONObject("run");
             if (run == null) {
@@ -1568,14 +1849,21 @@ public final class Frameworks {
             long startedAt = st.optLong("startedAt", 0);
 
             // App 被杀 / 进程崩溃后，状态文件可能还写着 running
-            if ("running".equals(status) && pid > 0 && !alive(pid)) {
-                status = "stopped";
-                st.put("status", "stopped");
-                st.put("pid", 0);
-                st.put("startedAt", 0);
-                st.put("lastError", "进程已退出（pid " + pid + "）");
-                writeState(ctx, id, st);
-                startedAt = 0;
+            if ("running".equals(status)) {
+                long live = livePid(ctx, id, st);
+                if (live <= 0 && (pid > 0 || !startingGrace(st))) {
+                    status = "stopped";
+                    st.put("status", "stopped");
+                    st.put("pid", 0);
+                    st.put("startedAt", 0);
+                    st.put("lastError", pid > 0
+                            ? "进程已退出（pid " + pid + "）" : "进程未启动");
+                    writeState(ctx, id, st);
+                    startedAt = 0;
+                } else if (live > 0 && pid != live) {
+                    st.put("pid", live);
+                    writeState(ctx, id, st);
+                }
             }
 
             long uptime = 0;

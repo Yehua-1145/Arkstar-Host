@@ -3632,6 +3632,55 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             "messages": [], "reply": ""})
             return
 
+        if path == "/api/agent/chat":
+            # 轻量 Agent 接口：给各框架插件（Koishi/NoneBot2…）做 AI 聊天用。
+            # 复用 qq_bot.agent_reply（技能→broker→能力路由→宿主模型），不发 QQ 消息。
+            if not self._guard_dangerous():
+                return
+            import json as _j
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except Exception:
+                n = 0
+            try:
+                body = _j.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception as e:
+                self._json({"ok": False, "reply": "", "handled_by": "none",
+                            "via": "", "error": "解析失败: %s" % e})
+                return
+            if not isinstance(body, dict):
+                self._json({"ok": False, "reply": "", "handled_by": "none",
+                            "via": "", "error": "请求体必须是 JSON 对象"})
+                return
+            try:
+                timeout = int(body.get("timeout") or 60)
+            except Exception:
+                timeout = 60
+            timeout = max(5, min(timeout, 300))
+            try:
+                import qq_bot as _qb
+            except Exception as e:
+                self._json({"ok": False, "reply": "", "handled_by": "none",
+                            "via": "", "error": "宿主 Agent 不可用: %s" % str(e)[:160]})
+                return
+            sender = body.get("sender")
+            try:
+                out = _qb.agent_reply(body.get("text"), {
+                    "user_id": body.get("user_id"),
+                    "group_id": body.get("group_id"),
+                    "is_group": bool(body.get("is_group")),
+                    "at_me": bool(body.get("at_me")),
+                    "sender": sender if isinstance(sender, dict) else {},
+                    "platform": str(body.get("platform") or ""),
+                }, timeout=timeout)
+            except Exception as e:
+                # 绝不把异常抛给框架适配器：结构化失败
+                self._json({"ok": False, "reply": "", "handled_by": "none",
+                            "via": "", "error": "agent 异常: %s" % str(e)[:160]})
+                return
+            self._json(out)
+            return
+
         if path == "/api/persona":
             if not self._guard_dangerous():
                 return

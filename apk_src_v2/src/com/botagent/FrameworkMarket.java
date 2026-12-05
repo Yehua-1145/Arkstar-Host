@@ -1548,8 +1548,7 @@ final class FrameworkMarket {
             if (!"running".equals(Frameworks.normalizeStatus(st))) {
                 return false;
             }
-            long pid = st.optLong("pid", 0);
-            return pid <= 0 || Frameworks.alive(pid);
+            return Frameworks.livePid(ctx, id, st) > 0;
         } catch (Throwable t) {
             return false;
         }
