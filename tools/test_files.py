@@ -19,6 +19,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -402,6 +403,43 @@ try:
           and d.get("quota_bytes") == sf.DEFAULT_QUOTA_BYTES
           and d.get("max_file_bytes") == sf.MAX_FILE_BYTES, d)
 
+    # 9.5 配额可自定义（POST /api/files/quota，写完立即生效）
+    # 直接 truncate 造一个 100MB 占位文件，模拟「框架/用户往 Shared 里放了文件」
+    pad = os.path.join(HFILES, "pad-100mb.bin")
+    with open(pad, "wb") as _pf:
+        _pf.truncate(100 * 1024 * 1024)
+    st, d = _post_json("/api/files/quota", {"quota_bytes": 100 * 1024 * 1024})
+    check("POST quota_bytes=100MB ok",
+          st == 200 and d.get("ok") is True
+          and d.get("quota_bytes") == 100 * 1024 * 1024, d)
+    st, d = jget("/api/files/quota")
+    check("GET quota 立即反映新配额（无需重启）",
+          d.get("ok") is True
+          and d.get("quota_bytes") == 100 * 1024 * 1024
+          and d.get("total_bytes", 0) >= 100 * 1024 * 1024, d)
+    st, d = upload("after-shrink.txt", b"x" * 1024)
+    check("配额改小后上传超额被拒",
+          d.get("ok") is False and d.get("code") == "quota_exceeded", d)
+    st, d = _post_json("/api/files/quota", {"quota_mb": 200})
+    check("POST quota_mb=200 ok",
+          st == 200 and d.get("ok") is True
+          and d.get("quota_bytes") == 200 * 1024 * 1024, d)
+    st, d = upload("after-grow.txt", b"x" * 1024)
+    check("配额改大后可上传", d.get("ok") is True, d)
+    for _bad, _label in (({"quota_bytes": 50 * 1024 * 1024}, "50MB 低于下限"),
+                         ({"quota_mb": 60000}, "60GB 高于上限"),
+                         ({"quota_bytes": "abc"}, "非数字"),
+                         ({}, "缺字段")):
+        st, _bd = _post_json("/api/files/quota", _bad)
+        check("配额非法值拒绝（%s）" % _label,
+              _bd.get("ok") is False and bool(_bd.get("error")), _bd)
+    st, d = jget("/api/files/quota")
+    check("非法值不改动配额", d.get("quota_bytes") == 200 * 1024 * 1024, d)
+    st, d = _post_json("/api/files/quota",
+                       {"quota_bytes": sf.DEFAULT_QUOTA_BYTES})
+    check("配额恢复默认 1GB",
+          d.get("ok") is True and d.get("quota_bytes") == sf.DEFAULT_QUOTA_BYTES, d)
+
     # 10. 上传到子目录 + 列表导航
     st, d = upload("in-sub.txt", b"sub", sub="docs/2026")
     check("HTTP 上传到子目录", d.get("ok") is True
@@ -439,15 +477,68 @@ try:
     st, d = _post_json("/api/files/upload", {"name": "x.txt"})
     check("缺 data_b64 -> 结构化错误", d.get("ok") is False, d)
 
-    # 13. 清空
+    # 13. 清理：默认全清（保留目录本身）+ 计数正确
     st, d = _post_json("/api/files/clear", {})
-    check("clear 返回 removed_files/bytes",
-          d.get("ok") is True and d.get("removed_files", 0) > 0
-          and d.get("removed_bytes", 0) > 0, d)
+    check("clear 空 body 清空根目录 ok", d.get("ok") is True, d)
+    check("clear 返回 deleted_files/deleted_bytes 且计数>0",
+          isinstance(d.get("deleted_files"), int) and d["deleted_files"] > 0
+          and isinstance(d.get("deleted_bytes"), int)
+          and d["deleted_bytes"] > 0, d)
     st, d = jget("/api/files/quota")
     check("清空后配额归零", d.get("ok") is True and d.get("total_bytes") == 0
           and d.get("files") == 0, d)
     check("清空后 Shared 目录仍在", os.path.isdir(HFILES), HFILES)
+
+    # 13.1 精确计数：3 个文件(5+7+9) + 子目录 1 个(11) = 4 个 / 32 字节
+    upload("c1.txt", b"a" * 5)
+    upload("c2.txt", b"b" * 7)
+    upload("c3.txt", b"c" * 9)
+    upload("deep.txt", b"d" * 11, sub="subdir")
+    st, d = _post_json("/api/files/clear", {})
+    check("clear 计数正确（4 个 / 32 字节）",
+          d.get("deleted_files") == 4 and d.get("deleted_bytes") == 32, d)
+    check("clear 后根目录保留且已空",
+          os.path.isdir(HFILES) and os.listdir(HFILES) == [],
+          (HFILES, os.listdir(HFILES) if os.path.isdir(HFILES) else None))
+
+    # 13.2 older_than_days：只删 7 天前的文件（含子目录），新文件保留
+    now = time.time()
+    upload("old10.txt", b"o" * 3)
+    upload("fresh0.txt", b"f" * 4)
+    upload("old8.txt", b"e" * 5, sub="sub2")
+    os.utime(os.path.join(HFILES, "old10.txt"),
+             (now - 10 * 86400, now - 10 * 86400))
+    os.utime(os.path.join(HFILES, "sub2", "old8.txt"),
+             (now - 8 * 86400, now - 8 * 86400))
+    st, d = _post_json("/api/files/clear", {"older_than_days": 7})
+    check("older_than_days=7 删除计数正确（2 个 / 8 字节）",
+          d.get("ok") is True and d.get("deleted_files") == 2
+          and d.get("deleted_bytes") == 8, d)
+    st, d = jget("/api/files/list")
+    rels = {f.get("rel_path") for f in d.get("files") or []}
+    check("older_than_days 保留新文件、删掉旧文件",
+          rels == {"fresh0.txt"}, rels)
+    st, d = _post_json("/api/files/clear", {"older_than_days": "abc"})
+    check("older_than_days 非法值 -> 结构化错误", d.get("ok") is False, d)
+    st, d = _post_json("/api/files/clear", {})
+    check("再次全清删掉剩余 1 个（4 字节）",
+          d.get("deleted_files") == 1 and d.get("deleted_bytes") == 4, d)
+
+    # 13.3 sub 范围清理：只清子目录内容，保留子目录与根文件
+    upload("keep.txt", b"keep", sub="s1")
+    upload("root.txt", b"root")
+    st, d = _post_json("/api/files/clear", {"sub": "s1"})
+    check("clear sub=s1 只清子目录（1 个 / 4 字节）",
+          d.get("ok") is True and d.get("deleted_files") == 1
+          and d.get("deleted_bytes") == 4, d)
+    check("clear sub 保留根文件",
+          os.path.isfile(os.path.join(HFILES, "root.txt")), "")
+    check("clear sub 保留子目录本身",
+          os.path.isdir(os.path.join(HFILES, "s1")), "")
+    st, d = _post_json("/api/files/clear", {})
+    check("最后全清剩余 1 个", d.get("deleted_files") == 1, d)
+    st, d = jget("/api/files/quota")
+    check("最终配额归零", d.get("total_bytes") == 0 and d.get("files") == 0, d)
 
     # 14. 日志确实落在 aibot/files.log
     check("HTTP 操作也写了 files.log", os.path.isfile(sf.LOG_PATH)

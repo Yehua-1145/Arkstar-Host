@@ -342,6 +342,18 @@
 .fileacts button.del{border-color:rgba(244,119,109,.4);
   background:rgba(244,119,109,.08);color:#ffb3ad}
 #fp-img{max-width:90vw;max-height:60vh;border-radius:12px;background:#fff;padding:6px}
+.filered{border:1px solid rgba(244,119,109,.5);background:rgba(244,119,109,.08);
+  color:#ffb3ad;border-radius:9px;padding:7px 10px;font-size:11.5px;
+  flex:0 0 auto;-webkit-appearance:none;appearance:none}
+.flpresets{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.flpresets button{flex:1;min-width:64px;border:1px solid rgba(42,212,198,.3);
+  background:rgba(42,212,198,.08);color:var(--cyan);border-radius:9px;
+  padding:7px 0;font-size:12px}
+.flpresets button.on{background:rgba(42,212,198,.2);border-color:var(--cyan)}
+.flinput{width:100%;padding:10px;border-radius:9px;border:1px solid rgba(42,212,198,.25);
+  background:#08181b;color:#e6f5f3;font-size:14px;outline:none;
+  -webkit-appearance:none;appearance:none}
+.flinput:focus{border-color:var(--cyan)}
 </style>
 </head>
 <body>
@@ -570,12 +582,14 @@
 
       <div class="card" data-jump="files">
         <h3>共享文件</h3>
-        <div class="skbar">
-          <div class="skhint" id="file-quota">已用 — / — · 0 个文件</div>
-          <button type="button" class="skrefresh" id="file-refresh">刷新</button>
+        <div style="display:flex;align-items:center;gap:8px;margin-top:2px">
+          <button type="button" class="filered" id="file-clear">清理</button>
+          <div class="skhint" id="file-quota" style="margin:0;flex:1;min-width:0">已用 — / — · 0 个文件</div>
+          <button type="button" class="skrefresh" id="file-limit">改上限</button>
         </div>
-        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center">
           <button class="ghost" id="file-upload" style="flex:1;min-width:120px;margin-top:0">上传文件</button>
+          <button type="button" class="skrefresh" id="file-refresh" style="margin-top:0">刷新</button>
           <input type="file" id="file-input" style="display:none">
         </div>
         <div class="hint" id="file-msg"></div>
@@ -4169,7 +4183,7 @@ bindIf("cap-refresh", "click", function(){ capLoad(true); });
 })();
 
 /* ---------- 共享文件 ---------- */
-var FILE_LIST = null, FILE_QUOTA = null, FILE_LOADING = false, FILE_BUSY = false, FILE_PREV = null;
+var FILE_LIST = null, FILE_QUOTA = null, FILE_LOADING = false, FILE_BUSY = false, FILE_PREV = null, FILE_LIMIT_MASK = null;
 function fileReq(path, opt, timeout){
   var o = opt || {};
   o.cache = "no-store";
@@ -4240,7 +4254,8 @@ function fileQuotaPaint(q){
   if (!isFinite(count) || count < 0) count = 0;
   el.textContent = "已用 " + fileSize(used) + " / " +
     (quota > 0 ? fileSize(quota) : "—") + " · " + Math.round(count) + " 个文件";
-  el.style.color = (quota > 0 && used / quota > 0.8) ? "var(--amber)" : "";
+  var ratio = quota > 0 ? used / quota : 0;
+  el.style.color = ratio > 0.95 ? "var(--red)" : (ratio > 0.8 ? "var(--amber)" : "");
 }
 function filePaint(){
   var list = $("file-list");
@@ -4388,6 +4403,129 @@ function fileDelete(path, name, btn){
     });
   });
 }
+function fileStats(){
+  var n = 0, b = 0;
+  if (FILE_QUOTA){
+    n = Number(FILE_QUOTA.files || 0);
+    b = Number(FILE_QUOTA.total_bytes || 0);
+  }
+  if ((!isFinite(n) || n <= 0) && FILE_LIST){
+    n = 0;
+    for (var i = 0; i < FILE_LIST.length; i++){
+      if (!FILE_LIST[i].is_dir) n++;
+    }
+  }
+  if ((!isFinite(b) || b <= 0) && FILE_LIST){
+    b = 0;
+    for (var j = 0; j < FILE_LIST.length; j++){
+      if (!FILE_LIST[j].is_dir) b += Number(FILE_LIST[j].size || 0);
+    }
+  }
+  return {n: Math.max(0, Math.round(n || 0)), b: Math.max(0, b || 0)};
+}
+function fileClear(){
+  if (FILE_LIST === null){ toast("文件服务未就绪"); return; }
+  var st = fileStats();
+  askConfirm("将删除共享文件夹里的全部文件（" + st.n + " 个 / " +
+             fileSize(st.b) + "），不可恢复，确定？", "清理").then(function(ok){
+    if (!ok) return;
+    var btn = $("file-clear");
+    if (btn){ btn.disabled = true; btn.textContent = "清理中…"; }
+    fileReq("/api/files/clear", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: "{}"
+    }, 15000).then(function(d){
+      if (!d || d.ok === false) throw new Error((d && (d.err || d.error)) || "清理失败");
+      var n = Number(d.deleted_files);
+      if (!isFinite(n)) n = st.n;
+      var b = Number(d.deleted_bytes);
+      if (!isFinite(b)) b = st.b;
+      toast("已清理 " + n + " 个文件（" + fileSize(b) + "）");
+      return fileLoad(true);
+    }).catch(function(e){
+      toast("清理失败：" + ((e && e.message) ? e.message : e));
+    }).then(function(){
+      if (btn && btn.parentNode){ btn.disabled = false; btn.textContent = "清理"; }
+    });
+  });
+}
+function fileLimitClose(){
+  if (FILE_LIMIT_MASK && FILE_LIMIT_MASK.parentNode){
+    FILE_LIMIT_MASK.parentNode.removeChild(FILE_LIMIT_MASK);
+  }
+  FILE_LIMIT_MASK = null;
+}
+function fileLimitOpen(){
+  if (FILE_LIST === null){ toast("文件服务未就绪"); return; }
+  var cur = Math.round(Number((FILE_QUOTA && FILE_QUOTA.quota_bytes) || 0) / 1048576);
+  if (!isFinite(cur) || cur < 100) cur = 1024;
+  fileLimitClose();
+  var mask = document.createElement("div");
+  mask.className = "askmask flmask";
+  mask.innerHTML = '<div class="askbox">' +
+    '<p>共享文件夹上限</p>' +
+    '<div class="hint" style="margin:0 0 4px">预设</div>' +
+    '<div class="flpresets">' +
+    '<button type="button" data-mb="512">512 MB</button>' +
+    '<button type="button" data-mb="1024">1 GB</button>' +
+    '<button type="button" data-mb="2048">2 GB</button>' +
+    '<button type="button" data-mb="5120">5 GB</button>' +
+    '</div>' +
+    '<div class="hint" style="margin-top:10px">自定义（MB，100~51200）</div>' +
+    '<input class="flinput" type="text" inputmode="numeric" value="' + cur + '">' +
+    '<div class="hint" id="fl-msg" style="margin-top:6px"></div>' +
+    '<div class="askrow" style="margin-top:12px">' +
+    '<button type="button" class="no">取消</button>' +
+    '<button type="button" class="yes">保存</button></div></div>';
+  var inp = mask.querySelector(".flinput");
+  var msg = mask.querySelector("#fl-msg");
+  var yes = mask.querySelector(".askrow .yes");
+  var no = mask.querySelector(".askrow .no");
+  var presets = mask.querySelectorAll(".flpresets button");
+  function mark(){
+    var v = String(inp.value || "").trim();
+    for (var i = 0; i < presets.length; i++){
+      presets[i].classList.toggle("on", presets[i].getAttribute("data-mb") === v);
+    }
+  }
+  for (var i = 0; i < presets.length; i++){
+    presets[i].addEventListener("click", function(){
+      inp.value = this.getAttribute("data-mb") || "";
+      mark();
+    });
+  }
+  inp.addEventListener("input", mark);
+  no.addEventListener("click", fileLimitClose);
+  mask.addEventListener("click", function(e){ if (e.target === mask) fileLimitClose(); });
+  yes.addEventListener("click", function(){
+    var mb = Number(String(inp.value || "").trim());
+    if (!isFinite(mb) || mb < 100 || mb > 51200){
+      msg.textContent = "请输入 100~51200 MB";
+      return;
+    }
+    yes.disabled = true;
+    yes.textContent = "保存中…";
+    msg.textContent = "";
+    fileReq("/api/files/quota", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({quota_mb: mb})
+    }, 10000).then(function(d){
+      if (!d || d.ok === false) throw new Error((d && (d.err || d.error)) || "保存失败");
+      fileLimitClose();
+      toast("上限已改为 " + fileSize(mb * 1048576));
+      return fileLoad(true);
+    }).catch(function(e){
+      msg.textContent = "保存失败：" + ((e && e.message) ? e.message : e);
+      yes.disabled = false;
+      yes.textContent = "保存";
+    });
+  });
+  document.body.appendChild(mask);
+  FILE_LIMIT_MASK = mask;
+  mark();
+}
 if ($("file-upload")) $("file-upload").onclick = function(){
   var inp = $("file-input");
   if (inp) inp.click();
@@ -4398,6 +4536,8 @@ if ($("file-input")) $("file-input").onchange = function(){
   fileUpload(f);
 };
 if ($("file-refresh")) $("file-refresh").onclick = function(){ fileLoad(true); };
+if ($("file-clear")) $("file-clear").onclick = fileClear;
+if ($("file-limit")) $("file-limit").onclick = fileLimitOpen;
 if ($("fp-download")) $("fp-download").onclick = function(){
   if (FILE_PREV) fileDownload(FILE_PREV.rel_path || FILE_PREV.name, FILE_PREV.name);
 };
