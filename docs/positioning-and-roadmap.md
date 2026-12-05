@@ -107,7 +107,9 @@ NapCat 已于 2026-11-12 清库、SnowLuma 收律师函转私有
 · 框架适配器：让技能在 AstrBot/NoneBot2/Koishi/Yunzai 里都能用
 ```
 
-### P3 跨端（A 路线）
+### P3 跨端（A 路线，后续计划 · 未排期）
+
+> 详细方案与 5 项待决策见 [host-core-plan.md](host-core-plan.md)。决策未定前不动实现。
 ```
 1. 抽 host_core（平台无关 Python）：框架装/启/停/健康/配置/端口
 2. Linux / Docker 发行（NAS、小主机、VPS）

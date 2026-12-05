@@ -21,7 +21,9 @@
 - [抓图模块打包说明](prefetch-packaging.md)
 
 ## 历史与规划
+- [跨端宿主规划（Host Core · 后续计划）](host-core-plan.md)
 - [下一轮计划](roadmap-next.md)
 - [UX 升级方案](ux-upgrade-plan.md)
 - [v3 设计](v3-design.md)
 - [上游风险记录](upstream-risk.md)
+- [控制台布局规范](ux-layout.md)
