@@ -519,9 +519,11 @@ public class RuntimeManager implements Runnable {
     /** 把 assets/aibot/ 下的程序复制到 files/aibot（写死文件名，getAssets().list 不可靠）。 */
     private static final String[] AIBOT_FILES = {
             "agent.py", "config.py", "console.py", "prefetch.py", "prefetch.bin",
-            "qq_bot.py", "webui.py", "qq_system.py", "a11y_backend.py"
+            "qq_bot.py", "webui.py", "qq_system.py", "a11y_backend.py", "skills.py", "capability.py"
     };
     private static final String[] AIBOT_ASSETS = {"bili_avatar.png", "welcome.gif"};
+    /** 内置技能定义：assets/aibot/skills/ -> files/aibot/skills/（skills.py 里另有兜底副本） */
+    private static final String[] AIBOT_SKILLS = {"reminder.skill.json", "dice.skill.json"};
 
     private void copyAibot(File aibot) throws Exception {
         // 版本标记：APK 升级后强制重写程序文件（否则老 .py 会一直留着）
@@ -554,7 +556,37 @@ public class RuntimeManager implements Runnable {
         for (String n : AIBOT_ASSETS) {
             copyAsset("aibot/assets/" + n, new File(imgDir, n), force);
         }
-        log("程序文件: " + ok + "/" + AIBOT_FILES.length);
+        // 技能定义：老版本没有 skills 目录，文件不存在时 copyAsset 会自动补。
+        // 优先 list("aibot/skills")（将来新增 *.skill.json 自动带上），失败/为空再回退写死清单。
+        java.io.File skillDir = new java.io.File(aibot, "skills");
+        skillDir.mkdirs();
+        java.util.ArrayList<String> skillNames = new java.util.ArrayList<String>();
+        try {
+            String[] listed = ctx.getAssets().list("aibot/skills");
+            if (listed != null) {
+                java.util.Arrays.sort(listed);
+                for (String n : listed) {
+                    if (n != null && n.toLowerCase().endsWith(".skill.json")) {
+                        skillNames.add(n);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            log("技能目录 list 失败，回退写死清单: " + t);
+        }
+        if (skillNames.isEmpty()) {
+            for (String n : AIBOT_SKILLS) {
+                skillNames.add(n);
+            }
+        }
+        int skillOk = 0;
+        for (String n : skillNames) {
+            if (copyAsset("aibot/skills/" + n, new File(skillDir, n), force)) {
+                skillOk++;
+            }
+        }
+        log("程序文件: " + ok + "/" + AIBOT_FILES.length
+                + "，技能文件: " + skillOk + "/" + skillNames.size());
         try {
             java.io.FileWriter vw = new java.io.FileWriter(verFile);
             vw.write(ver);
