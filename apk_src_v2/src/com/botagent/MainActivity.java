@@ -2733,6 +2733,11 @@ class ProtocolRestarter implements Runnable {
             act.uiLog("重启协议端：上一次还在进行，稍等");
             return;
         }
+        String installing = Frameworks.installingId();
+        if (installing.length() > 0) {
+            fail("正在安装 " + installing + "，暂不重启协议端", "");
+            return;
+        }
         busy = true;
         busySince = now;
         lastStartedAt = now;

@@ -667,6 +667,31 @@ def _skill_event_run(kind, ctx):
         log("skill event worker error: %s" % e)
 
 
+_EVENT_INFLIGHT = [0]
+_EVENT_INFLIGHT_LOCK = threading.Lock()
+_EVENT_INFLIGHT_MAX = 8          # 同时处理的事件数上限（防戳一戳/刷群时线程堆积）
+
+
+def _skill_event_spawn(kind, ctx):
+    """起一个后台线程跑事件技能；超过并发上限就丢弃并记日志（返回 False）。"""
+    with _EVENT_INFLIGHT_LOCK:
+        if _EVENT_INFLIGHT[0] >= _EVENT_INFLIGHT_MAX:
+            log("skill event busy (%d/%d), dropped kind=%s"
+                % (_EVENT_INFLIGHT[0], _EVENT_INFLIGHT_MAX, kind))
+            return False
+        _EVENT_INFLIGHT[0] += 1
+
+    def _wrapped():
+        try:
+            _skill_event_run(kind, ctx)
+        finally:
+            with _EVENT_INFLIGHT_LOCK:
+                _EVENT_INFLIGHT[0] = max(0, _EVENT_INFLIGHT[0] - 1)
+
+    threading.Thread(target=_wrapped, daemon=True).start()
+    return True
+
+
 def _skill_event_handle(data):
     """notice 入口：True 表示已交给事件技能（跳过旧版硬编码欢迎/戳一戳）。"""
     try:
@@ -677,8 +702,7 @@ def _skill_event_handle(data):
     if not prepared:
         return False
     kind, ctx = prepared
-    threading.Thread(target=_skill_event_run, args=(kind, ctx),
-                     daemon=True).start()
+    _skill_event_spawn(kind, ctx)
     return True
 
 
@@ -865,6 +889,10 @@ def _broker_dispatch(ws, mtype, uid, group_id, text, at_me):
 # qq_bot 自己带流式/图片/上下文再调模型（模型阶段仍是同一个 agent.run_agent）。
 _AGENT_TIMEOUT_DEFAULT = 60
 _AGENT_MAX_TEXT = 4000
+# 轻量模型调用的并发上限：超时后后台线程还会跑一会儿，多框架同时调时防止堆积
+_AGENT_MODEL_INFLIGHT = [0]
+_AGENT_MODEL_LOCK = threading.Lock()
+_AGENT_MODEL_MAX = 4
 
 
 def _as_int(value, default=0):
@@ -908,6 +936,13 @@ def _agent_model_reply(text, info, timeout):
     except Exception:
         timeout = float(_AGENT_TIMEOUT_DEFAULT)
     box = {"reply": "", "error": ""}
+    with _AGENT_MODEL_LOCK:
+        if _AGENT_MODEL_INFLIGHT[0] >= _AGENT_MODEL_MAX:
+            log("agent api model busy: inflight=%d" % _AGENT_MODEL_INFLIGHT[0])
+            return _agent_result(False, "", "model", "",
+                                 "宿主模型繁忙（并发 %d 已满），稍后再试"
+                                 % _AGENT_MODEL_MAX)
+        _AGENT_MODEL_INFLIGHT[0] += 1
 
     def _run():
         try:
@@ -919,6 +954,9 @@ def _agent_model_reply(text, info, timeout):
                 no_tools=True)
         except Exception as e:
             box["error"] = str(e)[:200]
+        finally:
+            with _AGENT_MODEL_LOCK:
+                _AGENT_MODEL_INFLIGHT[0] = max(0, _AGENT_MODEL_INFLIGHT[0] - 1)
 
     th = threading.Thread(target=_run, daemon=True)
     th.start()

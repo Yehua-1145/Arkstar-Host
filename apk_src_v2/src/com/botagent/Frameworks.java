@@ -44,6 +44,12 @@ public final class Frameworks {
     }
 
     private static final Object LOCK = new Object();
+    /** 全局安装串行化：同一时刻只允许一个 install / installFromFile。 */
+    private static final java.util.concurrent.atomic.AtomicReference<String> INSTALLING =
+            new java.util.concurrent.atomic.AtomicReference<String>();
+    /** 正在启动的框架 id，防重复点启动。 */
+    private static final java.util.Set<String> STARTING =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
     private static final String ASSET_DIR = "frameworks";
     private static final int PORT_SPAN = 50;
 
@@ -392,6 +398,12 @@ public final class Frameworks {
         return o;
     }
 
+    /** 当前正在安装的框架 id；空闲返回空串（给 ProtocolRestarter / 启动前守卫用）。 */
+    public static String installingId() {
+        String s = INSTALLING.get();
+        return s == null ? "" : s;
+    }
+
     /** 从 APK assets 安装：只负责把包复制到 cache，再走统一的 installPackage。 */
     public static String install(Context ctx, String id, Container c) {
         return install(ctx, id, c, null);
@@ -400,6 +412,22 @@ public final class Frameworks {
     /** 同上，但把每一步的容器输出写进界面日志（排障用）。 */
     public static String install(Context ctx, String id, Container c,
                                  MainActivity ui) {
+        if (!safeId(id)) {
+            return "安装失败：无效的框架 id";
+        }
+        if (!INSTALLING.compareAndSet(null, id)) {
+            return "正在安装 " + INSTALLING.get() + "，请稍候";
+        }
+        try {
+            return installAssets(ctx, id, c, ui);
+        } finally {
+            INSTALLING.set(null);
+        }
+    }
+
+    /** 安装串行化后的内部实现（调用者已持有 INSTALLING）。 */
+    private static String installAssets(Context ctx, String id, Container c,
+                                        MainActivity ui) {
         File tmp = null;
         try {
             if (!safeId(id)) {
@@ -458,6 +486,22 @@ public final class Frameworks {
     /** 从外部 .fwpkg 安装（目录扫描 / SAF 复制后的文件）；不删除 pkg。 */
     public static String installFromFile(Context ctx, String id, File pkg,
                                          Container c, MainActivity ui) {
+        if (!safeId(id)) {
+            return "安装失败：无效的框架 id";
+        }
+        if (!INSTALLING.compareAndSet(null, id)) {
+            return "正在安装 " + INSTALLING.get() + "，请稍候";
+        }
+        try {
+            return installFromFileInternal(ctx, id, pkg, c, ui);
+        } finally {
+            INSTALLING.set(null);
+        }
+    }
+
+    /** 外部包导入的内部实现（调用者已持有 INSTALLING）。 */
+    private static String installFromFileInternal(Context ctx, String id, File pkg,
+                                                  Container c, MainActivity ui) {
         try {
             if (!safeId(id)) {
                 return "安装失败：无效的框架 id";
@@ -904,6 +948,11 @@ public final class Frameworks {
             }
             if (pkg == null || !pkg.isFile()) {
                 return "安装失败：安装包不存在";
+            }
+            JSONObject cur = readState(ctx, id);
+            if ("running".equals(normalizeStatus(cur))
+                    && livePid(ctx, id, cur) > 0) {
+                return "安装失败：框架正在运行，请先停止再安装";
             }
             File d = dir(ctx, id);
             File root = rootDir(ctx, id);
@@ -2212,6 +2261,24 @@ public final class Frameworks {
     }
 
     public static String start(Context ctx, String id, Container c, MainActivity ui) {
+        if (!safeId(id)) {
+            return "启动失败：无效的框架 id";
+        }
+        String inst = INSTALLING.get();
+        if (inst != null) {
+            return "正在安装 " + inst + "，请稍候";
+        }
+        if (!STARTING.add(id)) {
+            return "正在启动 " + id + "，请稍候";
+        }
+        try {
+            return startInternal(ctx, id, c, ui);
+        } finally {
+            STARTING.remove(id);
+        }
+    }
+
+    private static String startInternal(Context ctx, String id, Container c, MainActivity ui) {
         try {
             if (!safeId(id)) {
                 return "启动失败：无效的框架 id";
