@@ -290,12 +290,37 @@
 .fwbtns button.fwgray{opacity:.4}
 .fwbtns.fwplugins{margin-top:6px}
 /* ---- 技能（Skills，宿主技能库） ---- */
+.grouphead{position:sticky;top:0;z-index:7;background:var(--bg);
+  padding:10px 2px 6px;margin:2px 0;color:#8fd8d2;font-size:12px;
+  font-weight:600;letter-spacing:.6px}
+.grouplabel{font-size:12px;font-weight:600;color:#cfe9e6;margin-top:12px}
+.mksegbar{display:flex;gap:6px;overflow-x:auto;margin:0 0 12px;padding:2px 0;
+  scrollbar-width:none}
+.mksegbar::-webkit-scrollbar{display:none}
+.mkseg{flex:0 0 auto;border:1px solid rgba(42,212,198,.25);
+  background:rgba(255,255,255,.03);color:var(--dim);border-radius:999px;
+  padding:7px 12px;font-family:inherit;font-size:12px;line-height:1.2;
+  white-space:nowrap;-webkit-appearance:none;appearance:none}
+.mkseg.on{color:var(--cyan);border-color:var(--cyan);background:rgba(42,212,198,.14)}
+.mkseg:disabled{opacity:.45}
+.mkpane{display:none}
+.mkpane.on{display:block}
+#log-preview{max-height:180px;overflow:auto;white-space:pre-wrap;word-break:break-all;
+  background:#061215;border:1px solid var(--line);border-radius:10px;
+  padding:10px;margin:8px 0 0;font:11px/1.6 ui-monospace,Consolas,monospace;
+  color:#90d9c8}
+.logoverlay{position:fixed;inset:0;z-index:65;display:none;background:rgba(4,12,14,.98);
+  padding:14px;flex-direction:column}
+.logoverlay.on{display:flex}
+.logpanel{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
+.logpanel #logbox{flex:1;min-height:0}
 .skbar{display:flex;align-items:flex-start;gap:10px;margin-top:2px}
 .skbar .skhint{flex:1;color:var(--dim);font-size:12px;line-height:1.7}
 .skrefresh{flex:0 0 auto;border:1px solid rgba(42,212,198,.35);background:rgba(42,212,198,.12);
   color:var(--cyan);border-radius:9px;padding:7px 12px;font-size:11.5px;
   -webkit-appearance:none;appearance:none}
 .skrefresh:disabled{opacity:.45}
+.skrefresh.on{background:rgba(42,212,198,.2);border-color:var(--cyan)}
 .skrow{border:1px solid var(--line);border-radius:12px;background:var(--card2);
   padding:10px 12px;margin-top:8px}
 .sktop{display:flex;align-items:center;gap:8px;cursor:pointer;
@@ -428,24 +453,6 @@
 
     <div class="view" id="v-status">
       <div class="hint" style="margin:2px 0 10px">日常操作都在这里：状态、框架、模型、插件</div>
-      <div class="jumpbar" id="jumpbar" aria-label="快捷跳转">
-        <button type="button" class="jumpchip on" data-jump="status">状态</button>
-        <button type="button" class="jumpchip" data-jump="perf">性能</button>
-        <button type="button" class="jumpchip" data-jump="quick">快捷</button>
-        <button type="button" class="jumpchip" data-jump="mode">接管</button>
-        <button type="button" class="jumpchip" data-jump="model">模型</button>
-        <button type="button" class="jumpchip" data-jump="persona">人设</button>
-        <button type="button" class="jumpchip" data-jump="group">群权限</button>
-        <button type="button" class="jumpchip" data-jump="white">白名单</button>
-        <button type="button" class="jumpchip" data-jump="fw">框架</button>
-        <button type="button" class="jumpchip" data-jump="plugin">插件</button>
-        <button type="button" class="jumpchip" data-jump="skills">技能</button>
-        <button type="button" class="jumpchip" data-jump="caps">能力</button>
-        <button type="button" class="jumpchip" data-jump="gallery">图库</button>
-        <button type="button" class="jumpchip" data-jump="keepalive">保活</button>
-        <button type="button" class="jumpchip" data-jump="notify">通知</button>
-        <button type="button" class="jumpchip" data-jump="files">文件</button>
-      </div>
 
       <div class="card" data-jump="status"><h3>运行状态</h3>
         <div class="hint" style="margin-top:0">机器人、QQ、协议端与掉线</div>
@@ -458,13 +465,12 @@
       </div>
 
       <div class="card" data-jump="quick">
-        <h3>快捷操作</h3>
-        <div class="hint" style="margin-top:0">常用动作都放这里，不用来回翻页。</div>
+        <h3>常用操作</h3>
+        <div class="hint" style="margin-top:0">最常用的三个动作。</div>
         <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
-          <button class="ghost" id="c-qr" style="flex:1;min-width:96px">扫码 / 换码</button>
           <button class="ghost" id="c-restart" style="flex:1;min-width:96px">重启协议端</button>
-          <button class="ghost" id="c-test" style="flex:1;min-width:96px">测当前模型</button>
-          <button class="ghost" id="c-stopfw" style="flex:1;min-width:96px" disabled>停止当前框架</button>
+          <button class="ghost" id="c-qr" style="flex:1;min-width:96px">换一张码</button>
+          <button class="ghost" id="c-openlog" style="flex:1;min-width:96px">打开完整日志</button>
         </div>
         <div class="hint" id="c-msg" style="margin-top:8px"></div>
       </div>
@@ -564,8 +570,8 @@
       </div>
 
       <div class="card" data-jump="plugin">
-        <h3>插件管理</h3>
-        <div class="hint" style="margin-top:0">统一查看已装插件，并直接从 AstrBot 市场安装。</div>
+        <h3>已装插件</h3>
+        <div class="hint" style="margin-top:0">统一查看已装插件、来源与卸载入口。</div>
 
         <div class="pmsec pmfirst">
           <div class="pmhead"><span class="pmtitle">已装插件</span><span class="pmcount" id="pm-installed-note"></span></div>
@@ -574,22 +580,6 @@
             <button type="button" class="ghost" id="pm-refresh" style="flex:1;min-width:90px;margin-top:0">刷新</button>
           </div>
           <div id="pm-installed" style="margin-top:8px"><div class="fwempty">读取中…</div></div>
-        </div>
-
-        <div class="pmsec">
-          <div class="pmhead"><span class="pmtitle">插件市场</span><span class="pmcount" id="pm-market-note">AstrBot 官方市场</span></div>
-          <div class="hint" style="margin:4px 0 0">来源：AstrBot 官方市场（3693 个插件）；安装由 AstrBot 自己完成，需 AstrBot 正在运行</div>
-          <div class="pmsearch">
-            <input id="pm-q" type="search" placeholder="搜索插件：名称 / 作者 / 关键词" autocomplete="off" spellcheck="false">
-            <button type="button" id="pm-search">搜索</button>
-          </div>
-          <div id="pm-market-msg" class="hint" style="margin-top:6px"></div>
-          <div id="pm-market-list" style="margin-top:2px"><div class="fwempty">读取中…</div></div>
-          <div class="pmpager" id="pm-pager" style="display:none">
-            <button type="button" id="pm-prev">上一页</button>
-            <span class="pmpinfo" id="pm-pageinfo">—</span>
-            <button type="button" id="pm-next">下一页</button>
-          </div>
         </div>
       </div>
 
@@ -673,21 +663,68 @@
         <div class="hint" id="file-msg"></div>
         <div id="file-list" style="margin-top:8px"><div class="fwempty">读取中…</div></div>
       </div>
-    </div>
 
-    <div class="view" id="v-log">
-      <div class="logwrap">
-        <div class="logbar">
-          <button id="logpause" class="on">实时跟随</button>
-          <button id="logrefresh">刷新</button>
-          <button id="logcopy">复制</button>
+      <div class="card" data-jump="tasks">
+        <h3>任务</h3>
+        <div class="hint" style="margin-top:0">定时任务列表与手动执行</div>
+        <div id="tasklist" style="margin-top:6px">读取中…</div>
+      </div>
+
+      <div class="card" data-jump="log">
+        <h3>日志</h3>
+        <div class="skbar">
+          <div class="skhint">最近 30 行；完整日志在覆盖层里看</div>
+          <button type="button" class="skrefresh" id="log-open">打开完整日志</button>
         </div>
-        <pre id="logbox">读取中…</pre>
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="skrefresh" id="log-follow" style="margin:0">自动跟随：开</button>
+          <button type="button" class="skrefresh" id="logrefresh" style="margin:0">刷新</button>
+        </div>
+        <pre id="log-preview">读取中…</pre>
       </div>
     </div>
 
-    <div class="view" id="v-tasks">
-      <div class="card"><h3>定时任务</h3><div id="tasklist">读取中…</div></div>
+    <div class="view" id="v-market">
+      <div class="hint" style="margin:2px 0 10px">一个入口装各框架的插件</div>
+      <div class="mksegbar">
+        <button type="button" class="mkseg on" data-mk="astrbot">AstrBot 市场</button>
+        <button type="button" class="mkseg" data-mk="koishi" disabled>Koishi 市场（敬请期待）</button>
+        <button type="button" class="mkseg" data-mk="local">本地导入</button>
+      </div>
+
+      <div class="mkpane on" id="mk-pane-astrbot">
+        <div class="card">
+          <div class="pmhead"><span class="pmtitle">插件市场</span><span class="pmcount" id="pm-market-note">AstrBot 官方市场</span></div>
+          <div class="hint" style="margin:4px 0 0">来源：AstrBot 官方市场；安装由 AstrBot 自己完成，需 AstrBot 正在运行</div>
+          <div class="pmsearch">
+            <input id="pm-q" type="search" placeholder="搜索插件：名称 / 作者 / 关键词" autocomplete="off" spellcheck="false">
+            <button type="button" id="pm-search">搜索</button>
+          </div>
+          <div id="pm-market-msg" class="hint" style="margin-top:6px"></div>
+          <div id="pm-market-list" style="margin-top:2px"><div class="fwempty">读取中…</div></div>
+          <div class="pmpager" id="pm-pager" style="display:none">
+            <button type="button" id="pm-prev">上一页</button>
+            <span class="pmpinfo" id="pm-pageinfo">—</span>
+            <button type="button" id="pm-next">下一页</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="mkpane" id="mk-pane-koishi">
+        <div class="card"><div class="fwempty">Koishi 市场接入中，可先用下面「本地导入」或框架面板</div></div>
+      </div>
+
+      <div class="mkpane" id="mk-pane-local">
+        <div class="card">
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="ghost" id="mk-pick" style="flex:1;min-width:120px;margin-top:0">＋ 导入框架包</button>
+            <button type="button" class="skrefresh" id="mk-scan" style="margin-top:0">刷新可导入</button>
+          </div>
+          <div id="mk-import-list" style="margin-top:8px"><div class="fwempty">读取中…</div></div>
+          <div class="fwerr" id="mk-import-msg" style="margin-top:6px"></div>
+          <div class="hint">手动导入的框架包与市场安装互不影响</div>
+        </div>
+      </div>
     </div>
 
     <div class="view" id="v-settings">
@@ -760,8 +797,7 @@
   <div class="tabs">
     <div class="tab on" data-v="chat">对话</div>
     <div class="tab" data-v="status">控制</div>
-    <div class="tab" data-v="log">日志</div>
-    <div class="tab" data-v="tasks">任务</div>
+    <div class="tab" data-v="market">市场</div>
     <div class="tab" data-v="settings">设置</div>
   </div>
 </div>
@@ -806,6 +842,17 @@
   <div class="qrbtns">
     <button id="fp-download">下载</button>
     <button id="fp-close">关闭</button>
+  </div>
+</div>
+
+<div class="logoverlay" id="logOverlay">
+  <div class="logpanel">
+    <div class="logbar">
+      <button id="logpause" class="on">实时跟随</button>
+      <button id="logcopy">复制</button>
+      <button id="log-close">关闭</button>
+    </div>
+    <pre id="logbox">读取中…</pre>
   </div>
 </div>
 
@@ -1044,7 +1091,7 @@ function apiCached(path, key, render){
   }).catch(function () { return null; });
 }
 
-var TAB_ORDER = ["chat", "status", "log", "tasks", "settings"];
+var TAB_ORDER = ["chat", "status", "market", "settings"];
 function show(v){
   var prev = view;
   var dirNext = TAB_ORDER.indexOf(v) >= TAB_ORDER.indexOf(prev);
@@ -1066,7 +1113,7 @@ function show(v){
   $("composer").classList.toggle("hide", v !== "chat");
 
   logStop();
-  if (v === "log") logStart();
+  if (v === "status") logStart();
   if (v === "status") {
     statusStart();
     try { fwEnter(); } catch (e) {}
@@ -1076,6 +1123,7 @@ function show(v){
     try { fileEnter(); } catch (e) {}
     try { cModeLoad(); } catch (e) {}
     perfStart();
+    loadTasks();
     loadSettings();
     loadMoreSettings();
     mailLoad();
@@ -1084,14 +1132,13 @@ function show(v){
     statusStop();
     perfStop();
   }
-  if (v === "tasks") loadTasks();
+  if (v === "market") { try { marketEnter(); } catch (e) {} }
   if (v === "settings") { loadMoreSettings(); try { updCheck(false); } catch (e) {} }
   if (v !== "status") fwStop();
 
   // 对话页要看到最新一条；其它页从顶部开始
   if (v === "chat") chatToBottom(true);
   else $("main").scrollTop = 0;
-  if (v === "status") setTimeout(jumpUpdate, 120);
 }
 document.querySelectorAll(".tab").forEach(function (t) {
   t.onclick = function () { show(t.dataset.v); };
@@ -1225,11 +1272,13 @@ function pageResume(){
     try { capEnter(); } catch (e) {}
     try { fileEnter(); } catch (e) {}
     perfStart();
-    setTimeout(jumpUpdate, 120);
+    logStart();
+    loadTasks();
+  } else if (view === "market"){
+    try { marketEnter(); } catch (e) {}
   } else if (view === "settings"){
     try { loadMoreSettings(); } catch (e) {}
   }
-  if (view === "log") logStart();
 }
 
 document.addEventListener("visibilitychange", function(){
@@ -1778,32 +1827,24 @@ function jumpScroll(){
   if (JUMP_RAF) return;
   JUMP_RAF = requestAnimationFrame(function(){ JUMP_RAF = 0; jumpUpdate(); });
 }
-(function(){
-  var bar = $("jumpbar");
-  if (bar){
-    bar.addEventListener("click", function (e) {
-      var el = e.target;
-      while (el && el !== bar){
-        var key = el.getAttribute && el.getAttribute("data-jump");
-        if (key){ jumpTo(key); return; }
-        el = el.parentNode;
-      }
-    });
-  }
-  var main = $("main");
-  if (main) main.addEventListener("scroll", jumpScroll);
-})();
 
 async function loadLog(){
+  var box = $("logbox"), prev = $("log-preview");
   try{
     const d = await api("/api/log?lines=220");
-    const box = $("logbox");
-    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
     const txt = d.lines || "（日志为空）";
-    if (box.textContent !== txt) box.textContent = txt;   // 内容没变就不碰 DOM
-    if (followLog && atBottom) box.scrollTop = box.scrollHeight;
+    if (box){
+      const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+      if (box.textContent !== txt) box.textContent = txt;
+      if (followLog && atBottom) box.scrollTop = box.scrollHeight;
+    }
+    if (prev){
+      var arr = String(txt).split("\n");
+      prev.textContent = arr.slice(-30).join("\n") || "（日志为空）";
+    }
   }catch(e){
-    $("logbox").textContent = "读不到日志（服务没启动？）";
+    if (box) box.textContent = "读不到日志（服务没启动？）";
+    if (prev) prev.textContent = "读不到日志（服务没启动？）";
   }
 }
 function logStop(){
@@ -1811,21 +1852,51 @@ function logStop(){
 }
 function logStart(){
   logStop();
-  if (view !== "log" || document.hidden) return;
+  if (view !== "status" || document.hidden) return;
   loadLog();
   logTimer = setInterval(function () { if (followLog) loadLog(); }, 4000);
 }
-$("logpause").onclick = function () {
-  followLog = !followLog;
-  $("logpause").classList.toggle("on", followLog);
-  $("logpause").textContent = followLog ? "实时跟随" : "已暂停";
+function setLogFollow(on){
+  followLog = !!on;
+  var a = $("logpause"), b = $("log-follow");
+  if (a){
+    a.classList.toggle("on", followLog);
+    a.textContent = followLog ? "实时跟随" : "已暂停";
+  }
+  if (b){
+    b.classList.toggle("on", followLog);
+    b.textContent = "自动跟随：" + (followLog ? "开" : "关");
+  }
+}
+function openLogOverlay(){
+  var ov = $("logOverlay");
+  if (!ov) return;
+  ov.classList.add("on");
+  loadLog();
+  setTimeout(function(){
+    var box = $("logbox");
+    if (box) box.scrollTop = box.scrollHeight;
+  }, 120);
+}
+function closeLogOverlay(){
+  var ov = $("logOverlay");
+  if (ov) ov.classList.remove("on");
+}
+if ($("logpause")) $("logpause").onclick = function(){ setLogFollow(!followLog); };
+if ($("log-follow")) $("log-follow").onclick = function(){ setLogFollow(!followLog); };
+if ($("logrefresh")) $("logrefresh").onclick = function(){ loadLog(); };
+if ($("log-open")) $("log-open").onclick = openLogOverlay;
+if ($("c-openlog")) $("c-openlog").onclick = openLogOverlay;
+if ($("log-close")) $("log-close").onclick = closeLogOverlay;
+if ($("logOverlay")) $("logOverlay").onclick = function(e){
+  if (e.target.id === "logOverlay") closeLogOverlay();
 };
-$("logrefresh").onclick = function () { loadLog(); };
-$("logcopy").onclick = function () {
+if ($("logcopy")) $("logcopy").onclick = function () {
   const t = $("logbox").textContent || "";
   try{ if (B && B.copyText){ B.copyText(t); return; } }catch(e){}
   if (navigator.clipboard) navigator.clipboard.writeText(t);
 };
+setLogFollow(true);
 
 function renderTasks(d){
     const ts = (d && d.tasks) || [];
@@ -3572,11 +3643,13 @@ function fwHasBridge(name){
   try{ return !!(B && typeof B[name] === "function"); }catch(e){ return false; }
 }
 function fwImportMsg(t){
-  var el = $("fw-import-msg");
-  if (!el) return;
   var s = String(t == null ? "" : t).trim();
   if (s.length > 200) s = s.slice(0, 200) + "…";
-  el.textContent = s;
+  var ids = ["fw-import-msg", "mk-import-msg"];
+  for (var i = 0; i < ids.length; i++){
+    var el = $(ids[i]);
+    if (el) el.textContent = s;
+  }
 }
 function fwImportArr(j){
   if (!j) return null;
@@ -3598,16 +3671,21 @@ function fwImportPath(it){
                 || it.filepath || it.filePath || it.filename || "");
 }
 function fwImportPaint(){
-  var box = $("fw-import-list");
-  if (!box) return;
+  var boxes = [$("fw-import-list"), $("mk-import-list")];
+  function paint(h){
+    for (var b = 0; b < boxes.length; b++){
+      if (boxes[b]) boxes[b].innerHTML = h;
+    }
+  }
+  if (!boxes[0] && !boxes[1]) return;
   var title = '<div class="hint" style="margin-top:2px">可导入的框架包</div>';
   if (FW_IMP.scanning){
-    box.innerHTML = title + '<div class="fwempty">扫描中…</div>';
+    paint(title + '<div class="fwempty">扫描中…</div>');
     return;
   }
   var files = FW_IMP.files;
   if (!files || !files.length){
-    box.innerHTML = title + '<div class="fwempty">把 .fwpkg 放到 Download/Arkstar/ 目录，或点「导入框架包」选择文件</div>';
+    paint(title + '<div class="fwempty">把 .fwpkg 放到 Download/Arkstar/ 目录，或点「导入框架包」选择文件</div>');
     return;
   }
   var h = title, n = 0;
@@ -3631,7 +3709,7 @@ function fwImportPaint(){
   if (!n){
     h += '<div class="fwempty">把 .fwpkg 放到 Download/Arkstar/ 目录，或点「导入框架包」选择文件</div>';
   }
-  box.innerHTML = h;
+  paint(h);
 }
 function fwScanImport(){
   if (FW_IMP.scanning) return;
@@ -3719,21 +3797,27 @@ function fwPickFile(){
   }
 }
 (function(){
-  var box = $("fw-import-list");
-  if (!box) return;
-  box.addEventListener("click", function (e) {
-    var el = e.target;
-    while (el && el !== box){
-      if (el.getAttribute){
-        var p = el.getAttribute("data-fwimport");
-        if (p !== null && p !== ""){ fwImportOne(p, el); return; }
-      }
-      el = el.parentNode;
-    }
-  });
+  var boxes = [$("fw-import-list"), $("mk-import-list")];
+  for (var b = 0; b < boxes.length; b++){
+    (function(box){
+      if (!box) return;
+      box.addEventListener("click", function (e) {
+        var el = e.target;
+        while (el && el !== box){
+          if (el.getAttribute){
+            var p = el.getAttribute("data-fwimport");
+            if (p !== null && p !== ""){ fwImportOne(p, el); return; }
+          }
+          el = el.parentNode;
+        }
+      });
+    })(boxes[b]);
+  }
 })();
 bindIf("fw-pick", "click", fwPickFile);
 bindIf("fw-scan", "click", fwScanImport);
+bindIf("mk-pick", "click", fwPickFile);
+bindIf("mk-scan", "click", fwScanImport);
 
 /* ---------- 插件入口 ---------- */
 var FW_PLUGIN_STORES = {
@@ -4156,17 +4240,53 @@ function pmRefreshAll(){
   pmMarketLoad(PM_MARKET.page || 1);
 }
 
-/* 进入插件管理卡（状态页显示时调用）：A 区每次刷新，B 区只首次加载 */
+/* 进入控制页的「已装插件」：只刷新已装列表 */
 function pluginEnter(){
   if (document.hidden) return;
   if (!FW_LIST){ try { fwLoad(); } catch (e) {} }
   pmLoadInstalled();
-  if (PM_MARKET.items === null && !PM_MARKET.loading && !PM_MARKET.err){
-    pmMarketLoad(PM_MARKET.page || 1);
-  } else {
-    try { pmPaintMarket(); } catch (e) {}
+}
+
+/* 市场页：AstrBot 市场 + 本地导入 */
+var MK_TAB = "astrbot";
+function marketTab(name){
+  MK_TAB = name;
+  document.querySelectorAll(".mkseg").forEach(function(b){
+    b.classList.toggle("on", b.getAttribute("data-mk") === name);
+  });
+  ["astrbot", "koishi", "local"].forEach(function(k){
+    var p = $("mk-pane-" + k);
+    if (p) p.classList.toggle("on", k === name);
+  });
+  if (name === "astrbot"){
+    if (PM_MARKET.items === null && !PM_MARKET.loading && !PM_MARKET.err){
+      pmMarketLoad(PM_MARKET.page || 1);
+    } else {
+      try { pmPaintMarket(); } catch (e) {}
+    }
+  } else if (name === "local"){
+    if (FW_IMP.files === null) fwScanImport();
+    else fwImportPaint();
   }
 }
+function marketEnter(){
+  if (document.hidden) return;
+  if (!FW_LIST){ try { fwLoad(); } catch (e) {} }
+  if (FW_IMP.files === null){ try { fwScanImport(); } catch (e) {} }
+  if (MK_TAB === "astrbot"){
+    if (PM_MARKET.items === null && !PM_MARKET.loading && !PM_MARKET.err){
+      pmMarketLoad(PM_MARKET.page || 1);
+    } else {
+      try { pmPaintMarket(); } catch (e) {}
+    }
+  } else if (MK_TAB === "local"){
+    try { fwImportPaint(); } catch (e) {}
+  }
+}
+document.querySelectorAll(".mkseg").forEach(function(b){
+  if (b.disabled) return;
+  b.onclick = function(){ marketTab(this.getAttribute("data-mk")); };
+});
 
 /* A 区按钮：打开面板 / 卸载 */
 (function(){
@@ -4225,7 +4345,7 @@ function pluginEnter(){
 })();
 
 bindIf("pm-import", "click", fwPickFile);
-bindIf("pm-refresh", "click", pmRefreshAll);
+bindIf("pm-refresh", "click", function(){ pmLoadInstalled(); });
 bindIf("pm-search", "click", pmDoSearch);
 bindIf("pm-prev", "click", function(){ if (PM_MARKET.page > 1) pmMarketLoad(PM_MARKET.page - 1); });
 bindIf("pm-next", "click", function(){ pmMarketLoad(PM_MARKET.page + 1); });
@@ -5455,6 +5575,69 @@ function fwEnter(id){
   });
 })();
 
+function mergeWhiteCard(){
+  var root = $("v-status");
+  if (!root) return;
+  var group = root.querySelector('.card[data-jump="group"]');
+  var white = root.querySelector('.card[data-jump="white"]');
+  if (!group || !white) return;
+  var gall = $("gall"), gsafe = $("gsafe");
+  if (gall && gall.parentNode === group){
+    var l1 = document.createElement("div");
+    l1.className = "grouplabel";
+    l1.textContent = "群白名单";
+    group.insertBefore(l1, gall);
+  }
+  if (gsafe && gsafe.parentNode === group){
+    var l2 = document.createElement("div");
+    l2.className = "grouplabel";
+    l2.textContent = "安全群与触发方式";
+    var before = gsafe.previousElementSibling;
+    group.insertBefore(l2, before || gsafe);
+  }
+  var l3 = document.createElement("div");
+  l3.className = "grouplabel";
+  l3.textContent = "深度抓图白名单";
+  var wh3 = white.querySelector("h3");
+  if (wh3) white.removeChild(wh3);
+  white.insertBefore(l3, white.firstChild);
+  while (white.firstChild){
+    group.appendChild(white.firstChild);
+  }
+  if (white.parentNode) white.parentNode.removeChild(white);
+}
+
+function layoutControl(){
+  var root = $("v-status");
+  if (!root) return;
+  var cards = {};
+  root.querySelectorAll(".card[data-jump]").forEach(function(c){
+    cards[c.getAttribute("data-jump")] = c;
+  });
+  var groups = [
+    ["概览", ["status", "perf", "quick"]],
+    ["机器人", ["mode", "model", "persona"]],
+    ["群与消息", ["group"]],
+    ["扩展", ["fw", "plugin", "skills", "caps"]],
+    ["媒体", ["gallery", "files"]],
+    ["运行与诊断", ["tasks", "log", "keepalive", "notify"]]
+  ];
+  var frag = document.createDocumentFragment();
+  groups.forEach(function(g){
+    var h = document.createElement("div");
+    h.className = "grouphead";
+    h.textContent = g[0];
+    frag.appendChild(h);
+    g[1].forEach(function(k){
+      if (cards[k]){ frag.appendChild(cards[k]); delete cards[k]; }
+    });
+  });
+  Object.keys(cards).forEach(function(k){ frag.appendChild(cards[k]); });
+  root.appendChild(frag);
+}
+
+mergeWhiteCard();
+layoutControl();
 show("chat");
 </script>
 
