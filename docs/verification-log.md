@@ -1,0 +1,54 @@
+# 真机验证记录（Verification Log）
+
+> 规则：每条 = 时间 + 版本 + 操作 + 预期 + 实际结果 + 证据（截图/日志摘录）。
+> 设备：小米 6（Android，原 versionCode 336 系列），adb 序列号见本地记录（不入库）。
+
+## 2026-12-06
+
+### V-2026-12-06-001 全内置版内置包扫描（2.2.170）
+- 操作：`adb shell am start -S -n com.botagent/.MainActivity --es fw scanimport`
+- 预期：返回 4 个内置包
+- 实际：`items` = astrbot/koishi/nonebot2/yunzai，含 name/version/size/source=builtin ✅
+- 证据：logcat `FW[scanimport]` JSON（见下）
+```
+{"ok":true,"items":[{"path":"builtin:astrbot","id":"astrbot","name":"AstrBot","version":"4.26.7","size":7447211,"source":"builtin"},...4 项],"dir":"..."}
+```
+
+### V-2026-12-06-002 内置包导入（NoneBot2）
+- 操作：扩展页点 NoneBot2「导入」
+- 实际：00:25:03 开始 → 00:25:30 安装完成（26.2s）✅
+- 证据：logcat `FW[import:nonebot2] 开始安装内置包 → 安装完成`
+
+### V-2026-12-06-003 并发导入（缺陷复现）
+- 操作：连续点击 AstrBot/Koishi/Yunzai「导入」（00:27:57~00:28:09）
+- 实际：Koishi 失败 `tar: Error is not recoverable`（并发解压冲突）❌
+- 结论：P0 缺陷，进入 2.2.171 修复
+
+### V-2026-12-06-004 全量 Python 测试（2.2.170）
+- 范围：tools/test_*.py 全部 10 个
+- 结果：PASS=798 FAIL=0 ✅
+- 证据：`docs/audit/2026-12-06/logs/test-all-2026-12-06.txt`
+
+## 2026-12-05
+
+### V-2026-12-05-001 框架在线状态（2.2.163）
+- 场景 A：Koishi 运行中 → 顶栏「框架在线：Koishi（稳定性改造版）」绿点 ✅
+- 场景 B：停止 Koishi → 顶栏「框架接管中（无框架运行）」黄点 ✅
+- 证据：release/screenshots/ 及运行截图
+
+### V-2026-12-05-002 AstrBot 聊天（2.2.159）
+- 操作：框架接管 AstrBot → 私聊发消息
+- 实际：正常回复（宿主 DeepSeek）✅
+
+### V-2026-12-05-003 Koishi 聊天（2.2.161）
+- 操作：框架接管 Koishi → 私聊发消息
+- 实际：正常回复（arkstar-ai → /api/agent/chat）✅
+
+### V-2026-12-05-004 NoneBot2 聊天（2.2.164）
+- 操作：框架接管 NoneBot2 → 私聊发消息
+- 实际：正常回复 ✅
+
+### V-2026-12-05-005 能力共享
+- `/api/cap/dispatch {"text":"/help"}` → astrbot:dispatch 返回命令列表 ✅
+- `/api/broker/test {"text":"/help"}` → handled_by=astrbot, chain ok ✅
+- `/api/cap/dispatch {"text":"help","prefer":"koishi"}` → koishi 帮助文本 ✅

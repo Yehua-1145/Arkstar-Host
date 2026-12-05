@@ -1,0 +1,12 @@
+# 全量测试记录 2026-12-06 00:31
+
+test_agent_chat.py      PASS=38  FAIL=0
+test_broker.py          PASS=108 FAIL=0
+test_caps.py            PASS=114 FAIL=0
+test_files.py           PASS=130 FAIL=0
+test_market_astrbot.py  PASS=90  FAIL=0
+test_market_koishi.py   PASS=132 FAIL=0
+test_skill_dispatch.py  PASS=23  FAIL=0
+test_skill_events.py    PASS=63  FAIL=0
+test_skills.py          PASS=63  FAIL=0
+test_webui_skills_api.py PASS=27 FAIL=0
