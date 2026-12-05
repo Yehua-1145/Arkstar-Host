@@ -2866,6 +2866,41 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": str(e)[:200], "skills": []})
             return
 
+        if path in ("/api/market/astrbot/list", "/api/market/astrbot/detail",
+                    "/api/market/astrbot/installed"):
+            # AstrBot 插件市场（宿主端代理，逻辑见 market_astrbot.py）：
+            #   list      ?q=&page=&page_size=  搜索/分页（索引 30 分钟缓存）
+            #   detail    ?market_id=...        单个插件详情
+            #   installed                       已装插件（读 AstrBot data/plugins）
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            _mq = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query,
+                                        keep_blank_values=True)
+
+            def _mint(_name, _default):
+                try:
+                    return int((_mq.get(_name) or [_default])[0] or _default)
+                except Exception:
+                    return _default
+
+            try:
+                import market_astrbot as _mk
+                if path == "/api/market/astrbot/list":
+                    self._json(_mk.search(
+                        q=str((_mq.get("q") or [""])[0] or ""),
+                        page=_mint("page", 1),
+                        page_size=_mint("page_size", 30)))
+                elif path == "/api/market/astrbot/detail":
+                    self._json(_mk.detail(
+                        str((_mq.get("market_id") or [""])[0] or "")))
+                else:
+                    self._json(_mk.installed())
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
         if path == "/api/cap/registry":
             # 能力注册表（能力桥协议第 3 节）：谁注册了什么能力、端点、是否 stale
             if not self._authorized():
@@ -3180,6 +3215,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 })
             except Exception as e:
                 self._json({"ok": False, "error": str(e)})
+            return
+
+        if path == "/api/market/astrbot/install":
+            # 安装市场插件：{market_id, ignore_version_check}；同步长请求（最长 180s）
+            body = self._read_json()
+            try:
+                import market_astrbot as _mk
+                self._json(_mk.install(
+                    str(body.get("market_id") or ""),
+                    body.get("ignore_version_check", False)))
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
+        if path == "/api/market/astrbot/uninstall":
+            # 卸载插件：{plugin_id}（AstrBot metadata 的 name）
+            body = self._read_json()
+            try:
+                import market_astrbot as _mk
+                self._json(_mk.uninstall(str(body.get("plugin_id") or "")))
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
             return
 
         if path == "/api/alert_email":
