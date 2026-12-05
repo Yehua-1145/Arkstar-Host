@@ -2113,6 +2113,11 @@ def _console_action(action):
 
 
 # ---------------- 共享文件夹（files/Shared）宿主侧：配置 / 包装 ----------------
+# 总配额可调范围（POST /api/files/quota 校验；单文件上限不变）
+FILES_QUOTA_MIN = 100 * 1024 * 1024          # 100MB
+FILES_QUOTA_MAX = 50 * 1024 * 1024 * 1024    # 50GB
+
+
 def _files_limits():
     """返回 (总配额 bytes, 单文件上限 bytes)；config.json 可覆盖。
     配置项：files_quota_bytes / files_max_file_bytes（也认环境变量）。"""
@@ -2138,6 +2143,90 @@ def _files_limits():
     except Exception:
         pass
     return q, m
+
+
+def _files_quota_parse(body):
+    """解析配额请求体（quota_bytes 或 quota_mb 二者都接受）。
+
+    返回 (quota_bytes, error_dict)；校验 100MB~50GB。
+    """
+    body = body if isinstance(body, dict) else {}
+    try:
+        if "quota_bytes" in body:
+            v = body.get("quota_bytes")
+            if isinstance(v, bool) or v is None:
+                raise ValueError
+            q = int(float(v))
+        elif "quota_mb" in body:
+            v = body.get("quota_mb")
+            if isinstance(v, bool) or v is None:
+                raise ValueError
+            q = int(round(float(v) * 1024 * 1024))
+        else:
+            return None, {"ok": False, "code": "bad_quota",
+                          "error": "缺少 quota_bytes 或 quota_mb"}
+    except Exception:
+        return None, {"ok": False, "code": "bad_quota",
+                      "error": "quota_bytes/quota_mb 必须是数字"}
+    if q < FILES_QUOTA_MIN:
+        return None, {"ok": False, "code": "bad_quota",
+                      "error": "配额太小（最小 %s）"
+                      % _sf._fmt_size(FILES_QUOTA_MIN),
+                      "min_bytes": FILES_QUOTA_MIN,
+                      "max_bytes": FILES_QUOTA_MAX}
+    if q > FILES_QUOTA_MAX:
+        return None, {"ok": False, "code": "bad_quota",
+                      "error": "配额太大（最大 %s）"
+                      % _sf._fmt_size(FILES_QUOTA_MAX),
+                      "min_bytes": FILES_QUOTA_MIN,
+                      "max_bytes": FILES_QUOTA_MAX}
+    return q, None
+
+
+def _files_set_quota(q):
+    """把 files_quota_bytes 写进 config.json（沿用 _cfg_read/_cfg_write）。
+
+    写完读回校验；_files_limits() 每次都现读 config，所以下一次 upload 立即生效。
+    """
+    q = int(q)
+    try:
+        cfg = _cfg_read()
+        if not isinstance(cfg, dict):
+            cfg = {}
+        cfg = dict(cfg)
+        cfg["files_quota_bytes"] = q
+        saved = False
+        try:
+            _cfg_write(cfg)
+            saved = True
+        except Exception:
+            saved = False
+        if not saved:
+            # 没有可写配置文件（首次运行/配置目录缺失）时兜底写 APP_DIR/config.json
+            path = os.path.join(APP_DIR, "config.json")
+            tmp = path + ".tmp"
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(cfg, f, ensure_ascii=False, indent=2)
+                os.replace(tmp, path)
+                saved = True
+            except Exception as ex:
+                return {"ok": False, "code": "io_error",
+                        "error": "写配置失败: %s" % str(ex)[:160]}
+        got = 0
+        try:
+            got = int(_cfg_read().get("files_quota_bytes") or 0)
+        except Exception:
+            got = 0
+        if got != q:
+            return {"ok": False, "code": "io_error",
+                    "error": "配置已写但读回不一致（期望 %d，实际 %d）" % (q, got)}
+        return {"ok": True, "quota_bytes": q, "total_bytes": _sf.quota(
+            q).get("total_bytes", 0), "saved": True}
+    except Exception as e:
+        return {"ok": False, "code": "io_error",
+                "error": "设置配额失败: %s" % str(e)[:160]}
 
 
 def _files_list(sub=""):
@@ -2720,6 +2809,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 out = _sf.quota(_q)
                 out["ok"] = True
                 out["max_file_bytes"] = _m
+                out["min_quota_bytes"] = FILES_QUOTA_MIN
+                out["max_quota_bytes"] = FILES_QUOTA_MAX
                 self._json(out)
             except Exception as e:
                 self._json({"ok": False, "code": "io_error",
@@ -3724,11 +3815,31 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/files/clear":
-            # 手动清空共享目录（不动目录本身）：不做自动清理，给个按钮
+            # 手动清理共享目录（保留目录本身）：不做自动清理，给个按钮
+            # body 可选 {"sub": "...", "older_than_days": 7}
             if not self._guard_dangerous():
                 return
             try:
-                self._json(_sf.clear_all())
+                _body = self._read_json()
+                _sub = str(_body.get("sub") or "")
+                _days = _body.get("older_than_days")
+                self._json(_sf.clear_all(sub=_sub, older_than_days=_days))
+            except Exception as e:
+                self._json({"ok": False, "code": "io_error",
+                            "error": str(e)[:200]})
+            return
+
+        if path == "/api/files/quota" and self.command == "POST":
+            # 改总配额：{"quota_bytes": N} 或 {"quota_mb": N}，100MB~50GB
+            # 写 files/aibot/config.json 的 files_quota_bytes，写完立即生效
+            if not self._guard_dangerous():
+                return
+            try:
+                _q, _e = _files_quota_parse(self._read_json())
+                if _e:
+                    self._json(_e)
+                    return
+                self._json(_files_set_quota(_q))
             except Exception as e:
                 self._json({"ok": False, "code": "io_error",
                             "error": str(e)[:200]})

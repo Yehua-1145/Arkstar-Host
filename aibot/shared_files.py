@@ -572,46 +572,99 @@ def delete(rel_path):
         return _err("io_error", "删除失败: %s" % e)
 
 
-def clear_all():
-    """手动清空共享目录（保留 ROOT 目录本身），返回清掉的文件数/字节数。"""
+def _parse_days(value):
+    """older_than_days 参数 → (float 天数, 错误 dict)。"""
+    if value is None or value == "":
+        return None, None
     try:
-        root = _ensure_root()
-        removed = 0
-        removed_bytes = 0
-        try:
-            entries = list(os.scandir(root))
-        except Exception as ex:
-            return _err("io_error", "共享目录读不到: %s" % ex)
-        with _LOCK:
+        if isinstance(value, bool):
+            raise ValueError
+        days = float(value)
+    except Exception:
+        return None, _err("bad_value", "older_than_days 必须是数字")
+    if days < 0 or days > 36500:
+        return None, _err("bad_value", "older_than_days 超出范围（0~36500 天）")
+    return days, None
+
+
+def clear_all(sub="", older_than_days=None):
+    """手动清理共享目录内容（保留目录本身，ROOT 永远不动）。
+
+    · sub=""       → 清空共享根目录下的所有内容
+    · sub="docs"   → 只清空 docs 子目录里的内容（docs 目录本身保留）
+    · older_than_days=N → 只删 mtime 早于 N 天前的文件（空出来的目录一并清掉），
+      不传 / None → 全删
+    返回：{"ok": True, "sub": ..., "deleted_files": N, "deleted_bytes": N,
+           "removed_files": N, "removed_bytes": N}   # 后两个是兼容别名
+    """
+    try:
+        days, e = _parse_days(older_than_days)
+        if e:
+            return e
+        base, rel_sub, e = _safe_sub_dir(sub, create=False)
+        if e:
+            return e
+        if not os.path.isdir(base):
+            return _err("not_found", "目录不存在: %s" % (rel_sub or "/"))
+        cutoff = None if days is None else (time.time() - days * 86400.0)
+        stats = {"files": 0, "bytes": 0, "errors": 0}
+
+        def _purge(path, depth=0):
+            if depth > 32:
+                stats["errors"] += 1
+                return
+            try:
+                entries = list(os.scandir(path))
+            except Exception as ex:
+                stats["errors"] += 1
+                _log("ERR", "清理时读目录失败 %s: %s" % (path, ex))
+                return
             for ent in entries:
                 try:
+                    p = ent.path
+                    if ent.is_symlink():
+                        # 只删链接本身，绝不跟随到 ROOT 外
+                        if cutoff is None or ent.stat(follow_symlinks=False).st_mtime < cutoff:
+                            os.remove(p)
+                            stats["files"] += 1
+                        continue
                     if ent.is_dir(follow_symlinks=False):
-                        removed_bytes += _tree_size(ent.path)
-                        removed += _count_files(ent.path)
-                        shutil.rmtree(ent.path)
-                    else:
-                        removed_bytes += int(ent.stat(follow_symlinks=False).st_size)
-                        removed += 1
-                        os.remove(ent.path)
+                        _purge(p, depth + 1)
+                        try:
+                            if not os.listdir(p):
+                                os.rmdir(p)
+                        except Exception:
+                            pass
+                        continue
+                    st = ent.stat(follow_symlinks=False)
+                    if cutoff is None or st.st_mtime < cutoff:
+                        os.remove(p)
+                        stats["files"] += 1
+                        stats["bytes"] += int(st.st_size)
                 except Exception as ex:
-                    _log("ERR", "清空时跳过 %s: %s" % (getattr(ent, "path", "?"), ex))
-        _log("CLEAR", "removed_files=%d removed_bytes=%d" % (removed, removed_bytes))
-        return {"ok": True, "removed_files": removed, "removed_bytes": removed_bytes}
+                    stats["errors"] += 1
+                    _log("ERR", "清理时跳过 %s: %s"
+                         % (getattr(ent, "path", "?"), ex))
+
+        with _LOCK:
+            _purge(base)
+        where = rel_sub or "/"
+        if stats["errors"]:
+            _log("CLEAR", "sub=%r deleted=%d bytes=%d errors=%d older_than_days=%r"
+                 % (where, stats["files"], stats["bytes"], stats["errors"], days))
+        else:
+            _log("CLEAR", "sub=%r deleted=%d bytes=%d older_than_days=%r"
+                 % (where, stats["files"], stats["bytes"], days))
+        return {"ok": True, "sub": rel_sub,
+                "deleted_files": int(stats["files"]),
+                "deleted_bytes": int(stats["bytes"]),
+                "removed_files": int(stats["files"]),
+                "removed_bytes": int(stats["bytes"]),
+                "errors": int(stats["errors"]),
+                "older_than_days": days}
     except Exception as e:
         _log("ERR", "clear_all 异常: %s" % e)
         return _err("io_error", "清空失败: %s" % e)
-
-
-def _count_files(path):
-    n = 0
-    try:
-        for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
-            dirnames[:] = [d for d in dirnames
-                           if not os.path.islink(os.path.join(dirpath, d))]
-            n += len(filenames)
-    except Exception:
-        pass
-    return n
 
 
 # ---------------------------------------------------------------- 小工具
