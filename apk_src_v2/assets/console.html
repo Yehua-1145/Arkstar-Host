@@ -329,6 +329,19 @@
 .skask .skres.on{display:block}
 .skask .skres.bad{color:#ffb3ad;border-color:rgba(244,119,109,.4);
   background:rgba(244,119,109,.08)}
+/* ---- 共享文件 ---- */
+.filerow{display:flex;align-items:center;gap:8px;padding:8px 0;
+  border-bottom:1px solid rgba(255,255,255,.04);flex-wrap:wrap}
+.filerow:last-child{border-bottom:0}
+.filename{flex:1;min-width:120px;font-size:13px;color:var(--cyan);
+  word-break:break-all;cursor:pointer}
+.filemeta{font-size:11px;color:var(--dim);line-height:1.5}
+.fileacts{display:flex;gap:6px;flex:0 0 auto}
+.fileacts button{border:1px solid rgba(42,212,198,.3);background:rgba(42,212,198,.1);
+  color:var(--cyan);border-radius:8px;padding:5px 8px;font-size:11px}
+.fileacts button.del{border-color:rgba(244,119,109,.4);
+  background:rgba(244,119,109,.08);color:#ffb3ad}
+#fp-img{max-width:90vw;max-height:60vh;border-radius:12px;background:#fff;padding:6px}
 </style>
 </head>
 <body>
@@ -364,6 +377,7 @@
         <button type="button" class="jumpchip" data-jump="gallery">图库</button>
         <button type="button" class="jumpchip" data-jump="keepalive">保活</button>
         <button type="button" class="jumpchip" data-jump="notify">通知</button>
+        <button type="button" class="jumpchip" data-jump="files">文件</button>
       </div>
 
       <div class="card" data-jump="status"><h3>运行状态</h3>
@@ -553,6 +567,20 @@
         <button class="ghost" id="btn-mail-test">发送测试邮件</button>
         <div class="hint" id="mail-msg"></div>
       </div>
+
+      <div class="card" data-jump="files">
+        <h3>共享文件</h3>
+        <div class="skbar">
+          <div class="skhint" id="file-quota">已用 — / — · 0 个文件</div>
+          <button type="button" class="skrefresh" id="file-refresh">刷新</button>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+          <button class="ghost" id="file-upload" style="flex:1;min-width:120px;margin-top:0">上传文件</button>
+          <input type="file" id="file-input" style="display:none">
+        </div>
+        <div class="hint" id="file-msg"></div>
+        <div id="file-list" style="margin-top:8px"><div class="fwempty">读取中…</div></div>
+      </div>
     </div>
 
     <div class="view" id="v-log">
@@ -676,6 +704,16 @@
   <div class="qrbtns">
     <button id="qrrefresh">换一张码</button>
     <button id="sheetclose">关闭</button>
+  </div>
+</div>
+
+<div class="sheet" id="filePrev">
+  <p class="qrtitle" id="fp-title">文件预览</p>
+  <img id="fp-img" alt="预览" style="display:none">
+  <div id="fp-note" class="qrph" style="display:none;width:auto;height:auto;min-width:220px;padding:18px">该类型不支持直接预览，点下方下载</div>
+  <div class="qrbtns">
+    <button id="fp-download">下载</button>
+    <button id="fp-close">关闭</button>
   </div>
 </div>
 
@@ -942,6 +980,7 @@ function show(v){
     try { fwEnter(); } catch (e) {}
     try { skillEnter(); } catch (e) {}
     try { capEnter(); } catch (e) {}
+    try { fileEnter(); } catch (e) {}
     try { cModeLoad(); } catch (e) {}
     perfStart();
     loadSettings();
@@ -1090,6 +1129,7 @@ function pageResume(){
     try { fwEnter(); } catch (e) {}
     try { skillEnter(); } catch (e) {}
     try { capEnter(); } catch (e) {}
+    try { fileEnter(); } catch (e) {}
     perfStart();
     setTimeout(jumpUpdate, 120);
   } else if (view === "settings"){
@@ -1594,7 +1634,7 @@ function statusStop(){
 
 /* ---------- 控制页快捷跳转 ---------- */
 var JUMP_KEYS = ["status", "perf", "quick", "mode", "model", "persona",
-                 "group", "white", "fw", "plugin", "skills", "caps", "gallery", "keepalive", "notify"];
+                 "group", "white", "fw", "plugin", "skills", "caps", "gallery", "keepalive", "notify", "files"];
 function jumpPaint(key){
   var bar = $("jumpbar");
   if (!bar) return;
@@ -4124,6 +4164,276 @@ bindIf("cap-refresh", "click", function(){ capLoad(true); });
         if (fw){ capUnreg(fw, el); return; }
       }
       el = el.parentNode;
+    }
+  });
+})();
+
+/* ---------- 共享文件 ---------- */
+var FILE_LIST = null, FILE_QUOTA = null, FILE_LOADING = false, FILE_BUSY = false, FILE_PREV = null;
+function fileReq(path, opt, timeout){
+  var o = opt || {};
+  o.cache = "no-store";
+  if (typeof AbortController !== "undefined" && timeout){
+    var ctrl = new AbortController();
+    o.signal = ctrl.signal;
+    setTimeout(function(){ try { ctrl.abort(); } catch (e) {} }, timeout);
+  }
+  return fetch(API + path, o).then(function(r){
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  });
+}
+function fileRawUrl(p){
+  return API + "/api/files/raw?path=" + encodeURIComponent(String(p || "")) +
+    "&token=" + encodeURIComponent(TOKEN_G());
+}
+function fileSize(n){
+  n = Number(n);
+  if (!isFinite(n) || n < 0) n = 0;
+  if (n < 1024) return Math.round(n) + " B";
+  if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB";
+  return (n / 1073741824).toFixed(1) + " GB";
+}
+function fileTs(v){
+  if (v == null || v === "") return 0;
+  var t;
+  if (typeof v === "number") t = v;
+  else {
+    var s = String(v);
+    t = /^\d+$/.test(s) ? Number(s) : Date.parse(s);
+  }
+  if (!t || !isFinite(t)) return 0;
+  if (t < 1e12) t = t * 1000;
+  return t;
+}
+function fileTime(v){
+  var t = fileTs(v);
+  if (!t) return "—";
+  var d = new Date(t);
+  function p(x){ return (x < 10 ? "0" : "") + x; }
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) +
+    " " + p(d.getHours()) + ":" + p(d.getMinutes());
+}
+function fileIsImage(f){
+  var n = String((f && (f.name || f.rel_path)) || "").toLowerCase();
+  if (/\.(jpe?g|png|gif|webp)$/.test(n)) return true;
+  return /^image\//.test(String((f && f.mime) || "").toLowerCase());
+}
+function fileMsg(t, bad){
+  var el = $("file-msg");
+  if (!el) return;
+  el.textContent = String(t == null ? "" : t);
+  el.style.color = bad ? "var(--red)" : "";
+}
+function fileQuotaPaint(q){
+  var el = $("file-quota");
+  if (!el) return;
+  if (!q){
+    el.textContent = "已用 — / — · 0 个文件";
+    el.style.color = "";
+    return;
+  }
+  var used = Number(q.total_bytes || 0), quota = Number(q.quota_bytes || 0);
+  var count = Number(q.files || 0);
+  if (!isFinite(used) || used < 0) used = 0;
+  if (!isFinite(count) || count < 0) count = 0;
+  el.textContent = "已用 " + fileSize(used) + " / " +
+    (quota > 0 ? fileSize(quota) : "—") + " · " + Math.round(count) + " 个文件";
+  el.style.color = (quota > 0 && used / quota > 0.8) ? "var(--amber)" : "";
+}
+function filePaint(){
+  var list = $("file-list");
+  if (!list) return;
+  fileQuotaPaint(FILE_QUOTA);
+  if (FILE_LIST === null){
+    list.innerHTML = '<div class="fwempty">文件服务未就绪（后端未更新）</div>';
+    return;
+  }
+  if (!FILE_LIST.length){
+    list.innerHTML = '<div class="fwempty">共享文件夹是空的，点「上传」放点东西进来</div>';
+    return;
+  }
+  var h = "";
+  for (var i = 0; i < FILE_LIST.length; i++){
+    var f = FILE_LIST[i] || {};
+    if (f.is_dir) continue;
+    var name = String(f.name || f.rel_path || ("file" + i));
+    var rel = String(f.rel_path || name);
+    h += '<div class="filerow">' +
+         '<div class="filename" data-fileopen="' + fwEsc(rel) + '" title="点击预览">' +
+         fwEsc(name) + '</div>' +
+         '<div class="filemeta">' + fileSize(f.size) + ' · ' + fwEsc(fileTime(f.mtime)) + '</div>' +
+         '<div class="fileacts">' +
+         '<button type="button" data-filedl="' + fwEsc(rel) + '" data-filename="' + fwEsc(name) + '">下载</button>' +
+         '<button type="button" class="del" data-filedel="' + fwEsc(rel) + '" data-filename="' + fwEsc(name) + '">删除</button>' +
+         '</div></div>';
+  }
+  list.innerHTML = h || '<div class="fwempty">共享文件夹是空的，点「上传」放点东西进来</div>';
+}
+function fileLoad(force){
+  if (document.hidden && !force) return Promise.resolve(null);
+  if (FILE_LOADING) return Promise.resolve(null);
+  FILE_LOADING = true;
+  var btn = $("file-refresh");
+  if (btn){ btn.disabled = true; btn.textContent = "刷新中…"; }
+  return fileReq("/api/files/list?sub=", null, 6000).then(function(d){
+    if (!d || d.ok === false) throw new Error("not ready");
+    FILE_LIST = fwIsArr(d.files) ? d.files : [];
+    FILE_QUOTA = d.quota || null;
+    fileMsg("");
+  }).catch(function(){
+    FILE_LIST = null;
+    FILE_QUOTA = null;
+  }).then(function(){
+    FILE_LOADING = false;
+    if (btn){ btn.disabled = false; btn.textContent = "刷新"; }
+    try { filePaint(); } catch (e) {}
+  });
+}
+function fileEnter(){
+  if (document.hidden) return;
+  fileLoad();
+}
+function fileDownload(p, name){
+  var a = document.createElement("a");
+  a.href = fileRawUrl(p);
+  a.download = String(name || p || "file").split("/").pop() || "file";
+  a.target = "_blank";
+  document.body.appendChild(a);
+  try { a.click(); } catch (e) {}
+  setTimeout(function(){ try { document.body.removeChild(a); } catch (e) {} }, 800);
+}
+function filePreview(f){
+  if (!f) return;
+  FILE_PREV = f;
+  var url = fileRawUrl(f.rel_path || f.name);
+  var img = $("fp-img"), note = $("fp-note"), title = $("fp-title");
+  if (title) title.textContent = String(f.name || f.rel_path || "文件预览");
+  if (fileIsImage(f)){
+    if (img){
+      img.onerror = function(){
+        img.style.display = "none";
+        if (note){ note.textContent = "图片加载失败，点下方下载"; note.style.display = "flex"; }
+      };
+      img.src = url;
+      img.style.display = "block";
+    }
+    if (note) note.style.display = "none";
+  } else {
+    if (img){ img.removeAttribute("src"); img.style.display = "none"; }
+    if (note){ note.textContent = "该类型不支持直接预览，点下方下载"; note.style.display = "flex"; }
+  }
+  var sheet = $("filePrev");
+  if (sheet) sheet.classList.add("on");
+}
+function filePrevClose(){
+  var sheet = $("filePrev");
+  if (sheet) sheet.classList.remove("on");
+  FILE_PREV = null;
+}
+function fileUpload(file){
+  if (!file || FILE_BUSY) return;
+  if (file.size > 50 * 1024 * 1024){
+    fileMsg("文件超过 50MB 上限", true);
+    return;
+  }
+  FILE_BUSY = true;
+  var btn = $("file-upload");
+  if (btn){ btn.disabled = true; btn.textContent = "上传中…"; }
+  fileMsg("正在上传 " + file.name + "（" + fileSize(file.size) + "）…");
+  var reader = new FileReader();
+  reader.onerror = function(){
+    FILE_BUSY = false;
+    if (btn){ btn.disabled = false; btn.textContent = "上传文件"; }
+    fileMsg("读取文件失败", true);
+  };
+  reader.onload = function(){
+    var s = String(reader.result || "");
+    var i = s.indexOf(",");
+    var b64 = i >= 0 ? s.slice(i + 1) : s;
+    fileReq("/api/files/upload", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({name: file.name, data_b64: b64, sub: ""})
+    }, 180000).then(function(d){
+      if (!d || d.ok === false) throw new Error((d && (d.err || d.error)) || "上传失败");
+      toast("已上传 " + file.name);
+      fileMsg("");
+      return fileLoad(true);
+    }).catch(function(e){
+      fileMsg("上传失败：" + ((e && e.message) ? e.message : e), true);
+    }).then(function(){
+      FILE_BUSY = false;
+      if (btn){ btn.disabled = false; btn.textContent = "上传文件"; }
+    });
+  };
+  reader.readAsDataURL(file);
+}
+function fileDelete(path, name, btn){
+  askConfirm('删除「' + name + '」？', "删除").then(function(ok){
+    if (!ok) return;
+    if (btn){ btn.disabled = true; btn.textContent = "删除中…"; }
+    fileReq("/api/files/delete", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({path: path})
+    }, 10000).then(function(d){
+      if (!d || d.ok === false) throw new Error((d && (d.err || d.error)) || "删除失败");
+      toast("已删除");
+      return fileLoad(true);
+    }).catch(function(e){
+      toast("删除失败：" + ((e && e.message) ? e.message : e));
+      if (btn && btn.parentNode){ btn.disabled = false; btn.textContent = "删除"; }
+    });
+  });
+}
+if ($("file-upload")) $("file-upload").onclick = function(){
+  var inp = $("file-input");
+  if (inp) inp.click();
+};
+if ($("file-input")) $("file-input").onchange = function(){
+  var f = this.files && this.files[0];
+  this.value = "";
+  fileUpload(f);
+};
+if ($("file-refresh")) $("file-refresh").onclick = function(){ fileLoad(true); };
+if ($("fp-download")) $("fp-download").onclick = function(){
+  if (FILE_PREV) fileDownload(FILE_PREV.rel_path || FILE_PREV.name, FILE_PREV.name);
+};
+if ($("fp-close")) $("fp-close").onclick = filePrevClose;
+if ($("filePrev")) $("filePrev").onclick = function(e){
+  if (e.target.id === "filePrev") filePrevClose();
+};
+(function(){
+  var box = $("file-list");
+  if (!box) return;
+  box.addEventListener("click", function (e) {
+    var open = null, dl = null, del = null;
+    var node = e.target;
+    while (node && node !== box){
+      if (node.getAttribute){
+        if (!open && node.getAttribute("data-fileopen")) open = node;
+        if (!dl && node.getAttribute("data-filedl")) dl = node;
+        if (!del && node.getAttribute("data-filedel")) del = node;
+      }
+      node = node.parentNode;
+    }
+    if (open){
+      var p0 = open.getAttribute("data-fileopen");
+      for (var i = 0; FILE_LIST && i < FILE_LIST.length; i++){
+        var f0 = FILE_LIST[i] || {};
+        if (String(f0.rel_path || f0.name) === p0){ filePreview(f0); return; }
+      }
+      return;
+    }
+    if (dl){
+      fileDownload(dl.getAttribute("data-filedl"), dl.getAttribute("data-filename"));
+      return;
+    }
+    if (del){
+      fileDelete(del.getAttribute("data-filedel"),
+                 del.getAttribute("data-filename") || "文件", del);
     }
   });
 })();

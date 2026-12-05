@@ -1,0 +1,23 @@
+{
+  "id": "file_save",
+  "name": "存文件到共享目录",
+  "version": "0.1.0",
+  "description": "发「存文件 notes.txt 今天要做的事」，把文本存进共享文件夹 files/Shared（控制台/其它框架都能取用）",
+  "author": "arkstar",
+  "license": "NonCommercial-1.0",
+  "enabled": true,
+  "requires": [],
+  "trigger": [
+    {
+      "type": "regex",
+      "name": "save_text",
+      "pattern": "^\\s*(?:存文件|保存文件|存成文件)\\s+(?P<name>[^\\s]{1,80})\\s+(?P<content>[\\s\\S]{1,4000})\\s*$",
+      "scopes": ["private", "group"]
+    }
+  ],
+  "permissions": {"roles": ["owner", "admin", "member"], "default_role": "member"},
+  "rate_limit": {"per_user": 10, "window": 60},
+  "action": {"type": "builtin", "name": "file_save"},
+  "reply": "📥 已存到共享文件夹：{{rel_path}}（{{bytes}} 字节）",
+  "on_error": "没存上（写法：「存文件 名字.txt 内容」，单文件 ≤50MB）"
+}

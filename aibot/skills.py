@@ -236,6 +236,37 @@ def _builtin_reminder_check(runtime, skill, ctx, action):
     return {"messages": messages}
 
 
+def _builtin_file_save(runtime, skill, ctx, action):
+    """把用户发来的文本存成文件到共享目录（files/Shared），见 shared_files.py。
+
+    触发示例：「存文件 notes.txt 今天要做的事」。dry_run（WebUI 调试）只校验不落盘。
+    """
+    try:
+        import shared_files as _shared
+    except Exception as e:
+        return {"error": "共享文件夹模块不可用: %s" % str(e)[:120]}
+    match = ctx.get("match") or {}
+    name = str(match.get("name") or "").strip()
+    content = str(match.get("content") or "")
+    if not name:
+        return {"error": "没给文件名（写法：存文件 名字.txt 内容）"}
+    if not content.strip():
+        return {"error": "内容为空"}
+    data = content.encode("utf-8")
+    if ctx.get("dry_run"):
+        safe = _shared.safe_name(name)
+        if not safe:
+            return {"error": "文件名不合法"}
+        return {"vars": {"name": safe, "rel_path": safe, "bytes": len(data)}}
+    out = _shared.save_upload(name, data)
+    if not isinstance(out, dict) or not out.get("ok"):
+        err = out.get("error") if isinstance(out, dict) else "保存失败"
+        return {"error": str(err or "保存失败")[:200]}
+    return {"vars": {"name": out.get("name") or "",
+                     "rel_path": out.get("rel_path") or "",
+                     "bytes": int(out.get("bytes") or 0)}}
+
+
 BUILTINS = {
     "time": {"fn": _builtin_time, "requires": (), "desc": "当前时间"},
     "echo": {"fn": _builtin_echo, "requires": (), "desc": "原样回显"},
@@ -244,6 +275,8 @@ BUILTINS = {
                      "desc": "创建提醒"},
     "reminder_check": {"fn": _builtin_reminder_check, "requires": ("storage",),
                        "desc": "检查到期提醒（timer 用）"},
+    "file_save": {"fn": _builtin_file_save, "requires": (),
+                  "desc": "把文本存成文件到共享目录 files/Shared"},
 }
 
 
