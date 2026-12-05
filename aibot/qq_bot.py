@@ -35,6 +35,18 @@ import websocket
 
 import agent
 
+try:
+    # 技能运行时（P0）：文件缺失/加载失败也不能让机器人起不来
+    import skills as _skills_lib
+except Exception:
+    _skills_lib = None
+
+try:
+    # 能力路由（能力桥，默认关）：技能没命中时问其它框架，还没命中再走模型
+    import capability as _caps_lib
+except Exception:
+    _caps_lib = None
+
 html_unescape = _html.unescape
 
 NAPCAT_WS = os.environ.get("PHONEAGENT_NAPCAT_WS") or "ws://127.0.0.1:3001"
@@ -381,6 +393,175 @@ def _uid_lock(uid):
 
 def log(msg):
     print("[%s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True)
+
+
+# ==================== 技能（Skill）运行时 ====================
+# 消息先过技能匹配；命中就本地执行并回复，不再调模型（省 token）。
+# 总开关：config.json -> {"skills": {"enabled": true}}（默认开，改完重启生效）
+_SKILL_LOCK = threading.Lock()
+_SKILL_RT = {"rt": None, "tried": False}
+
+
+def _skills_enabled():
+    try:
+        cfg = _BOT_CFG.get("skills")
+        if isinstance(cfg, dict) and cfg.get("enabled") is False:
+            return False
+    except Exception:
+        pass
+    return True
+
+
+def _skills_runtime():
+    """懒加载技能运行时；初始化失败只记日志，机器人照常跑。"""
+    if _skills_lib is None or not _skills_enabled():
+        return None
+    with _SKILL_LOCK:
+        if _SKILL_RT["tried"]:
+            return _SKILL_RT["rt"]
+        _SKILL_RT["tried"] = True
+        try:
+            rt = _skills_lib.SkillRuntime(logger=log)
+            _SKILL_RT["rt"] = rt
+            log("skills runtime ready: %d skills" % len(rt.list_skills()))
+        except Exception as e:
+            log("skills runtime init failed: %s" % e)
+            _SKILL_RT["rt"] = None
+        return _SKILL_RT["rt"]
+
+
+def _skill_dispatch(ws, mtype, uid, group_id, text):
+    """技能优先分发。返回 True 表示已处理（不再走模型）。"""
+    rt = _skills_runtime()
+    if rt is None or not text:
+        return False
+    try:
+        res = rt.handle_text(text, {
+            "uid": uid, "mtype": mtype, "group_id": group_id,
+            "role": "owner" if uid == OWNER_UID else "member",
+            "now": time.time(),
+        })
+    except Exception as e:
+        log("skill dispatch error: %s" % e)
+        return False
+    if not res:
+        return False
+    try:
+        log("skill hit: %s uid=%s%s" % (
+            res.get("skill_id"), uid,
+            " (rate-limited)" if res.get("rate_limited") else
+            (" error=%s" % res.get("error") if res.get("error") else "")))
+    except Exception:
+        pass
+    reply = (res.get("reply") or "").strip()
+    if reply:
+        try:
+            _reply(ws, mtype, uid, group_id, reply)
+        except Exception as e:
+            log("skill reply failed: %s" % e)
+    # 命中即视为已处理：限流提示/失败兜底也算，不再回模型
+    return True
+
+
+# ==================== 能力路由（能力桥）====================
+# 技能没命中时，按优先级把消息转给其它框架（AstrBot / NoneBot2 / Koishi / Yunzai）。
+# 总开关：config.json -> {"caps": {"enabled": true}}（默认关，改完重启生效）。
+# 只做文本进出，超时/失败由 capability 模块结构化兜底，这里失败就继续走模型。
+_CAPS_LOCK = threading.Lock()
+_CAPS_RT = {"rt": None, "tried": False}
+
+
+def _caps_enabled():
+    try:
+        cfg = _BOT_CFG.get("caps")
+        if isinstance(cfg, dict):
+            return bool(cfg.get("enabled"))
+    except Exception:
+        pass
+    return False
+
+
+def _caps_runtime():
+    """懒加载能力路由；初始化失败只记日志，机器人照常跑。"""
+    if _caps_lib is None or not _caps_enabled():
+        return None
+    with _CAPS_LOCK:
+        if _CAPS_RT["tried"]:
+            return _CAPS_RT["rt"]
+        _CAPS_RT["tried"] = True
+        try:
+            _CAPS_RT["rt"] = _caps_lib.get_runtime(logger=log)
+            log("caps router ready: %d capabilities"
+                % len(_CAPS_RT["rt"].list_caps()))
+        except Exception as e:
+            log("caps router init failed: %s" % e)
+            _CAPS_RT["rt"] = None
+        return _CAPS_RT["rt"]
+
+
+def _caps_dispatch(ws, mtype, uid, group_id, text, at_me, source="builtin"):
+    """能力路由分发（排在技能之后、模型之前）。返回 True 表示已回复。"""
+    rt = _caps_runtime()
+    if rt is None or not text:
+        return False
+    try:
+        res = rt.dispatch(text, user_id=uid, group_id=group_id or 0,
+                          is_group=(mtype == "group"), at_me=bool(at_me),
+                          source=source)
+    except Exception as e:
+        log("caps dispatch error: %s" % e)
+        return False
+    if not res or not res.get("ok"):
+        err = str((res or {}).get("error") or "")
+        if err and err != "没有能力命中":
+            log("caps miss: %s" % err[:160])
+        return False
+    reply = (res.get("reply") or "").strip()
+    if not reply:
+        return False
+    log("caps hit: %s via=%s uid=%s" % (res.get("handled_by") or "?",
+                                        res.get("via") or "?", uid))
+    try:
+        _reply(ws, mtype, uid, group_id, reply)
+    except Exception as e:
+        log("caps reply failed: %s" % e)
+    return True
+
+
+def _skill_timer_loop():
+    """每 20 秒看一次技能 timer（提醒到点），把消息发回原会话。
+
+    发送失败（QQ 掉线/协议端假死）不丢：留到下一轮重试，最多 3 次。
+    """
+    time.sleep(30)      # 先等协议端连上
+    retry = []
+    while True:
+        try:
+            rt = _skills_runtime()
+            if rt is not None:
+                pending = retry + rt.tick()
+                retry = []
+                for msg in pending:
+                    try:
+                        ok = _send_text(_WS, msg.get("mtype") or "private",
+                                        msg.get("uid"), msg.get("group_id"),
+                                        msg.get("text") or "")
+                    except Exception as e:
+                        ok = False
+                        log("skill timer send failed: %s" % e)
+                    if ok:
+                        continue
+                    failed = dict(msg)
+                    failed["_tries"] = int(msg.get("_tries") or 0) + 1
+                    if failed["_tries"] < 3:
+                        retry.append(failed)
+                    else:
+                        log("skill timer 放弃发送（3 次失败）: %s"
+                            % str(msg.get("text"))[:80])
+                retry = retry[-20:]
+        except Exception as e:
+            log("skill timer loop error: %s" % e)
+        time.sleep(20)
 
 
 # ---------- mode + audit ----------
@@ -1694,8 +1875,10 @@ def _on_message_inner(ws, message):
         log("watched %s -> judge says reply (%s)" % (uid, _why))
 
     log("P3 enqueue: uid=%s mtype=%s" % (uid, mtype))
+    # at_me 给能力桥用：私聊视为直接对话；群聊看有没有 @ 机器人
+    _at_me = bool(_mention) if mtype == "group" else True
     _Q.put({"uid": uid, "mtype": mtype, "raw": raw, "group_id": gid, "ws": ws,
-            "watched": _watched_flag})
+            "watched": _watched_flag, "at_me": _at_me})
     log("queued from %s %s (queue=%d)" % (uid, ("in group %s" % gid) if gid else "", _Q.qsize()))
 
 
@@ -1715,6 +1898,16 @@ def _process_one(item):
     raw = item["raw"]
     segs = _parse_cq(raw)
     text = re.sub(r"\[CQ:[^\]]+\]", "", raw).strip()
+
+    # ---- 技能优先：命中就执行并回复，不再走模型（省 token）----
+    # 群聊是否要 @ 已在 _on_message_inner 里按现有群规则挡过，这里不重复处理。
+    if text and _skill_dispatch(ws, mtype, uid, item.get("group_id"), text):
+        return
+
+    # ---- 能力路由（可选，默认关）：技能没命中时问其它框架，命中就直接回复 ----
+    if text and _caps_dispatch(ws, mtype, uid, item.get("group_id"), text,
+                               bool(item.get("at_me", True))):
+        return
 
     # 模型刚超时过：先降温，这段时间不调接口，免得排队+重试叠成"循环"
     if time.time() < _API_COOLDOWN[0]:
@@ -2702,6 +2895,8 @@ def main():
     threading.Thread(target=_health_loop, daemon=True).start()
     threading.Thread(target=_task_loop, daemon=True).start()
     log("task loop started (每 20 秒检查一次自动任务)")
+    threading.Thread(target=_skill_timer_loop, daemon=True).start()
+    log("skill timer loop started (每 20 秒检查技能定时器)")
     log("health loop started (night ping at %s)" % NIGHT_PING)
     # 每小时轮换 50 张图：抓图 → 轮换 → 同步到 App 私有图库
     # 校园网不稳，失败就等下一轮，不删旧图

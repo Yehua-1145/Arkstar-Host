@@ -295,6 +295,13 @@ def _do_restore(path=""):
 def _update_info():
     """本地版本 + 可选的远程版本（config.update_url 指向一个 {"version": "x.y.z"}）。"""
     local = VERSION
+    # APK 的 versionName 由 Java 写在 aibot/VERSION；控制台「关于」要显示它
+    app_ver = ""
+    try:
+        with open(os.path.join(APP_DIR, "VERSION"), "r", encoding="utf-8") as _vf:
+            app_ver = _vf.read().strip()
+    except Exception:
+        app_ver = ""
     remote = None
     url = ""
     try:
@@ -309,7 +316,7 @@ def _update_info():
                 remote = _json.loads(r.read().decode("utf-8", "replace")).get("version")
         except Exception:
             remote = None
-    return {"local": local, "remote": remote, "url": url,
+    return {"local": local, "app": app_ver, "remote": remote, "url": url,
             "has_update": bool(remote and remote != local)}
 
 
@@ -2574,6 +2581,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                "state": st,
                                "owner": cfg.get("owner_uid") or 0})
 
+        if path == "/api/skills":
+            # 技能列表（插件库页）：读 aibot/skills/*.skill.json + skills_data/_state.json
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                import skills as _sk
+                rt = _sk.SkillRuntime()
+                self._json({"ok": True, "skills": rt.list_skills()})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200], "skills": []})
+            return
+
+        if path == "/api/cap/registry":
+            # 能力注册表（能力桥协议第 3 节）：谁注册了什么能力、端点、是否 stale
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                import capability as _cap
+                rt = _cap.get_runtime()
+                self._json({"ok": True, "caps": rt.list_caps(),
+                            "frameworks": rt.registry_info()})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200], "caps": []})
+            return
+
         if path == "/api/backups":
             if not self._guard_dangerous():
                 return
@@ -3052,6 +3088,61 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._json(_feedback_send(txt))
             return
 
+        if path == "/api/skill/toggle":
+            if not self._guard_dangerous():
+                return
+            import json as _j
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = _j.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception as e:
+                self._json({"ok": False, "error": "解析失败: %s" % e})
+                return
+            sid = str(body.get("id") or "").strip()
+            enabled = bool(body.get("enabled", True))
+            if not sid:
+                self._json({"ok": False, "error": "缺少技能 id"})
+                return
+            try:
+                import skills as _sk
+                rt = _sk.SkillRuntime()
+                if not rt.set_enabled(sid, enabled):
+                    self._json({"ok": False, "error": "没有这个技能: %s" % sid})
+                    return
+                self._json({"ok": True})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
+        if path == "/api/skill/test":
+            if not self._guard_dangerous():
+                return
+            import json as _j
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = _j.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception as e:
+                self._json({"ok": False, "error": "解析失败: %s" % e})
+                return
+            sid = str(body.get("id") or "").strip()
+            text = str(body.get("text") or "").strip()
+            if not sid or not text:
+                self._json({"ok": False, "error": "缺少 id/text"})
+                return
+            try:
+                import skills as _sk
+                rt = _sk.SkillRuntime()
+                try:
+                    owner = int((_cfg_read().get("owner_uid") or 0))
+                except Exception:
+                    owner = 0
+                out = rt.test(sid, text, {"uid": owner, "mtype": "private",
+                                          "group_id": None, "role": "owner"})
+                self._json(out)
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200], "reply": ""})
+            return
+
         if path == "/api/persona":
             if not self._guard_dangerous():
                 return
@@ -3262,6 +3353,85 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             ok, msg, data = _console_action(str(body.get("action") or ""))
             self._json({"ok": ok, "msg": msg, "data": data})
+            return
+
+        # ==================== 能力桥（Capability Bridge，协议见 docs/capability-bridge.md）====================
+        if path == "/api/cap/register" and self.command == "POST":
+            # 框架启动时上报能力：{framework, caps:[capability...], endpoint}
+            if not self._guard_dangerous():
+                return
+            import json as _j
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = _j.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception as e:
+                self._json({"ok": False, "error": "解析失败: %s" % e})
+                return
+            if not isinstance(body, dict):
+                self._json({"ok": False, "error": "body 必须是 JSON 对象"})
+                return
+            try:
+                import capability as _cap
+                self._json(_cap.get_runtime().register(
+                    body.get("framework"), body.get("caps"),
+                    body.get("endpoint") or ""))
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
+        if path == "/api/cap/unregister" and self.command == "POST":
+            # 框架停止/重启时清空自己的能力：{framework}
+            if not self._guard_dangerous():
+                return
+            import json as _j
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = _j.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception as e:
+                self._json({"ok": False, "error": "解析失败: %s" % e})
+                return
+            if not isinstance(body, dict):
+                self._json({"ok": False, "error": "body 必须是 JSON 对象"})
+                return
+            try:
+                import capability as _cap
+                self._json(_cap.get_runtime().unregister(body.get("framework")))
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
+        if path == "/api/cap/dispatch" and self.command == "POST":
+            # 分发一条文本给能力桥：{text,user_id,group_id,is_group,at_me,prefer}
+            if not self._guard_dangerous():
+                return
+            import json as _j
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = _j.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception as e:
+                self._json({"ok": False, "error": "解析失败: %s" % e})
+                return
+            if not isinstance(body, dict):
+                self._json({"ok": False, "error": "body 必须是 JSON 对象"})
+                return
+            try:
+                _uid = int(body.get("user_id") or 0)
+            except Exception:
+                _uid = 0
+            try:
+                _gid = int(body.get("group_id") or 0)
+            except Exception:
+                _gid = 0
+            try:
+                import capability as _cap
+                self._json(_cap.get_runtime().dispatch(
+                    body.get("text") or "", user_id=_uid, group_id=_gid,
+                    is_group=bool(body.get("is_group")),
+                    at_me=bool(body.get("at_me")),
+                    prefer=body.get("prefer") or None,
+                    source=str(body.get("source") or "webui")))
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
             return
 
         n = int(self.headers.get("Content-Length", "0") or 0)

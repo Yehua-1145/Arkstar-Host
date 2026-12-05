@@ -1,0 +1,35 @@
+{
+  "id": "dice",
+  "name": "骰子 / 抽签",
+  "version": "0.1.0",
+  "description": "发「骰子」掷骰子，发「抽签」求今日签文（完全离线）",
+  "author": "arkstar",
+  "license": "NonCommercial-1.0",
+  "enabled": true,
+  "requires": [],
+  "trigger": [
+    {
+      "type": "keyword",
+      "name": "dice",
+      "keywords": ["骰子", "掷骰", "roll", "DICE"],
+      "scopes": ["private", "group"]
+    },
+    {
+      "type": "command",
+      "name": "dice_cmd",
+      "prefix": "/",
+      "command": "dice",
+      "scopes": ["private", "group"]
+    },
+    {
+      "type": "keyword",
+      "name": "fortune",
+      "keywords": ["抽签", "求签", "今日运势"],
+      "scopes": ["private", "group"]
+    }
+  ],
+  "permissions": {"roles": ["owner", "admin", "member"], "default_role": "member"},
+  "rate_limit": {"per_user": 15, "window": 60},
+  "action": {"type": "builtin", "name": "dice"},
+  "on_error": "骰子卡住了，再丢一次试试"
+}

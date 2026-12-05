@@ -1,0 +1,29 @@
+{
+  "id": "reminder",
+  "name": "定时提醒",
+  "version": "0.1.0",
+  "description": "发「提醒 5分钟 喝水」，到点由机器人发回提醒（离线可用，最长 7 天）",
+  "author": "arkstar",
+  "license": "NonCommercial-1.0",
+  "enabled": true,
+  "requires": ["storage"],
+  "trigger": [
+    {
+      "type": "regex",
+      "name": "set",
+      "pattern": "^\\s*提醒\\s*(?P<duration>\\d{1,6}\\s*(?:秒钟?|秒|分钟|小时|天|s|m|h|d))\\s*(?P<content>.{1,200})\\s*$",
+      "scopes": ["private", "group"]
+    },
+    {
+      "type": "timer",
+      "name": "check",
+      "interval": 20,
+      "action": {"type": "builtin", "name": "reminder_check"}
+    }
+  ],
+  "permissions": {"roles": ["owner", "admin", "member"], "default_role": "member"},
+  "rate_limit": {"per_user": 5, "window": 60},
+  "action": {"type": "builtin", "name": "reminder_set"},
+  "reply": "⏰ 记下了：{{at}} 提醒你「{{content}}」",
+  "on_error": "提醒没设上（时长写法如「5分钟」「1小时」，范围 5 秒~7 天）"
+}
