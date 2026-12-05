@@ -98,17 +98,184 @@ public class Extension {
     /** 写入适配脚本（幂等，每次执行前刷一遍）。 */
     public void writeScripts() {
         dir().mkdirs();
+        // perf 段来自 files/aibot/config.json；读不到/非法一律回退安全默认值
+        JSONObject perf = perfCfg();
         write("install.sh", QQ_INSTALL);
-        write("start.sh", QQ_START);
+        write("start.sh", applyPerf(QQ_START, perf));
         write("stop.sh", QQ_STOP);
         write("status.sh", QQ_STATUS);
         write("napcat-install.sh", NAPCAT_INSTALL);
-        write("napcat-start.sh", napcatStartScript());
-        write("napcat-run.sh", NAPCAT_RUN.replace("@@QQFLAGS@@", qqFlags()));
+        write("napcat-start.sh", applyPerf(NAPCAT_START, perf));
+        write("napcat-run.sh", applyPerf(NAPCAT_RUN, perf));
         write("offline-deps.sh", OFFLINE_DEPS);
         write("napcat-onebot-fix.sh", NAPCAT_ONEBOT_FIX);
         if (!manifest().exists()) {
             write("ext.json", QQ_MANIFEST);
+        }
+    }
+
+    // ---------- perf 配置（可选，缺省即旧的安全值） ----------
+    // files/aibot/config.json:
+    //   "perf": {
+    //     "nice": 5,                                  // 0~19，非法回退 5
+    //     "xvfb_screen": "720x1280x24",               // 只接受 WxHx24，非法回退 720x1280x24
+    //     "qq_flags": "--disable-gpu --disable-dev-shm-usage",  // 追加给 QQ，非法回退默认
+    //     "proot_no_seccomp": false                   // 实验项，默认关
+    //   }
+
+    /** 共享入口：读 files/aibot/config.json 的 perf 段；任何异常都返回空对象。 */
+    static JSONObject readPerf(android.content.Context ctx) {
+        try {
+            File f = new File(ctx.getFilesDir(), "aibot/config.json");
+            if (!f.exists() || f.length() <= 0) {
+                return new JSONObject();
+            }
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            byte[] b = new byte[(int) Math.min(f.length(), 65536)];
+            int n = in.read(b);
+            in.close();
+            if (n <= 0) {
+                return new JSONObject();
+            }
+            JSONObject cfg = new JSONObject(new String(b, 0, n, "UTF-8"));
+            JSONObject p = cfg.optJSONObject("perf");
+            return p == null ? new JSONObject() : p;
+        } catch (Throwable t) {
+            return new JSONObject();
+        }
+    }
+
+    private JSONObject perfCfg() {
+        return readPerf(ctx);
+    }
+
+    static int niceValue(JSONObject p) {
+        try {
+            int n = p.optInt("nice", 5);
+            return (n >= 0 && n <= 19) ? n : 5;
+        } catch (Throwable t) {
+            return 5;
+        }
+    }
+
+    private int perfNice(JSONObject p) {
+        return niceValue(p);
+    }
+
+    static String normalizeXvfb(String s) {
+        String def = "720x1280x24";
+        try {
+            if (s == null) {
+                return def;
+            }
+            s = s.trim();
+            if (!s.matches("\\d{3,4}x\\d{3,4}x24")) {
+                return def;
+            }
+            String[] wh = s.split("x");
+            int w = Integer.parseInt(wh[0]);
+            int h = Integer.parseInt(wh[1]);
+            if (w < 320 || w > 4096 || h < 240 || h > 4096) {
+                return def;
+            }
+            return s;
+        } catch (Throwable t) {
+            return def;
+        }
+    }
+
+    /** 给 XvfbKeeper 等宿主侧调用：与 napcat-run 用同一份分辨率配置。 */
+    static String perfXvfbScreen(android.content.Context ctx) {
+        return normalizeXvfb(readPerf(ctx).optString("xvfb_screen", "720x1280x24"));
+    }
+
+    /** 给 XvfbKeeper 等宿主侧调用：与 napcat-run 用同一份 nice 配置。 */
+    static String perfNicePrefix(android.content.Context ctx) {
+        return "nice -n " + niceValue(readPerf(ctx));
+    }
+
+    /** WebView 层类型：none（默认，避免整层离屏合成）| hardware | software。 */
+    static int perfWebviewLayer(android.content.Context ctx) {
+        String s;
+        try {
+            s = readPerf(ctx).optString("webview_layer", "none").trim().toLowerCase();
+        } catch (Throwable t) {
+            s = "none";
+        }
+        if ("hardware".equals(s)) {
+            return android.view.View.LAYER_TYPE_HARDWARE;
+        }
+        if ("software".equals(s)) {
+            return android.view.View.LAYER_TYPE_SOFTWARE;
+        }
+        return android.view.View.LAYER_TYPE_NONE;
+    }
+
+    /** 实验开关：perf.proot_no_seccomp，默认 false；只在 Container.prootEnv 里用。 */
+    static boolean perfProotNoSeccomp(android.content.Context ctx) {
+        try {
+            return readPerf(ctx).optBoolean("proot_no_seccomp", false);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private String perfXvfb(JSONObject p) {
+        return normalizeXvfb(p.optString("xvfb_screen", "720x1280x24"));
+    }
+
+    private String perfQqFlags(JSONObject p) {
+        String def = "--disable-gpu --disable-dev-shm-usage";
+        try {
+            String s = p.optString("qq_flags", def).trim();
+            if (s.length() == 0 || !s.matches("[A-Za-z0-9_\\-.,:=/ ]+")) {
+                return def;
+            }
+            return s;
+        } catch (Throwable t) {
+            return def;
+        }
+    }
+
+    /** 把安全默认值和 perf 覆盖合并，去重；重复参数不会影响 QQ。 */
+    private String qqFlagsWithPerf(JSONObject p) {
+        java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<String>();
+        addFlags(set, qqFlags());
+        addFlags(set, perfQqFlags(p));
+        StringBuilder sb = new StringBuilder();
+        for (String s : set) {
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append(s);
+        }
+        return sb.toString();
+    }
+
+    private void addFlags(java.util.LinkedHashSet<String> set, String s) {
+        if (s == null) {
+            return;
+        }
+        for (String t : s.trim().split("\\s+")) {
+            if (t.length() > 0) {
+                set.add(t);
+            }
+        }
+    }
+
+    /** 注入 nice / Xvfb / QQ flags；nice 不存在时脚本自动退化为不调整优先级。 */
+    private String applyPerf(String script, JSONObject p) {
+        int nice = perfNice(p);
+        String niceDef = "NICE='nice -n " + nice + "'\n"
+                + "command -v nice >/dev/null 2>&1 || NICE=''\n";
+        try {
+            return script.replace("@@NICE_DEF@@", niceDef)
+                    .replace("@@XVFB@@", perfXvfb(p))
+                    .replace("@@QQFLAGS@@", qqFlagsWithPerf(p));
+        } catch (Throwable t) {
+            return script.replace("@@NICE_DEF@@", "NICE=''\n")
+                    .replace("@@XVFB@@", "720x1280x24")
+                    .replace("@@QQFLAGS@@", qqFlags());
         }
     }
 
@@ -123,10 +290,6 @@ public class Extension {
                     + "--in-process-gpu --disable-features=Vulkan";
         }
         return "";
-    }
-
-    private String napcatStartScript() {
-        return NAPCAT_START.replace("@@QQFLAGS@@", qqFlags());
     }
 
     private void write(String name, String body) {
@@ -194,13 +357,14 @@ public class Extension {
             + "ls -d /opt/QQ 2>/dev/null && echo QQ_DIR_OK || echo QQ_DIR_MISSING\n";
 
     static final String QQ_START = "set -e\n"
+            + "@@NICE_DEF@@"
             + "export DISPLAY=:99\n"
-            + "pgrep Xvfb >/dev/null || (nohup Xvfb :99 -screen 0 1080x1920x24 "
+            + "pgrep Xvfb >/dev/null || (nohup $NICE Xvfb :99 -screen 0 @@XVFB@@ "
             + ">/tmp/xvfb.log 2>&1 & sleep 3)\n"
             + "QBBIN=$(ls /opt/QQ/qq 2>/dev/null || ls /opt/QQ/bin/qq 2>/dev/null || echo '')\n"
             + "if [ -z \"$QBBIN\" ]; then echo 'QQ_NOT_FOUND 先装 QQ'; exit 2; fi\n"
             + "echo \"QQ: $QBBIN\"\n"
-            + "nohup \"$QBBIN\" --no-sandbox >/tmp/qq.log 2>&1 &\n"
+            + "nohup $NICE \"$QBBIN\" --no-sandbox >/tmp/qq.log 2>&1 &\n"
             + "sleep 10\n"
             + "echo '== qq 日志 =='\n"
             + "tail -8 /tmp/qq.log 2>/dev/null || true\n";
@@ -292,6 +456,7 @@ public class Extension {
     /** 常驻版：Xvfb + QQ 独占一个 proot 实例，QQ 不退出实例就不退出。
      *  Android 11 上 proot 退出会带走子进程，所以必须前台跑。 */
     static final String NAPCAT_RUN = "set +e\n"
+            + "@@NICE_DEF@@"
             + "export DISPLAY=:99\n"
             + "QAPP=/opt/QQ/resources/app\n"
             + "test -d $QAPP/napcat || { echo 'NAP_NOT_INSTALLED'; exit 1; }\n"
@@ -313,7 +478,7 @@ public class Extension {
             + "if (netstat -tln 2>/dev/null || ss -tln 2>/dev/null) | grep -q ':6099'; then\n"
             + "  echo '6099 仍被占用，可能还有残留进程' | tee -a $LOG\n"
             + "fi\n"
-            + "pgrep Xvfb >/dev/null || (nohup Xvfb :99 -screen 0 1080x1920x24 >/dev/null 2>&1 &)\n"
+            + "pgrep Xvfb >/dev/null || (nohup $NICE Xvfb :99 -screen 0 @@XVFB@@ >/dev/null 2>&1 &)\n"
             + "sleep 4\n"
             + "cd /opt/QQ\n"
             + "LOG=/tmp/napcat-run.log\n"
@@ -351,20 +516,21 @@ public class Extension {
             + "mkdir -p $XDG_CONFIG_HOME $XDG_DATA_HOME $XDG_CACHE_HOME $XDG_RUNTIME_DIR\n"
             + "chmod 700 $XDG_RUNTIME_DIR 2>/dev/null\n"
             + "if command -v dbus-run-session >/dev/null 2>&1; then\n"
-            + "  DISPLAY=:99 dbus-run-session -- ./qq --no-sandbox @@QQFLAGS@@ "
+            + "  DISPLAY=:99 $NICE dbus-run-session -- ./qq --no-sandbox @@QQFLAGS@@ "
             + "--disable-features=Vulkan >> $LOG 2>&1\n"
             + "else\n"
-            + "  DISPLAY=:99 ./qq --no-sandbox @@QQFLAGS@@ "
+            + "  DISPLAY=:99 $NICE ./qq --no-sandbox @@QQFLAGS@@ "
             + "--disable-features=Vulkan >> $LOG 2>&1\n"
             + "fi\n"
             + "echo '== QQ 已退出 ==' >> $LOG\n";
 
     static final String NAPCAT_START = "set -e\n"
+            + "@@NICE_DEF@@"
             + "export DISPLAY=:99\n"
             + "QAPP=/opt/QQ/resources/app\n"
             + "test -d $QAPP/napcat || { echo 'NAPCAT_NOT_INSTALLED 先点安装 NapCat'; exit 1; }\n"
             + "grep -q loadNapCat $QAPP/package.json || echo 'WARN 入口可能没改'\n"
-            + "pgrep Xvfb >/dev/null || (nohup Xvfb :99 -screen 0 1080x1920x24 >/tmp/xvfb.log 2>&1 & sleep 3)\n"
+            + "pgrep Xvfb >/dev/null || (nohup $NICE Xvfb :99 -screen 0 @@XVFB@@ >/tmp/xvfb.log 2>&1 & sleep 3)\n"
             + "if pgrep -f '/opt/QQ/qq' >/dev/null; then\n"
             + "  if (netstat -tln 2>/dev/null || ss -tln 2>/dev/null) | grep -q ':6099'; then\n"
             + "    echo 'QQ 已在跑（6099 正常）'; exit 0\n"
@@ -388,7 +554,7 @@ public class Extension {
             + "else\n"
             + "  echo \"[启动] 没有历史账号，用二维码登录\"\n"
             + "fi\n"
-            + "nohup ./qq --no-sandbox @@QQFLAGS@@ > /tmp/napcat.log 2>&1 &\n"
+            + "nohup $NICE ./qq --no-sandbox @@QQFLAGS@@ > /tmp/napcat.log 2>&1 &\n"
             + "echo '== 等登录结果（最多 60 秒）=='\n"
             + "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do\n"
             + "  sleep 5\n"

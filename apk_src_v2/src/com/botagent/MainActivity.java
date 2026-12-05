@@ -79,7 +79,7 @@ public class MainActivity extends Activity {
         }
 
         web.setBackgroundColor(0xFF0D1117);
-        web.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null);
+        web.setLayerType(Extension.perfWebviewLayer(this), null);
         web.setOverScrollMode(android.view.View.OVER_SCROLL_NEVER);
         web.setWebViewClient(new PageClient(this));
         web.addJavascriptInterface(new Bridge(this), "Android");
