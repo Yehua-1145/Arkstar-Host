@@ -4031,13 +4031,31 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 _gid = 0
             try:
                 import capability as _cap
-                self._json(_cap.get_runtime().dispatch(
+                _rt = _cap.get_runtime()
+                _res = _rt.dispatch(
                     body.get("text") or "", user_id=_uid, group_id=_gid,
                     is_group=bool(body.get("is_group")),
                     at_me=bool(body.get("at_me")),
                     prefer=body.get("prefer") or None,
                     source=str(body.get("source") or "webui"),
-                    **_ctx_from_body(body)))
+                    **_ctx_from_body(body))
+                if body.get("debug") and not _res.get("ok"):
+                    try:
+                        _res["debug"] = _rt.debug_info()
+                    except Exception as _e:
+                        _res["debug"] = {"error": str(_e)[:200]}
+                    try:
+                        import os as _os
+                        _f = getattr(_cap, "__file__", "")
+                        _res["debug"]["capability_module"] = {
+                            "file": _f,
+                            "size": _os.path.getsize(_f) if _f and _os.path.exists(_f) else 0,
+                            "mtime": _os.path.getmtime(_f) if _f and _os.path.exists(_f) else 0,
+                            "has_debug_info": hasattr(_rt, "debug_info"),
+                        }
+                    except Exception as _e2:
+                        _res["debug"]["capability_module"] = {"error": str(_e2)[:200]}
+                self._json(_res)
             except Exception as e:
                 self._json({"ok": False, "error": str(e)[:200]})
             return

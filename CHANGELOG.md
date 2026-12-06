@@ -1,5 +1,17 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.203（2026-12-06）
+
+- 四框架能力桥补齐：NoneBot2（6196）/ Yunzai（6195）新增 /health + /cap/dispatch + 注册循环；
+  虚拟 Bot / 合成事件驱动命令管线，capability 模式不连 OneBot
+- 关键修复：宿主 _call_cap 未发送 X-Token → 框架桥返回 403 → 所有能力调用"没有能力命中"
+  （补 _host_token/_cap_headers，token 与启动框架时注入的同源）
+- 验证：broker "ping" → nonebot2:dispatch 回复 pong；
+  broker "#状态" → yunzai:dispatch 回复真实状态；3001 连接 0（仅能力模式）
+- 诊断：/api/cap/dispatch 失败时返回 debug（names/checks/skipped/module 信息）
+- 磁盘：构建脚本增加自动清理旧产物（防 D 盘爆满）
+
+
 ## 2.2.197（2026-12-06）
 
 - 框架「接管 / 仅能力」双模式：

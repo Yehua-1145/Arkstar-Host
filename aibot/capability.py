@@ -779,6 +779,40 @@ class CapabilityRuntime(object):
                 pass
             return []
 
+    def debug_info(self):
+        """诊断：当前进程看到的注册表快照（给 /api/cap/dispatch?debug 用）。"""
+        try:
+            self._sync()
+        except Exception:
+            pass
+        with self._lock:
+            fws = {}
+            checks = []
+            for fw, rec in self._frameworks.items():
+                caps_detail = []
+                for c in (rec.get("caps") or []):
+                    ok, why = self._cap_ready(rec, c, False)
+                    checks.append("%s:%s ok=%s why=%s" % (fw, c.get("id"), ok, why))
+                    caps_detail.append({
+                        "id": c.get("id"), "accepts": c.get("accepts"),
+                        "returns": c.get("returns"), "needs": c.get("needs"),
+                        "enabled": c.get("enabled"), "ready": ok, "why": why,
+                    })
+                fws[fw] = {
+                    "stale": bool(rec.get("stale")),
+                    "endpoint": rec.get("endpoint") or "",
+                    "caps": caps_detail,
+                    "last_seen": rec.get("last_seen"),
+                }
+            return {
+                "names": list(self._frameworks.keys()),
+                "frameworks": fws,
+                "checks": checks,
+                "last_sync": getattr(self, "_last_sync", None),
+                "mtime": getattr(self, "_mtime", None),
+                "registry_path": getattr(self, "registry_path", ""),
+            }
+
     def registry_info(self):
         """补充信息（给 WebUI 看框架在线情况）：谁注册的、端点、是否 stale。"""
         try:
@@ -863,6 +897,33 @@ class CapabilityRuntime(object):
             return ep.rstrip("/") + "/cap/dispatch"
         return ep
 
+    def _host_token(self):
+        """宿主 WebUI token：与启动框架时注入 ARKSTAR_CAP_TOKEN 用同一个来源。"""
+        try:
+            tok = (os.environ.get("ARKSTAR_CAP_TOKEN") or "").strip()
+            if tok:
+                return tok
+        except Exception:
+            pass
+        try:
+            p = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             "webui_token.txt")
+            with open(p, "r", encoding="utf-8", errors="ignore") as f:
+                return f.read().strip()
+        except Exception:
+            return ""
+
+    def _cap_headers(self, cap):
+        hs = {
+            "Content-Type": "application/json; charset=utf-8",
+            "X-Arkstar-Capability": str(cap.get("id") or ""),
+        }
+        tok = self._host_token()
+        if tok:
+            hs["X-Token"] = tok
+            hs["Authorization"] = "Bearer " + tok
+        return hs
+
     def _call_cap(self, fw_rec, cap, payload):
         """问一个框架的能力。返回 (reply, error, elapsed_ms)，不抛异常。"""
         fw = fw_rec.get("framework") or "?"
@@ -872,10 +933,7 @@ class CapabilityRuntime(object):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(
             url, data=body, method="POST",
-            headers={
-                "Content-Type": "application/json; charset=utf-8",
-                "X-Arkstar-Capability": str(cap.get("id") or ""),
-            })
+            headers=self._cap_headers(cap))
         t0 = time.monotonic()
         try:
             with urllib.request.urlopen(req, timeout=self._timeout()) as resp:
@@ -1023,7 +1081,10 @@ class CapabilityRuntime(object):
                 self._log("dispatch miss src=%s uid=%s prefer=%s skipped=%s ctx=%s"
                           % (str(source)[:40], uid, prefer_id,
                              ",".join(skipped)[:200], ctx_brief))
-                return {"ok": False, "error": "没有能力命中"}
+                return {"ok": False, "error": "没有能力命中",
+                        "debug": {"kind": "no-prefer-candidates",
+                                  "names": list(snapshot.keys()),
+                                  "skipped": skipped[:20]}}
             preferred = []
             for fw_rec, cap in candidates:
                 ok, why = self._cap_ready(fw_rec, cap, at_me)
@@ -1048,7 +1109,10 @@ class CapabilityRuntime(object):
             self._log("dispatch miss src=%s uid=%s candidates=0 skipped=%s ctx=%s"
                       % (str(source)[:40], uid, ",".join(skipped)[:300],
                          ctx_brief))
-            return {"ok": False, "error": "没有能力命中"}
+            return {"ok": False, "error": "没有能力命中",
+                    "debug": {"kind": "no-candidates",
+                              "names": list(snapshot.keys()),
+                              "skipped": skipped[:20]}}
 
         text_brief = content[:60].replace("\n", " ")
         for fw_rec, cap in candidates:

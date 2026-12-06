@@ -137,3 +137,14 @@ AstrBot 仅能力：
   broker /help → astrbot:dispatch 返回真实命令列表（2080ms）✅
 结论：AstrBot/Koishi 支持「接管/仅能力」，NoneBot2/Yunzai 无能力桥（后续包内工作）
 ```
+
+### V-2026-12-06-017 四框架能力桥 + token 修复（2.2.203）
+```
+NoneBot2 桥（6196）：/health ok；直连 dispatch ping -> {"ok":true,"reply":"pong"}
+Yunzai 桥（6195）：/health ok；直连 dispatch #状态 -> 真实 Yunzai 状态
+仅能力模式：两者启动不等待协议端，3001 连接数 = 0
+宿主 broker：
+  "ping"  -> host_caps -> nonebot2:dispatch -> pong ✅
+  "#状态" -> host_caps -> yunzai:dispatch -> 真实状态 ✅
+根因修复：宿主 _call_cap 未带 X-Token（403）-> 已补，能力调用全线恢复
+```
