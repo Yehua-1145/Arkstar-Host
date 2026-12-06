@@ -51,19 +51,19 @@
 - 空状态：居中、12px 次色文字、24px 内边距，不使用插画
 
 ## 8. Motion（运动系统）
-- 时长：fast 150ms / base 220ms / slow 300ms
+- 时长：fast 200ms / base 320ms / slow 380ms / modal 300ms
 - 缓动变量：
   - `--ease-standard: cubic-bezier(.2,0,0,1)` 常规进出
   - `--ease-enter: cubic-bezier(.22,1,.36,1)` 进场，快出慢停
   - `--ease-exit: cubic-bezier(.4,0,1,1)` 退场
   - `--ease-spring: cubic-bezier(.34,1.56,.64,1)` 轻微回弹
 - 只允许动 `transform` / `opacity`；禁止 `height` / `width` / `top` / `left` / `box-shadow` / `filter`
-- 页面切换：新页 `opacity 0→1 + translateY(8px→0)`，base 220ms enter；旧页直接隐藏
-- 胶囊选中：背景 `scaleX` + spring 220ms；文字颜色 150ms
-- 按钮按压：`scale(.97)`，120ms；卡片进入按 20ms stagger，最多前 8 张
-- 列表新行只做 opacity 150ms；弹窗/Toast `scale(.96→1)+opacity` 220ms
-- 动画元素临时 `will-change:transform,opacity`，结束后移除；`#main` 禁止过渡
-- `prefers-reduced-motion: reduce` 下全部动画/过渡时长为 0
+- **方向性切换（轻量版）**：目标 tab/分组索引更大 → 新页从右侧 `translateX(+8px)→0` 进入；更小 → 从左侧 `-8px→0` 进入；同时 opacity 0.75→1，旧页立即 display:none
+- 先显示新页并设起始位移，强制一帧后再加 `motion-slide` 过渡类；结束后立即移除行内 transform/opacity
+- 页面/分组 slide 240ms enter；按钮按压 `scale(.97)` 150ms；卡片按 30ms stagger，最多前 4 张
+- 胶囊选中：背景 `scaleX` + spring 320ms；文字颜色 200ms
+- 列表新行只做 opacity 200ms；弹窗/Toast `scale(.96→1)+opacity` 300ms
+- `#main` 禁止 transition；`prefers-reduced-motion: reduce` 下全部动画/过渡时长为 0
 
 ## 9. 性能约束
 - 列表项：`contain: content`

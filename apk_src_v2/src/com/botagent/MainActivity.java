@@ -1338,6 +1338,22 @@ class Bridge {
     }
 
     @JavascriptInterface
+    public String frameworkModeGet() {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("modes", Frameworks.frameworkModes(act));
+            return o.toString();
+        } catch (Throwable t) {
+            return "{\"modes\":{},\"error\":\"" + t + "\"}";
+        }
+    }
+
+    @JavascriptInterface
+    public String frameworkModeSet(String id, String mode) {
+        return Frameworks.frameworkModeSet(act, id, mode).toString();
+    }
+
+    @JavascriptInterface
     public void openNativeUi() {
         act.runOnUiThread(new NativeUiOpener(act));
     }

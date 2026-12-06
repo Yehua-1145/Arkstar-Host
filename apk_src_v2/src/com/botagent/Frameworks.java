@@ -418,10 +418,329 @@ public final class Frameworks {
         }
     }
 
-    /** 当前正在安装的框架 id；空闲返回空串（给 ProtocolRestarter / 启动前守卫用）。 */
+    /** capability 模式关闭 AstrBot 的 aiocqhttp 平台；takeover 模式重新打开。 */
+    static JSONObject setAstrBotPlatformEnabled(Context ctx, boolean enable,
+                                                MainActivity ui, boolean force) {
+        JSONObject res = new JSONObject();
+        try {
+            res.put("ok", false);
+            res.put("enable", enable);
+            res.put("reason", "");
+            if (!force) {
+                JSONObject st = readState(ctx, "astrbot");
+                if ("running".equals(normalizeStatus(st))
+                        && livePid(ctx, "astrbot", st) > 0) {
+                    res.put("reason", "running");
+                    logPlatform(ui, enable, res);
+                    return res;
+                }
+            }
+            File f = new File(dataDir(ctx, "astrbot"), "cmd_config.json");
+            f.getParentFile().mkdirs();
+            JSONObject cfg = f.isFile() ? readJson(f) : new JSONObject();
+            if (cfg == null) {
+                res.put("reason", "cmd_config.json 不是合法 JSON");
+                logPlatform(ui, enable, res);
+                return res;
+            }
+            Object raw = cfg.opt("platform");
+            boolean found = false;
+            boolean changed = false;
+            if (raw instanceof JSONArray) {
+                JSONArray arr = (JSONArray) raw;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject p = arr.optJSONObject(i);
+                    if (p == null || !isAiocqhttpPlatform(p, "")) {
+                        continue;
+                    }
+                    found = true;
+                    if (p.optBoolean("enable", false) != enable) {
+                        p.put("enable", enable);
+                        changed = true;
+                    }
+                }
+                if (!found && enable) {
+                    arr.put(minimalAstrBotPlatform(enable));
+                    changed = true;
+                    found = true;
+                }
+            } else if (raw instanceof JSONObject) {
+                JSONObject po = (JSONObject) raw;
+                if (looksLikePlatform(po)) {
+                    if (isAiocqhttpPlatform(po, "")) {
+                        found = true;
+                        if (po.optBoolean("enable", false) != enable) {
+                            po.put("enable", enable);
+                            changed = true;
+                        }
+                    }
+                } else {
+                    Iterator<String> it = po.keys();
+                    while (it.hasNext()) {
+                        String key = it.next();
+                        Object v = po.opt(key);
+                        if (!(v instanceof JSONObject)) {
+                            continue;
+                        }
+                        JSONObject p = (JSONObject) v;
+                        if (!isAiocqhttpPlatform(p, key)) {
+                            continue;
+                        }
+                        found = true;
+                        if (p.optBoolean("enable", false) != enable) {
+                            p.put("enable", enable);
+                            changed = true;
+                        }
+                    }
+                    if (!found && enable) {
+                        po.put("aiocqhttp", minimalAstrBotPlatform(enable));
+                        changed = true;
+                        found = true;
+                    }
+                }
+            } else {
+                // 文件不存在/platform 缺失：capability 也建最小配置，避免默认 enable=true
+                JSONArray arr = new JSONArray();
+                arr.put(minimalAstrBotPlatform(enable));
+                cfg.put("platform", arr);
+                changed = true;
+                found = true;
+            }
+
+            res.put("ok", true);
+            res.put("changed", changed);
+            res.put("found", found);
+            if (!changed) {
+                res.put("reason", "already=" + enable);
+                logPlatform(ui, enable, res);
+                return res;
+            }
+            if (f.isFile()) {
+                File bak = new File(f.getParentFile(), f.getName() + ".bak");
+                java.nio.file.Files.copy(f.toPath(), bak.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            writeText(f, cfg.toString(2));
+            res.put("reason", "written");
+            logPlatform(ui, enable, res);
+            return res;
+        } catch (Throwable t) {
+            try {
+                res.put("ok", false);
+                res.put("reason", "异常：" + t);
+                logPlatform(ui, enable, res);
+            } catch (Throwable ignored) {
+            }
+            return res;
+        }
+    }
+
+    static boolean setAstrBotPlatformEnabled(Context ctx, boolean enable) {
+        return setAstrBotPlatformEnabled(ctx, enable, null, false)
+                .optBoolean("ok", false);
+    }
+
+    private static boolean looksLikePlatform(JSONObject p) {
+        return p.has("enable") || p.has("type") || p.has("id")
+                || p.has("ws_reverse_port") || p.has("platform_adapter_type");
+    }
+
+    private static boolean isAiocqhttpPlatform(JSONObject p, String key) {
+        String id = p.optString("id", "").trim().toLowerCase();
+        String type = p.optString("type", "").trim().toLowerCase();
+        String k = key == null ? "" : key.trim().toLowerCase();
+        return "aiocqhttp".equals(id) || "onebot11".equals(id)
+                || "aiocqhttp_platform".equals(id)
+                || type.contains("aiocqhttp") || k.contains("aiocqhttp");
+    }
+
+    private static JSONObject minimalAstrBotPlatform(boolean enable) throws Exception {
+        JSONObject p = new JSONObject();
+        p.put("id", "aiocqhttp");
+        p.put("type", "aiocqhttp");
+        p.put("enable", enable);
+        p.put("ws_reverse_host", "0.0.0.0");
+        p.put("ws_reverse_port", 6199);
+        p.put("ws_reverse_token", "");
+        return p;
+    }
+
+    private static void logPlatform(MainActivity ui, boolean enable, JSONObject r) {
+        String msg = "FW astrbot platform aiocqhttp enable=" + enable
+                + " ok=" + r.optBoolean("ok", false)
+                + " reason=" + r.optString("reason", "");
+        android.util.Log.i("botagent", msg);
+        if (ui != null) {
+            try {
+                ui.uiLog(msg);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    static boolean isAstrBotPlatformEnabled(Context ctx) {
+        try {
+            File f = new File(dataDir(ctx, "astrbot"), "cmd_config.json");
+            JSONObject cfg = f.isFile() ? readJson(f) : null;
+            if (cfg == null) {
+                return false;
+            }
+            Object raw = cfg.opt("platform");
+            if (raw instanceof JSONArray) {
+                JSONArray arr = (JSONArray) raw;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject p = arr.optJSONObject(i);
+                    if (p != null && isAiocqhttpPlatform(p, "")
+                            && p.optBoolean("enable", false)) {
+                        return true;
+                    }
+                }
+            } else if (raw instanceof JSONObject) {
+                JSONObject po = (JSONObject) raw;
+                if (looksLikePlatform(po) && isAiocqhttpPlatform(po, "")
+                        && po.optBoolean("enable", false)) {
+                    return true;
+                }
+                Iterator<String> it = po.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    Object v = po.opt(k);
+                    if (v instanceof JSONObject
+                            && isAiocqhttpPlatform((JSONObject) v, k)
+                            && ((JSONObject) v).optBoolean("enable", false)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     public static String installingId() {
         String s = INSTALLING.get();
         return s == null ? "" : s;
+    }
+
+    /** 启动前统一注入宿主 host/token（capability/takeover 都执行）。 */
+    static void ensureFrameworkHostConfig(Context ctx, String id, MainActivity ui) {
+        try {
+            if ("koishi".equals(id)) {
+                JSONObject ai = ensureKoishiAiPlugin(ctx);
+                logBridgeConfig(ui, id, ai, "koishi");
+            } else if ("nonebot2".equals(id)) {
+                JSONObject ai = ensureNoneBotAiConfig(ctx);
+                logBridgeConfig(ui, id, ai, "nonebot2");
+            } else if ("yunzai".equals(id)) {
+                JSONObject ai = ensureYunzaiAiConfig(ctx);
+                logBridgeConfig(ui, id, ai, "yunzai");
+            }
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "FW[" + id + "] 宿主配置注入异常 " + t);
+        }
+    }
+
+    private static void logBridgeConfig(MainActivity ui, String id, JSONObject r, String tag) {
+        try {
+            String msg = "FW[bridge] " + tag + " config host="
+                    + "http://127.0.0.1:" + RuntimeManager.port
+                    + " token_set=" + r.optBoolean("token_set", false)
+                    + " token_len=" + r.optInt("token_len", 0)
+                    + " ok=" + r.optBoolean("ok", false);
+            if (!r.optBoolean("ok", false)) {
+                msg += " error=" + clip(r.optString("error", ""), 200);
+            }
+            android.util.Log.i("botagent", msg);
+            if (ui != null) {
+                ui.uiLog(msg);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static final String MODE_TAKEOVER = "takeover";
+    static final String MODE_CAPABILITY = "capability";
+
+    static File frameworkModesFile(Context ctx) {
+        return new File(new File(ctx.getFilesDir(), "aibot"), "framework_modes.json");
+    }
+
+    /** 读取所有框架模式；文件缺失/损坏默认 takeover。 */
+    public static JSONObject frameworkModes(Context ctx) {
+        JSONObject modes = new JSONObject();
+        try {
+            File f = frameworkModesFile(ctx);
+            JSONObject all = f.isFile() ? readJson(f) : null;
+            if (all != null) {
+                Iterator<String> it = all.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    String v = all.optString(k, "");
+                    if (safeId(k) && (MODE_TAKEOVER.equals(v) || MODE_CAPABILITY.equals(v))) {
+                        modes.put(k, v);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return modes;
+    }
+
+    public static String frameworkMode(Context ctx, String id) {
+        try {
+            return frameworkModes(ctx).optString(id, MODE_TAKEOVER);
+        } catch (Throwable t) {
+            return MODE_TAKEOVER;
+        }
+    }
+
+    /** 设置单框架模式；运行中只写配置并返回需重启提示。 */
+    public static JSONObject frameworkModeSet(Context ctx, String id, String mode) {
+        JSONObject res = new JSONObject();
+        try {
+            res.put("ok", false);
+            res.put("changed", false);
+            res.put("error", "");
+            if (!safeId(id)) {
+                res.put("error", "无效的框架 id");
+                return res;
+            }
+            if (!MODE_TAKEOVER.equals(mode) && !MODE_CAPABILITY.equals(mode)) {
+                res.put("error", "mode 只能是 takeover 或 capability");
+                return res;
+            }
+            File f = frameworkModesFile(ctx);
+            f.getParentFile().mkdirs();
+            JSONObject all = f.isFile() ? readJson(f) : new JSONObject();
+            if (all == null) {
+                all = new JSONObject();
+            }
+            String old = all.optString(id, MODE_TAKEOVER);
+            all.put(id, mode);
+            if (!mode.equals(old) || !f.isFile()) {
+                File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
+                writeText(tmp, all.toString(2));
+                if (!tmp.renameTo(f)) {
+                    writeText(f, all.toString(2));
+                    tmp.delete();
+                }
+                res.put("changed", true);
+            }
+            JSONObject st = readState(ctx, id);
+            if ("running".equals(normalizeStatus(st)) && livePid(ctx, id, st) > 0) {
+                res.put("needRestart", true);
+                res.put("message", "已保存，需重启框架生效");
+            }
+            res.put("ok", true);
+            return res;
+        } catch (Throwable t) {
+            try {
+                res.put("ok", false);
+                res.put("error", "保存模式失败：" + t);
+            } catch (Throwable ignored) {
+            }
+            return res;
+        }
     }
 
     /** 是否有框架正在 start 过程中（预装用来让路）。 */
@@ -2061,6 +2380,13 @@ public final class Frameworks {
             }
 
             boolean changed = !f.isFile();
+            // AstrBot 4.26 可能把 platform 存成对象；不要用数组覆盖
+            if (cfg.opt("platform") instanceof JSONObject) {
+                res.put("ok", true);
+                res.put("changed", false);
+                res.put("error", "");
+                return res;
+            }
             JSONArray platform = cfg.optJSONArray("platform");
             if (platform == null) {
                 platform = new JSONArray();
@@ -2557,8 +2883,12 @@ public final class Frameworks {
             if ("running".equals(cur) && oldPid > 0 && alive(oldPid)) {
                 return "已在运行（端口 " + st.optInt("port", 0) + "）";
             }
-            // 协议端未就绪（3001/6099/进程任一不满足）：排队，不直接失败
-            if (!ProtocolHeal.ready(ctx)) {
+            // 协议端未就绪（3001/6099/进程任一不满足）：排队，不直接失败。
+            // capability 模式不接 OneBot，不依赖 3001，直接启动进程。
+            String fwMode = frameworkMode(ctx, id);
+            // 无论 takeover/capability，都先把当前宿主 host/token 注入框架配置
+            ensureFrameworkHostConfig(ctx, id, ui);
+            if (!MODE_CAPABILITY.equals(fwMode) && !ProtocolHeal.ready(ctx)) {
                 if (!QUEUED.add(id)) {
                     return "queued（已在等待协议端就绪）";
                 }
@@ -2578,38 +2908,22 @@ public final class Frameworks {
                 new Thread(new ProtocolGate(ctx, id, c, ui), "fw-gate-" + id).start();
                 return "queued（等待协议端就绪，最多 180 秒）";
             }
-            // AstrBot 是反向 ws 服务端：启动前确保 NapCat 有一个连 6199 的 ws 客户端
+            // AstrBot 是反向 ws 服务端：takeover 才需要 NapCat 连 6199；
+            // capability 只跑进程/能力桥，关闭 aiocqhttp 平台避免抢 QQ 消息。
             if ("astrbot".equals(id)) {
-                JSONObject bridge = ensureAstrBotBridge(ctx, ui);
-                if (!bridge.optBoolean("ok", false)) {
-                    return "启动失败：AstrBot 桥接失败："
-                            + bridge.optString("error", "未知错误");
+                if (MODE_CAPABILITY.equals(fwMode)) {
+                    ensureAstrBotModel(ctx);
+                    setAstrBotPlatformEnabled(ctx, false, ui, false);
+                } else {
+                    setAstrBotPlatformEnabled(ctx, true, ui, false);
+                    JSONObject bridge = ensureAstrBotBridge(ctx, ui);
+                    if (!bridge.optBoolean("ok", false)) {
+                        return "启动失败：AstrBot 桥接失败："
+                                + bridge.optString("error", "未知错误");
+                    }
                 }
             }
-            // Koishi 的内置 AI 插件配置随启动刷新；失败不阻塞 Koishi 本体
-            if ("koishi".equals(id)) {
-                JSONObject ai = ensureKoishiAiPlugin(ctx);
-                if (!ai.optBoolean("ok", false)) {
-                    android.util.Log.i("botagent", "FW koishi ai 配置失败 "
-                            + ai.optString("error", ""));
-                }
-            }
-            // NoneBot2 的 ai_chat 插件配置随启动刷新；失败不阻塞本体
-            if ("nonebot2".equals(id)) {
-                JSONObject ai = ensureNoneBotAiConfig(ctx);
-                if (!ai.optBoolean("ok", false)) {
-                    android.util.Log.i("botagent", "FW nonebot ai 配置失败 "
-                            + ai.optString("error", ""));
-                }
-            }
-            // Yunzai 的 arkstar-ai 插件配置随启动刷新；失败不阻塞本体
-            if ("yunzai".equals(id)) {
-                JSONObject ai = ensureYunzaiAiConfig(ctx);
-                if (!ai.optBoolean("ok", false)) {
-                    android.util.Log.i("botagent", "FW yunzai ai 配置失败 "
-                            + ai.optString("error", ""));
-                }
-            }
+            // Koishi/NoneBot/Yunzai 的宿主张量注入已在模式分支前统一执行
 
             JSONObject run = mf.optJSONObject("run");
             if (run == null) {
@@ -2643,6 +2957,19 @@ public final class Frameworks {
             sh.append("cd ").append(shq(workdir))
               .append(" || { echo \"[FW] workdir 不存在: ").append(workdir)
               .append("\"; exit 3; }\n");
+            sh.append("export ARKSTAR_FW_MODE=").append(shq(fwMode)).append("\n");
+            // 能力桥注册所需的宿主地址/令牌（takeover 与 capability 都要注入）
+            if (!"astrbot".equals(id)) {
+                String capHost = "http://127.0.0.1:" + RuntimeManager.port;
+                String capToken = hostWebToken(ctx);
+                sh.append("export ARKSTAR_CAP_HOST=").append(shq(capHost)).append("\n");
+                sh.append("export ARKSTAR_CAP_TOKEN=").append(shq(capToken)).append("\n");
+                if ("koishi".equals(id)) {
+                    sh.append("export ARKSTAR_CAP_PORT=6197\n");
+                }
+                android.util.Log.i("botagent", "FW[cap] " + id
+                        + " env host=" + capHost + " token_set=" + (capToken.length() > 0));
+            }
             JSONObject env = run.optJSONObject("env");
             if (env != null) {
                 Iterator<String> it = env.keys();
@@ -2673,12 +3000,19 @@ public final class Frameworks {
             ns.put("ports", plan.map);
             ns.put("startedAt", now);
             ns.put("lastError", "");
+            ns.put("mode", fwMode);
             writeState(ctx, id, ns);
             setPhase(ctx, id, "starting", "spawning", 30, "");
 
             Thread t = new Thread(new Runner(ctx, id, c, workdir, port), "fw-" + id);
             t.setDaemon(true);
             t.start();
+            if ("astrbot".equals(id) && MODE_CAPABILITY.equals(fwMode)) {
+                Thread pw = new Thread(new AstrBotPlatformWatch(ctx, ui),
+                        "astrbot-platform-check");
+                pw.setDaemon(true);
+                pw.start();
+            }
             return "启动中…";
         } catch (Throwable t) {
             try {
@@ -2741,12 +3075,14 @@ public final class Frameworks {
             out.put("uptime", 0);
             out.put("healthy", false);
             out.put("lastError", "");
+            out.put("mode", "takeover");
             if (!safeId(id)) {
                 out.put("lastError", "无效的框架 id");
                 return out;
             }
             JSONObject mf = readJson(manifestFile(ctx, id));
             JSONObject st = readState(ctx, id);
+            out.put("mode", frameworkMode(ctx, id));
             String status = normalizeStatus(st);
             long pid = st.optLong("pid", 0);
             int port = st.optInt("port", 0);
@@ -3222,6 +3558,113 @@ public final class Frameworks {
      * 命名线程（不用匿名内部类）：启动 proot，等脚本写回 pid，随后把输出实时写进
      * logs/run.log，进程退出时更新 .state.json。
      */
+    static final class BridgeProbe implements Runnable {
+
+        private final Context ctx;
+        private final String id;
+
+        BridgeProbe(Context ctx, String id) {
+            this.ctx = ctx;
+            this.id = id;
+        }
+
+        @Override
+        public void run() {
+            if (!MODE_CAPABILITY.equals(frameworkMode(ctx, id))) {
+                return;
+            }
+            try {
+                Thread.sleep(2500L);
+            } catch (InterruptedException ie) {
+                return;
+            }
+            JSONObject hit = null;
+            String lastErr = "";
+            for (int attempt = 0; attempt < 3 && hit == null; attempt++) {
+                try {
+                    JSONObject reg = new JSONObject(new NativeApi(ctx).get("/api/cap/registry"));
+                    JSONArray arr = reg.optJSONArray("frameworks");
+                    if (arr != null) {
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject o = arr.optJSONObject(i);
+                            if (o != null && id.equals(o.optString("framework", ""))) {
+                                hit = o;
+                                break;
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    lastErr = String.valueOf(t);
+                }
+                if (hit == null && attempt < 2) {
+                    try {
+                        Thread.sleep(2000L);
+                    } catch (InterruptedException ie) {
+                        return;
+                    }
+                }
+            }
+            try {
+                if (hit == null) {
+                    bridgeLog("register failed: registry 无 " + id
+                            + (lastErr.length() > 0 ? "（" + lastErr + "）" : ""));
+                } else if (hit.optBoolean("stale", false)) {
+                    bridgeLog("register failed: " + id + " stale=true");
+                } else {
+                    bridgeLog("register ok: " + id + " caps=" + hit.optInt("count", 0));
+                }
+            } catch (Throwable t) {
+                bridgeLog("register failed: " + t);
+            }
+        }
+
+        private void bridgeLog(String msg) {
+            android.util.Log.i("botagent", "FW[bridge] " + msg);
+            try {
+                if (ctx instanceof MainActivity) {
+                    ((MainActivity) ctx).uiLog("FW[bridge] " + msg);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** capability 启动 4 秒后复查 AstrBot 平台是否被启动流程重新打开。 */
+    static final class AstrBotPlatformWatch implements Runnable {
+
+        private final Context ctx;
+        private final MainActivity ui;
+
+        AstrBotPlatformWatch(Context ctx, MainActivity ui) {
+            this.ctx = ctx;
+            this.ui = ui;
+        }
+
+        @Override
+        public void run() {
+            try {
+                Thread.sleep(4000L);
+            } catch (InterruptedException ie) {
+                return;
+            }
+            setAstrBotPlatformEnabled(ctx, false, ui, true);
+            boolean fileOn = isAstrBotPlatformEnabled(ctx);
+            boolean portOn = ProcessJanitor.portAlive(6199);
+            if (fileOn || portOn) {
+                String msg = "FW astrbot platform aiocqhttp enable=false WARN "
+                        + "file_on=" + fileOn + " port6199=" + portOn
+                        + "（AstrBot 启动时重写了配置/仍加载平台，需重启生效）";
+                android.util.Log.i("botagent", msg);
+                if (ui != null) {
+                    try {
+                        ui.uiLog(msg);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+    }
+
     static final class StartWatcher implements Runnable {
 
         private final Context ctx;
@@ -3249,6 +3692,10 @@ public final class Frameworks {
                         setPhase(ctx, id, "starting", "health", 90, "");
                         if (mf == null || probeHealthy(mf, st)) {
                             setPhase(ctx, id, "running", "running", 100, "");
+                            Thread bp = new Thread(new BridgeProbe(ctx, id),
+                                    "fw-bridge-" + id);
+                            bp.setDaemon(true);
+                            bp.start();
                             return;
                         }
                     }

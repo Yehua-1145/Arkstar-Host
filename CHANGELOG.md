@@ -1,5 +1,17 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.197（2026-12-06）
+
+- 框架「接管 / 仅能力」双模式：
+  - 仅能力：框架不接 OneBot/QQ 消息（3001 连接数 0），只跑进程 + 能力桥；不等待协议端
+  - 接管：行为不变（连 NapCat 处理消息）
+  - AstrBot：仅能力时关闭 aiocqhttp 平台（匹配 id/type 兼容数组/字典结构，启动后复查 6199）
+  - Koishi：包内新增虚拟 bot（arkstar-vcap），注册与命令分发不再依赖 OneBot adapter
+- 真机验证：AstrBot 仅能力 6199 无监听、registry 正常、/help 分发成功；Koishi 仅能力 3001=0、registry 正常、broker echo 命中
+- 框架启动进度条（phase/phaseText/progress/elapsedMs）
+- 记录：NoneBot2 / Yunzai 暂无能力桥（能力共享仅覆盖 AstrBot + Koishi）
+
+
 ## 2.2.192（2026-12-06）
 
 - 修复：`RuntimeManager.log()` 自递归导致 HEAL 阶段 StackOverflowError（改成 act.uiLog）

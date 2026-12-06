@@ -566,6 +566,16 @@ button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
 .fwfail button{margin-top:6px;border:1px solid rgba(255,107,107,.4);
   background:rgba(255,107,107,.08);color:#ff8d8d;border-radius:14px;
   padding:7px 12px;font-size:12px}
+.fwmodebadge{font-size:10.5px;line-height:1;padding:4px 7px;border-radius:999px;
+  border:1px solid var(--line);color:var(--dim);white-space:nowrap;margin-left:6px}
+.fwmodebadge.takeover{color:var(--cyan);border-color:rgba(42,212,166,.45)}
+.fwmodebadge.capability{color:var(--dim);border-color:var(--line)}
+.fwmodes{display:flex;gap:6px;margin-top:8px}
+.fwmodes button{flex:0 0 auto;border:1px solid var(--line);background:transparent;
+  color:var(--dim);border-radius:999px;padding:5px 11px;font-size:11px}
+.fwmodes button.on{color:var(--cyan);border-color:rgba(42,212,166,.45);
+  background:rgba(42,212,166,.12)}
+.fwmodehint{font-size:11px;color:var(--dim);line-height:1.6;margin-top:5px}
 </style>
 </head>
 <body>
@@ -4090,6 +4100,7 @@ var FW_ST = {};          // id -> frameworkStatus 结果
 var FW_OPEN = {};        // id -> 详情是否展开
 var FW_BUSY = {};        // "id:动作" -> 处理中
 var FW_CFG = {};         // id -> 配置表单状态 {open,loading,err,fields,values,file,exists}
+var FW_MODES = {}, FW_MODES_OK = false;   // id -> takeover|capability
 var FW_TIMER = null;
 var PROV = {busy:false, current:"", phase:"", elapsedMs:0, done:[], depsReady:[], error:""};
 var PROV_READY = false, PROV_TIMER = null, PROV_WAS_BUSY = false;
@@ -6172,6 +6183,63 @@ function provStop(){
   if (PROV_TIMER){ clearInterval(PROV_TIMER); PROV_TIMER = null; }
 }
 
+/* ---------- 框架模式：接管 / 仅能力 ---------- */
+function fwModeOf(id, it, st){
+  var m = FW_MODES[id] || (st && st.mode) || (it && it.mode) || "";
+  if (!m && FW_MODES_OK) m = "takeover";
+  m = String(m || "");
+  return m === "capability" ? "capability" : (m ? "takeover" : "");
+}
+function fwModeBadge(mode){
+  if (!mode) return "";
+  return '<span class="fwmodebadge ' + mode + '">' +
+    (mode === "capability" ? "仅能力" : "接管") + '</span>';
+}
+function fwModeControl(id, mode){
+  if (!FW_MODES_OK || !fwHasBridge("frameworkModeSet")) return "";
+  return '<div class="fwmodes">' +
+    '<button data-fwmode="takeover" data-id="' + fwEsc(id) + '"' +
+    (mode !== "capability" ? ' class="on"' : '') + '>接管</button>' +
+    '<button data-fwmode="capability" data-id="' + fwEsc(id) + '"' +
+    (mode === "capability" ? ' class="on"' : '') + '>仅能力</button>' +
+    '</div>';
+}
+function fwModeHint(mode){
+  return mode === "capability"
+    ? '<div class="fwmodehint">仅提供能力共享，不接收 QQ 消息（不会抢回复）</div>'
+    : "";
+}
+function fwModesLoad(){
+  if (!fwHasBridge("frameworkModeGet")){ FW_MODES_OK = false; return; }
+  var o = fwJson(call("frameworkModeGet"));
+  if (o && o.modes && typeof o.modes === "object"){
+    FW_MODES = o.modes;
+    FW_MODES_OK = true;
+  } else {
+    FW_MODES_OK = false;
+  }
+}
+function fwModeSet(id, mode){
+  if (!id || (mode !== "takeover" && mode !== "capability")) return;
+  if (!fwHasBridge("frameworkModeSet")) return;
+  var r = call("frameworkModeSet", id, mode);
+  var rs = String(r == null ? "" : r).trim();
+  if (rs.toLowerCase() !== "ok"){
+    toast(rs || "切换失败");
+    return;
+  }
+  FW_MODES[id] = mode;
+  var running = false;
+  for (var i = 0; FW_LIST && i < FW_LIST.length; i++){
+    if (String(FW_LIST[i].id || "") !== id) continue;
+    var s = String(FW_LIST[i].status || (FW_ST[id] && FW_ST[id].status) || "");
+    running = (s === "running");
+    break;
+  }
+  toast("已切换，重启框架生效" + (running ? "（框架运行中，需重启）" : ""));
+  try { fwPaint(); } catch (e) {}
+}
+
 /* ---------- 框架启动进度 ---------- */
 var FW_PROG_TIMER = null;
 function fwIsStarting(s){
@@ -6288,6 +6356,9 @@ function fwPaint(){
     var needPrep = provDepsMissing(id);
     var starting = fwIsStarting(stt);
     var failed = fwIsFailed(stt);
+    var mode = fwModeOf(id, it, st);
+    var modeCtl = fwModeControl(id, mode);
+    var modeHint = fwModeHint(mode);
     var pst = Object.assign({}, it, st);
     var extra = "";
     if (starting) extra = fwProgressHtml(pst, stt);
@@ -6307,9 +6378,11 @@ function fwPaint(){
         (starting ? "启动中…" : (needPrep ? "准备中…" : "启动")) + "</button>";
     }
     h += '<div class="fwrow" data-id="' + fwEsc(id) + '">' +
-         '<div class="fwtop"><span class="fwname">' + fwEsc(it.name || id) + ver + '</span>' +
+         '<div class="fwtop"><span class="fwname">' + fwEsc(it.name || id) + ver +
+         fwModeBadge(mode) + '</span>' +
          '<span class="fwst ' + b[1] + '">' + b[0] + '</span></div>' +
          (meta ? '<div class="fwmeta">' + fwEsc(meta) + '</div>' : "") +
+         modeCtl +
          extra +
          '<div class="fwbtns">' +
          startBtn +
@@ -6327,7 +6400,8 @@ function fwPaint(){
              '<button data-fwplugin="store" data-id="' + fwEsc(id) + '">插件商店</button>' +
              '</div>'
            : '') +
-         (it.hasConfig === false ? '<div class="fwmeta">该框架没有可配置项</div>' : '');
+         (it.hasConfig === false ? '<div class="fwmeta">该框架没有可配置项</div>' : '') +
+         modeHint;
     if (FW_OPEN[id]){
       dl = '<div class="fwdet">' + rowHtml("状态", b[0], b[2]) +
            rowHtml("端口", port > 0 ? String(port) : "—") +
@@ -6378,6 +6452,7 @@ function fwLoad(){
       if (st && typeof st === "object") FW_ST[id] = st;
     }
   }
+  fwModesLoad();
   if (!keepForm) fwPaint();
   else { try { cModeStatusPaint(); } catch (e) {} }
   var anyStart = false;
@@ -6753,6 +6828,8 @@ function fwEnter(id){
         else fwAct(id, a, el);
         return;
       }
+      var fm = el.getAttribute && el.getAttribute("data-fwmode");
+      if (fm){ fwModeSet(el.getAttribute("data-id") || "", fm); return; }
       el = el.parentNode;
     }
   });

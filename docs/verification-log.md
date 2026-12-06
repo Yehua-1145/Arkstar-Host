@@ -121,3 +121,19 @@
   /api/cap/dispatch prefer=koishi → koishi:dispatch → reply="cross-frame" ✅
 - 内置机器人服务：切 builtin 后 bot=1，3001 连接对恢复 ✅
 - 待办：框架安装耗时（需干净容器复测）、4GB 长稳、GitHub 发布
+
+### V-2026-12-06-016 仅能力模式（多框架共存）（2.2.197）
+```
+目标：两个框架同时跑不抢 QQ 消息，但能力共享可用
+Koishi 仅能力：
+  启动阶段 spawning 30 → waiting-port 70 → health 90 → running 100（不等待协议端）✅
+  3001 连接数 = 0（不接 QQ）✅
+  registry: koishi stale=false（虚拟 bot 注册）✅
+  broker echo "capability-ok" → host_caps → koishi:dispatch 回复 "capability-ok" ✅
+AstrBot 仅能力：
+  platform aiocqhttp enable=false（日志 reason=written）✅
+  6199 无 LISTEN / 无 NapCat ESTABLISHED（不接 QQ）✅
+  registry: astrbot stale=false ✅
+  broker /help → astrbot:dispatch 返回真实命令列表（2080ms）✅
+结论：AstrBot/Koishi 支持「接管/仅能力」，NoneBot2/Yunzai 无能力桥（后续包内工作）
+```
