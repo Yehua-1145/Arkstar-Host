@@ -83,6 +83,8 @@ COMPACT_FIELDS = (
     "market_id", "name", "display_name", "author", "desc", "version",
     "stars", "download_count", "repo", "download_url", "astrbot_version",
     "category",
+    # v1.1：市场卡片「已安装」状态（由 _with_installed 填充）
+    "installed", "installed_version",
 )
 
 

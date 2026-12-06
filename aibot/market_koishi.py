@@ -1213,7 +1213,7 @@ def _installed_uncached():
         disk = scanned.get(pkg) or {}
         out_items.append({
             "pkg": pkg,
-            "version": _s(disk.get("version")) or item["version"],
+            "version": _s(item.get("version")) or _s(disk.get("version")),
             "installed_at": item["installed_at"],
             "size_mb": item["size_mb"],
             "size_bytes": item["size_bytes"],
@@ -1260,6 +1260,12 @@ def installed():
         mtime = os.path.getmtime(ext_dir) if os.path.isdir(ext_dir) else 0.0
     except OSError:
         mtime = 0.0
+    # 安装记录变化也必须让缓存失效（否则 record install/uninstall 后 30s 内读到旧快照）
+    try:
+        if os.path.isfile(RECORD_PATH):
+            mtime = max(mtime, os.path.getmtime(RECORD_PATH))
+    except OSError:
+        pass
     now = time.time()
     with _LOCK:
         if (_KO_INST_CACHE.get("data") is not None
