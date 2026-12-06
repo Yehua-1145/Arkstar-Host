@@ -576,6 +576,16 @@ button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
 .fwmodes button.on{color:var(--cyan);border-color:rgba(42,212,166,.45);
   background:rgba(42,212,166,.12)}
 .fwmodehint{font-size:11px;color:var(--dim);line-height:1.6;margin-top:5px}
+.devtier{display:inline-block;font-size:10.5px;line-height:1;padding:4px 8px;
+  border-radius:999px;border:1px solid var(--line);color:var(--dim);margin-left:6px}
+.devtier.S,.devtier.A{color:var(--cyan);border-color:rgba(42,212,166,.45)}
+.devtier.B{color:var(--amber);border-color:rgba(232,184,75,.45)}
+.devtier.C{color:var(--red);border-color:rgba(255,107,107,.45)}
+.fwdevtip{padding:8px 10px;border:1px solid var(--line);border-radius:12px;
+  background:rgba(255,255,255,.03);color:var(--dim);font-size:11.5px;
+  line-height:1.6;margin:8px 0}
+.fwdevtip.warn{border-color:rgba(232,184,75,.45);color:var(--amber);
+  background:rgba(232,184,75,.07)}
 </style>
 </head>
 <body>
@@ -714,6 +724,7 @@ button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
       <div class="card" data-jump="fw">
         <h3>框架</h3>
         <div class="hint" style="margin-top:0">安装、启动框架并修改框架配置</div>
+        <div id="fw-device-tip" class="fwdevtip" style="display:none"></div>
         <div id="fw-prov" style="display:none;margin-top:10px;padding:10px;border-radius:10px;border:1px solid rgba(42,212,198,.28);background:rgba(42,212,198,.06)">
           <div class="hint" id="fw-prov-text" style="margin:0;color:var(--cyan)">正在准备内置框架…</div>
           <div style="height:4px;border-radius:2px;background:rgba(255,255,255,.1);margin-top:8px;overflow:hidden">
@@ -929,6 +940,10 @@ button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
         <div class="row"><span>项目地址</span><span id="s-repo" class="v" style="color:var(--cyan);cursor:pointer;text-decoration:underline">Yehua-1145/Arkstar-Host</span></div>
         <div class="row"><span>许可</span><span class="v">非商业许可（见 LICENSE）</span></div>
         <div class="row"><span>致谢</span><span class="v">NapCat / AstrBot 等</span></div>
+        <div id="dev-box" style="display:none;margin-top:14px">
+          <div class="hint" style="margin:0;color:var(--txt)">设备信息 <span id="dev-tier" class="devtier"></span></div>
+          <div id="dev-info" style="margin-top:4px"></div>
+        </div>
         <button class="ghost" id="btn-feat">它能做什么（功能介绍）</button>
         <button class="ghost" id="btn-native-ui" style="margin-top:6px">试用原生界面（测试）</button>
         <div class="hint" style="margin-top:14px">版本 / 更新</div>
@@ -1318,6 +1333,7 @@ function show(v){
   }
   if (v === "settings"){
     mountTab("settings");
+    devLoad();
     afterMotion(function(){
       if (view !== "settings") return;
       loadMoreSettings();
@@ -1502,6 +1518,7 @@ function pageResume(){
     try { marketEnter(); } catch (e) {}
   } else if (view === "settings"){
     mountTab("settings");
+    try { devLoad(); } catch (e) {}
     try { loadMoreSettings(); } catch (e) {}
   }
 }
@@ -6240,6 +6257,75 @@ function fwModeSet(id, mode){
   try { fwPaint(); } catch (e) {}
 }
 
+/* ---------- 设备能力提示 ---------- */
+var DEV = null;
+function devNum(v){ var n = Number(v); return isFinite(n) ? n : 0; }
+function devPaint(){
+  var box = $("dev-box"), info = $("dev-info"), tier = $("dev-tier");
+  if (!DEV){
+    if (box) box.style.display = "none";
+    return;
+  }
+  if (box) box.style.display = "block";
+  var d = DEV;
+  if (tier){
+    var t = String(d.tier || "").toUpperCase();
+    var cls = (t === "S" || t === "A" || t === "B" || t === "C") ? t : "";
+    tier.className = "devtier " + cls;
+    tier.textContent = t ? (t + " " + (d.tierLabel || "")) : "";
+    tier.style.display = t ? "" : "none";
+  }
+  if (info){
+    var mem = devNum(d.ramTotalMB);
+    var avail = devNum(d.ramAvailMB);
+    var memTxt = mem > 0 ? (mem / 1024).toFixed(1) + " GB" : "—";
+    if (avail > 0) memTxt += "（可用 " + (avail / 1024).toFixed(1) + " GB）";
+    var cores = devNum(d.cores), big = devNum(d.bigCores);
+    var soc = [d.soc, d.socVendor].filter(function(x){ return x; }).join(" / ") || "—";
+    info.innerHTML =
+      rowHtml("SoC", fwEsc(String(soc))) +
+      rowHtml("CPU", fwEsc(String(d.cpuModel || "—"))) +
+      rowHtml("核心", cores > 0 ? (cores + " 核" + (big > 0 ? "（大核 " + big + "）" : "")) : "—") +
+      rowHtml("内存", memTxt) +
+      rowHtml("存储", (devNum(d.storageFreeGB) > 0 ? d.storageFreeGB + " GB 可用" : "—")) +
+      rowHtml("Android", fwEsc(String(d.android || "—"))) +
+      rowHtml("ABI", fwEsc(String(d.abi || "—") + (d.abi64 ? "（64 位）" : "")));
+  }
+}
+function fwDeviceTipPaint(){
+  var el = $("fw-device-tip");
+  if (!el) return;
+  if (!DEV || !devNum(DEV.maxFrameworks)){
+    el.style.display = "none";
+    return;
+  }
+  var max = devNum(DEV.maxFrameworks);
+  var running = 0;
+  if (FW_LIST){
+    for (var i = 0; i < FW_LIST.length; i++){
+      if (String(FW_LIST[i].status || "") === "running") running++;
+    }
+  }
+  var s = "本机建议最多同时运行 " + max + " 个框架（当前已运行 " + running + "）";
+  if (running > max){
+    s += "；建议改用「仅能力」模式或减少运行框架";
+  } else if (DEV.advice){
+    s += "；" + String(DEV.advice);
+  }
+  el.textContent = s;
+  el.style.display = "block";
+  el.classList.toggle("warn", running > max);
+}
+function devLoad(){
+  var d = null;
+  try{
+    if (fwHasBridge("deviceProfile")) d = fwJson(call("deviceProfile"));
+  }catch(e){ d = null; }
+  if (d && typeof d === "object") DEV = d;
+  devPaint();
+  fwDeviceTipPaint();
+}
+
 /* ---------- 框架启动进度 ---------- */
 var FW_PROG_TIMER = null;
 function fwIsStarting(s){
@@ -6332,6 +6418,7 @@ function fwPaint(){
   var box = $("fw-list");
   if (!box) return;
   try { cModeStatusPaint(); } catch (e) {}
+  try { fwDeviceTipPaint(); } catch (e) {}
   if (!FW_LIST){
     box._fwHtml = null;
     box.innerHTML = '<div class="fwempty">读不到框架列表（桥方法不可用）</div>';
@@ -6987,6 +7074,7 @@ layoutControl();
 cacheTab("market");
 cacheTab("settings");
 try { fwLoad(); } catch (e) {}
+try { devLoad(); } catch (e) {}
 try { cModeLoad(); } catch (e) {}
 try { fwTopStart(); } catch (e) {}
 setTimeout(function(){ try { cModeLoad(); } catch (e) {} }, 3000);

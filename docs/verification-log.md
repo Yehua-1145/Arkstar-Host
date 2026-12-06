@@ -177,3 +177,13 @@ multi:astrbot,koishi,nonebot2,yunzai -> ok=true
 能力分发：astrbot /help ✅  koishi echo ✅  nonebot2 ping ✅  yunzai #状态 ✅
 升级修复：旧 files/web 被识别为旧版 → 改名 web.stale.* → 加载新 UI ✅
 ```
+
+### V-2026-12-06-020 设备/CPU 探测与极限 4GB 模拟（2.2.221）
+```
+真机：MI6 LineageOS 18.1（root）
+极限 4GB 模拟：tmpfs 占 2.6GB（可用内存最低 900MB）+ zram swap 关闭 + App cpuset 限 2 核
+结果：四框架（仅能力）启动 ok=true（1.5 分钟）；四路能力分发全部成功；无 OOM 杀进程
+deviceProfile()：soc=msm8998 / cpu=Qualcomm MSM8998 / cores=8(大核4) / ram=5.6GB /
+                 storage=15GB / android=11 / abi=arm64-v8a(64位) / tier=S 旗舰 / maxFrameworks=4
+UI：设置→关于 设备信息区 + S 徽章正常显示
+```

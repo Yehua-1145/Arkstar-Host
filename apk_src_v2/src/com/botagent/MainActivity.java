@@ -1374,6 +1374,15 @@ class Bridge {
     }
 
     @JavascriptInterface
+    public String deviceProfile() {
+        try {
+            return DeviceProfile.json(act).toString();
+        } catch (Throwable t) {
+            return "{\"error\":\"" + t + "\"}";
+        }
+    }
+
+    @JavascriptInterface
     public String frameworkModeGet() {
         try {
             org.json.JSONObject o = new org.json.JSONObject();

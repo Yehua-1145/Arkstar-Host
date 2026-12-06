@@ -142,6 +142,7 @@ button:active{transform:scale(.97);background:#202b33}
     <div class="progress"><i id="apbar"></i></div>
     <div class="pstate" id="autostate">正在初始化…（可先继续，准备会在后台继续）</div>
     <div class="pstate" id="container-state" style="margin-top:6px"></div>
+    <div class="hint" id="dev-line"></div>
     <div class="hint">准备完成后，「控制 → 扩展」会显示 4 个框架；需要时在扩展页点「启动」即可。</div>
 
     <div class="hint" style="margin-top:16px;color:var(--txt)">权限（自动申请）</div>
@@ -417,6 +418,29 @@ function containerStartPoll(){
 }
 
 
+function refreshDevice(){
+  const el = $("dev-line");
+  if (!el) return;
+  if (!hasBridge("deviceProfile")){
+    el.style.display = "none";
+    return;
+  }
+  const d = json(call("deviceProfile"));
+  if (!d || typeof d !== "object"){
+    el.style.display = "none";
+    return;
+  }
+  const cores = Number(d.cores) || 0;
+  const ram = Number(d.ramTotalMB) > 0 ? Math.round(Number(d.ramTotalMB) / 1024) : 0;
+  const max = Number(d.maxFrameworks) || 0;
+  const soc = String(d.soc || d.socVendor || "未知");
+  el.style.display = "block";
+  el.textContent = "本机：" + soc +
+    (cores ? " / " + cores + "核" : "") +
+    (ram ? " / " + ram + "GB" : "") +
+    (max ? " → 推荐最多 " + max + " 个框架" : "");
+}
+
 function refreshAuto(){
   const st = $("autostate");
   let d = json(call("frameworkProvisionState"));
@@ -525,7 +549,7 @@ function show(n){
   try { localStorage.setItem("wz6", String(step)); } catch(e){}
   call("navStep", step, TOTAL);
   setProgress(overallProgress(step, $("pstate") ? $("pstate").textContent : ""));
-  if (step === 1) { refreshAuto(); refreshPerm(); autoAsk(); containerStartPoll(); }
+  if (step === 1) { refreshAuto(); refreshPerm(); autoAsk(); containerStartPoll(); refreshDevice(); }
   else containerStop();
   if (step === 2) { refreshPkg(); }
   if (step === 5) refreshFinal();
@@ -603,6 +627,7 @@ $("open").onclick = function(){ call("openConsole"); };
   show(saved >= 0 && saved < TOTAL ? saved : 0);
   refreshPkg();
   containerStartPoll();
+  refreshDevice();
   setInterval(function(){
     if (step === 1){ refreshAuto(); refreshPerm(); }
     if (step === 5) refreshFinal();
