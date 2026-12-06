@@ -109,3 +109,15 @@
 - 框架启动进度：点启动后卡片显示「等待协议端（3s）」+ 10% 进度条，按钮变「启动中…」✅
 - 底部 tab「市场」已显示为「聚合」✅
 - 待办：QQ 登录后才能验证 3001/框架正式启动/能力共享 captest
+
+### V-2026-12-06-015 登录后完整链路（2.2.192，14:12-14:22）
+- QQ 登录：nap_state=online / login_state=online / 3001 监听 ✅
+- 框架启动阶段（后端+前端进度条）：AstrBot 10→30→70→90→100；Koishi 30→70→90→100 ✅
+- AstrBot 健康 6185=200；6199 反向连接已建立 ✅
+- 能力注册：astrbot:dispatch + koishi:dispatch 同时 stale=false ✅
+- 跨框架能力共享（实测）：
+  /api/broker/test text="echo cross-frame"
+  → chain: astrbot 失败（无能力命中）→ host_caps 成功 → koishi:dispatch → reply="cross-frame" ✅
+  /api/cap/dispatch prefer=koishi → koishi:dispatch → reply="cross-frame" ✅
+- 内置机器人服务：切 builtin 后 bot=1，3001 连接对恢复 ✅
+- 待办：框架安装耗时（需干净容器复测）、4GB 长稳、GitHub 发布
