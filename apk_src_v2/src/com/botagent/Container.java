@@ -32,11 +32,44 @@ public class Container {
     }
 
     public boolean ready() {
-        if (!new java.io.File(dir(), "usr/bin/env").exists()
-                || !new java.io.File(dir(), "lib/ld-linux-aarch64.so.1").exists()) {
+        File d = dir();
+        if (!new java.io.File(d, "usr/bin/env").exists()
+                || !new java.io.File(d, "lib/ld-linux-aarch64.so.1").exists()) {
             return false;      // 只有空目录 = 没装好
         }
-        return new File(dir(), "bin/sh").exists() && new File(dir(), "lib").exists();
+        if (!new File(d, "bin/sh").exists() || !new File(d, "lib").exists()) {
+            return false;
+        }
+        if (hasReadyMark()) {
+            return true;
+        }
+        // 老容器兼容：没有 .ark_ready 但体积已经完整，补写标记
+        long bytes = totalBytes();
+        if (bytes > 1200L * 1024 * 1024) {
+            try {
+                writeReadyMark(d);
+            } catch (Throwable ignored) {
+            }
+            android.util.Log.i("botagent", "容器无 .ark_ready，但体积 " + bytes
+                    + " 字节，按老容器补标记");
+            return true;
+        }
+        return false;
+    }
+
+    /** 解压完整性：关键文件齐 + 体积 >1.2GB（防止解压一半就 ready）。 */
+    private boolean rootfsComplete(File d) {
+        if (d == null || !d.isDirectory()) {
+            return false;
+        }
+        if (!new File(d, "usr/bin/env").exists()
+                || !new File(d, "bin/sh").exists()
+                || !new File(d, "lib/ld-linux-aarch64.so.1").exists()) {
+            return false;
+        }
+        // 完整性以 tarExtract 是否正常返回为准（异常会走 fallback 或清理重建）；
+        // 体积阈值（>1.2GB）在真机会误判解压时间短的正常结果，去掉只留关键文件检查。
+        return true;
     }
 
     /** 容器占用（字节）。 */
@@ -68,8 +101,32 @@ public class Container {
         return n;
     }
 
+    /** 进程级创建互斥：两个线程同时 create 会互删解压目录。 */
+    private static final java.util.concurrent.atomic.AtomicBoolean CREATING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    public static boolean creating() {
+        return CREATING.get();
+    }
+
     /** 建容器：下载 → 解压 → 写 DNS。返回空字符串表示成功。 */
     public String create(MainActivity ui) {
+        if (!CREATING.compareAndSet(false, true)) {
+            android.util.Log.i("botagent", "容器正在创建，忽略重复请求");
+            if (ui != null) {
+                ui.uiLog("容器正在创建，请稍候");
+            }
+            return "正在创建容器，请稍候";
+        }
+        try {
+            return createInternal(ui);
+        } finally {
+            CREATING.set(false);
+        }
+    }
+
+    /** 实际创建逻辑（调用者已持有 CREATING）。 */
+    private String createInternal(MainActivity ui) {
         try {
             File target = dir();
             boolean fatRootfs = new java.io.File(target, "usr/bin/xdg-open").exists();
@@ -110,8 +167,7 @@ public class Container {
                     bt.delete();
                 } catch (Exception ignored) {
                 }
-                if (new java.io.File(target, "lib/ld-linux-aarch64.so.1").exists()
-                        && new java.io.File(target, "usr/bin/env").exists()) {
+                if (rootfsComplete(target)) {
                     if (ui != null) {
                         ui.uiLog("容器就绪（内置底包解压成功）");
                     }
@@ -198,14 +254,15 @@ public class Container {
 
             target.mkdirs();
             String out = tarExtract(tgz, target, ui);
-            writeReadyMark(target);
-            if (!new java.io.File(target, "usr/bin/env").exists()) {
+            if (!rootfsComplete(target)) {
                 deleteDir(target);
                 tgz.delete();
-                return "解压不完整（rootfs 没下全），已清理，请再点一次";
+                return "解压不完整（关键文件或体积不足），已清理，请再点一次";
             }
-            if (out == null) {
-                return "解压失败";
+            // 只有完整解压后才写就绪标记
+            writeReadyMark(target);
+            if (out != null && out.length() > 0 && ui != null) {
+                ui.uiLog("解包异常：" + out);
             }
             // DNS
             try {

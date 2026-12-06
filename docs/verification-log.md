@@ -164,3 +164,16 @@ multi:astrbot,koishi,nonebot2,yunzai -> ok=true
 内存：框架进程 ~433MB + QQ/NapCat ~529MB；MemAvailable 3.36GB（6GB 设备）
 结论：混合模式通过；4GB 设备按 docs/4gb-test-plan.md 做保守配置测试
 ```
+
+### V-2026-12-06-019 4GB 内存模拟 · 全新安装 + 四框架（2.2.219）
+```
+环境：MI6 LineageOS 18.1（6GB），root 后 tmpfs 占 2GB → MemAvailable ≈ 1.9~2.7GB（模拟 4GB 设备）
+全新安装（pm clear com.botagent）：
+  容器自动创建：✅（无需用户点按钮，setup 页显示进度）
+  .ark_ready 标记：✅  rootfs 完整 1.4G
+  依赖耗时：astrbot 43.5s（uv copy，修复前 308s）/ koishi 44.1s / nonebot2 7.8s / yunzai 45.4s
+  全部 ok=true
+四框架（仅能力）启动：multi ok=true（MemAvailable 最低 2.4GB）
+能力分发：astrbot /help ✅  koishi echo ✅  nonebot2 ping ✅  yunzai #状态 ✅
+升级修复：旧 files/web 被识别为旧版 → 改名 web.stale.* → 加载新 UI ✅
+```

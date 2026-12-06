@@ -1,5 +1,19 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.219（2026-12-06）
+
+- 4GB 内存模拟真机验证（6GB 机 + 2GB tmpfs 压低可用内存）：
+  - 全新安装（pm clear）：容器自动创建（无需点按钮）+ .ark_ready 标记，1.4G rootfs 完整解压
+  - 四框架依赖：astrbot 43.5s / koishi 44.1s / nonebot2 7.8s / yunzai 45.4s，全部 ok=true
+  - 四框架（仅能力）启动 ok=true；四路能力分发全部成功
+- 修复：升级后旧界面（files/web 热更新加版本校验，不一致自动改名 web.stale.*）
+- 修复：全新安装无人建容器（onCreate + setup 页自动 containerCreate）
+- 修复：容器被并发 create 互相删目录（AtomicBoolean CREATING 互斥）
+- 修复：容器解压未完成被判 ready（.ark_ready 标记 + 体积兜底）
+- 修复：uv 硬链接失败回退 pip 300s（UV_LINK_MODE=copy + wrapper 默认 copy）
+- 新增：setup 页容器创建进度显示
+
+
 ## 2.2.213（2026-12-06）
 
 - 四框架混合模式验证通过（AstrBot 接管 + Koishi/NoneBot2/Yunzai 仅能力）：

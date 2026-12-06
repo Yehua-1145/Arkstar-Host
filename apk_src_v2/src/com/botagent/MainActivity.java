@@ -111,6 +111,14 @@ public class MainActivity extends Activity {
         } catch (Throwable t2) {
             android.util.Log.i("botagent", "启动服务失败 " + t2);
         }
+        // 全新安装兜底：没人点「创建容器」时 3.5 秒后自动建（只一次）
+        try {
+            if (!container().ready()) {
+                new Handler(Looper.getMainLooper()).postDelayed(
+                        new AutoContainerCreate(this), 3500L);
+            }
+        } catch (Throwable ignored) {
+        }
         getWindow().setBackgroundDrawable(
                 new android.graphics.drawable.ColorDrawable(0xFF08181b));
 
@@ -526,16 +534,44 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 热更新：files/web/console.html 存在就优先用它，否则用 APK 内置的。 */
+    /** 热更新：files/web 仅在版本标记与当前 APK 一致时使用，否则回退 assets。 */
     String pageUrl(String name) {
         try {
-            java.io.File f = new java.io.File(new java.io.File(getFilesDir(), "web"), name);
-            if (f.exists() && f.length() > 512) {
-                return "file://" + f.getAbsolutePath();
+            java.io.File webDir = new java.io.File(getFilesDir(), "web");
+            String apkVer = apkVersionName();
+            java.io.File verFile = new java.io.File(webDir, ".version");
+            String cachedVer = "";
+            if (verFile.isFile()) {
+                byte[] b = new byte[(int) Math.min(verFile.length(), 128)];
+                java.io.FileInputStream in = new java.io.FileInputStream(verFile);
+                int n = in.read(b);
+                in.close();
+                cachedVer = n <= 0 ? "" : new String(b, 0, n, "UTF-8").trim();
+            }
+            if (webDir.isDirectory() && apkVer.length() > 0 && apkVer.equals(cachedVer)) {
+                java.io.File f = new java.io.File(webDir, name);
+                if (f.exists() && f.length() > 512) {
+                    return "file://" + f.getAbsolutePath();
+                }
+            } else if (webDir.isDirectory()) {
+                // 旧版热更新目录：改名 .stale，避免继续加载旧界面
+                java.io.File stale = new java.io.File(getFilesDir(),
+                        "web.stale." + System.currentTimeMillis() / 1000);
+                webDir.renameTo(stale);
+                android.util.Log.i("botagent", "网页缓存版本不匹配（" + cachedVer
+                        + " vs " + apkVer + "），已忽略 " + webDir);
             }
         } catch (Throwable ignored) {
         }
         return "file:///android_asset/" + name;
+    }
+
+    String apkVersionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     /** 离线装依赖：把 /sdcard/botagent-deps/*.deb 打进容器 /tmp/deps 再 dpkg。 */
@@ -3168,6 +3204,39 @@ class XvfbKeeper implements Runnable {
     }
 }
 
+
+/** 全新安装自动建容器（仅一次，容器已存在则跳过）。 */
+class AutoContainerCreate implements Runnable {
+
+    private static final java.util.concurrent.atomic.AtomicBoolean STARTED =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    private final MainActivity act;
+
+    AutoContainerCreate(MainActivity a) {
+        this.act = a;
+    }
+
+    @Override
+    public void run() {
+        try {
+            if (act.container().ready()) {
+                return;
+            }
+            if (Container.creating() || act.container().dir().isDirectory()) {
+                return;
+            }
+            if (!STARTED.compareAndSet(false, true)) {
+                return;
+            }
+            android.util.Log.i("botagent", "AUTO 容器不存在，自动创建");
+            act.uiLog("未检测到容器，自动创建…");
+            act.createContainer();
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "AUTO 创建容器失败 " + t);
+        }
+    }
+}
 
 /** App 启动/恢复时清理上一会话遗留的 python/proot 孤儿。 */
 class JanitorTask implements Runnable {

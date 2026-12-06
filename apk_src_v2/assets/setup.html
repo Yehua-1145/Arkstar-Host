@@ -138,9 +138,10 @@ button:active{transform:scale(.97);background:#202b33}
   <!-- 第 2 步：自动准备环境与内置框架 -->
   <div class="card hide" id="s1">
     <h2>自动准备内置框架</h2>
-    <p class="why">正在自动准备运行环境和内置框架，约 1~2 分钟，可先做别的；不需要下载，也不需要点「导入」。</p>
+    <p class="why">正在自动准备运行环境和内置框架，约 1~2 分钟，可先做别的；不需要下载，也不需要点「导入」。首次装会自动创建运行环境（约 1~2 分钟，无需操作）。</p>
     <div class="progress"><i id="apbar"></i></div>
     <div class="pstate" id="autostate">正在初始化…（可先继续，准备会在后台继续）</div>
+    <div class="pstate" id="container-state" style="margin-top:6px"></div>
     <div class="hint">准备完成后，「控制 → 扩展」会显示 4 个框架；需要时在扩展页点「启动」即可。</div>
 
     <div class="hint" style="margin-top:16px;color:var(--txt)">权限（自动申请）</div>
@@ -338,6 +339,84 @@ function provPhase(ph){
   if (/download|下载/i.test(ph)) return "下载…";
   return ph + "…";
 }
+let containerTried = false, containerStart = 0;
+let containerTimer = null, containerReady = false;
+function hasBridge(n){ return !!(B && typeof B[n] === "function"); }
+function containerParse(raw){
+  if (raw == null) return {ready:null, text:""};
+  const s = String(raw).trim();
+  let j = null;
+  try{ j = JSON.parse(s); }catch(e){}
+  if (j && typeof j === "object"){
+    const st = String(j.status || j.state || "").toLowerCase();
+    if (j.ready === true || j.created === true || j.exists === true ||
+        /^(ready|created|running|ok)$/.test(st)){
+      return {ready:true, text:""};
+    }
+    if (j.ready === false || j.created === false || j.exists === false ||
+        /not|missing|none|uncreated|未创建|不存在/.test(st)){
+      return {ready:false, text:""};
+    }
+    return {ready:null, text:String(j.message || j.text || s)};
+  }
+  if (/已就绪|就绪|ready|created|running/i.test(s)) return {ready:true, text:""};
+  if (/未创建|not.?created|missing|none|不存在|未初始化|uncreated/i.test(s)){
+    return {ready:false, text:""};
+  }
+  return {ready:null, text:s};
+}
+function containerStop(){
+  if (containerTimer){ clearInterval(containerTimer); containerTimer = null; }
+}
+function refreshContainer(){
+  const st = $("container-state");
+  if (!st) return;
+  if (!hasBridge("containerInfo")){
+    st.textContent = "";
+    containerStop();
+    return;
+  }
+  const info = containerParse(call("containerInfo"));
+  if (info.ready === true){
+    containerReady = true;
+    st.style.color = "var(--green)";
+    st.textContent = "运行环境已就绪，可继续下一步";
+    containerStop();
+    return;
+  }
+  if (info.ready === false){
+    if (!containerTried && hasBridge("containerCreate")){
+      containerTried = true;
+      containerStart = Date.now();
+      try{ call("containerCreate"); }catch(e){}
+    }
+    if (!containerTried){
+      st.textContent = "";
+      containerStop();
+      return;
+    }
+    if (!containerStart) containerStart = Date.now();
+    const sec = Math.max(0, Math.round((Date.now() - containerStart) / 1000));
+    st.style.color = "var(--dim)";
+    st.textContent = "容器创建中…已用 " + sec + "s";
+    return;
+  }
+  st.style.color = "var(--dim)";
+  if (info.text) st.textContent = "运行环境：" + info.text;
+}
+function containerStartPoll(){
+  if (!hasBridge("containerInfo")) return;
+  refreshContainer();
+  if (containerReady) return;
+  if (!containerTimer){
+    containerTimer = setInterval(function(){
+      if (step !== 1 && !containerTried){ containerStop(); return; }
+      refreshContainer();
+    }, 2000);
+  }
+}
+
+
 function refreshAuto(){
   const st = $("autostate");
   let d = json(call("frameworkProvisionState"));
@@ -446,7 +525,8 @@ function show(n){
   try { localStorage.setItem("wz6", String(step)); } catch(e){}
   call("navStep", step, TOTAL);
   setProgress(overallProgress(step, $("pstate") ? $("pstate").textContent : ""));
-  if (step === 1) { refreshAuto(); refreshPerm(); autoAsk(); }
+  if (step === 1) { refreshAuto(); refreshPerm(); autoAsk(); containerStartPoll(); }
+  else containerStop();
   if (step === 2) { refreshPkg(); }
   if (step === 5) refreshFinal();
   if (prev !== step) animateSlide($("s" + step), step > prev ? 1 : -1);
@@ -522,6 +602,7 @@ $("open").onclick = function(){ call("openConsole"); };
   try { saved = parseInt(localStorage.getItem("wz6") || "0", 10) || 0; } catch(e){}
   show(saved >= 0 && saved < TOTAL ? saved : 0);
   refreshPkg();
+  containerStartPoll();
   setInterval(function(){
     if (step === 1){ refreshAuto(); refreshPerm(); }
     if (step === 5) refreshFinal();
