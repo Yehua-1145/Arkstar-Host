@@ -1,5 +1,17 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.213（2026-12-06）
+
+- 四框架混合模式验证通过（AstrBot 接管 + Koishi/NoneBot2/Yunzai 仅能力）：
+  multi 返回 ok=true，四个能力全部 dispatch 成功
+- capability 就绪判定三连修：
+  1. 桥 /health 探测（不再等全量注册）
+  2. 启动 20s 宽限期（进程 pid 写回前不再误判退出）
+  3. queued/waiting-protocol 等过渡态持续等待（takeover 等协议端）
+- Yunzai capability 超时 600s、其余 180s；multi 支持最多 4 个框架
+- 新增 docs/4gb-test-plan.md（4GB 真机测试清单）
+
+
 ## 2.2.203（2026-12-06）
 
 - 四框架能力桥补齐：NoneBot2（6196）/ Yunzai（6195）新增 /health + /cap/dispatch + 注册循环；

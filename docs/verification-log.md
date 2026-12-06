@@ -148,3 +148,19 @@ Yunzai 桥（6195）：/health ok；直连 dispatch #状态 -> 真实 Yunzai 状
   "#状态" -> host_caps -> yunzai:dispatch -> 真实状态 ✅
 根因修复：宿主 _call_cap 未带 X-Token（403）-> 已补，能力调用全线恢复
 ```
+
+### V-2026-12-06-018 四框架混合模式（2.2.213，真机 6GB）
+```
+multi:astrbot,koishi,nonebot2,yunzai -> ok=true
+  astrbot  running port=6185（接管，6199 与 NapCat 建立 1 对连接）
+  koishi   running port=6186（仅能力，3001 连接 0）
+  nonebot2 running port=6187（仅能力，桥 /health 8s 就绪）
+  yunzai   running port=6230（仅能力，桥 /health 就绪）
+能力分发（全部 ok）：
+  astrbot /help  -> 真实命令列表
+  koishi echo    -> "four-mix"
+  nonebot2 ping  -> "pong"
+  yunzai #状态   -> 真实运行状态
+内存：框架进程 ~433MB + QQ/NapCat ~529MB；MemAvailable 3.36GB（6GB 设备）
+结论：混合模式通过；4GB 设备按 docs/4gb-test-plan.md 做保守配置测试
+```

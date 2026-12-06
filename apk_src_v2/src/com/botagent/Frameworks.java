@@ -2742,12 +2742,12 @@ public final class Frameworks {
                     continue;
                 }
                 ids.add(v);
-                if (ids.size() > 3) {
+                if (ids.size() > 4) {
                     break;
                 }
             }
-            if (ids.size() < 2 || ids.size() > 3) {
-                out.put("error", "multi 需要 2~3 个合法框架 id（逗号分隔）");
+            if (ids.size() < 2 || ids.size() > 4) {
+                out.put("error", "multi 需要 2~4 个合法框架 id（逗号分隔）");
                 return out;
             }
 
@@ -2762,7 +2762,9 @@ public final class Frameworks {
                     failed.put(id);
                     continue;
                 }
-                boolean ready = waitFrameworkReady(ctx, id, 120000L);
+                boolean capMode = MODE_CAPABILITY.equals(frameworkMode(ctx, id));
+                boolean ready = waitFrameworkReady(ctx, id,
+                        capMode ? capabilityTimeoutMs(ctx, id) : 120000L);
                 if (ready) {
                     started.put(id);
                 } else {
@@ -2797,37 +2799,122 @@ public final class Frameworks {
     /** 轮询 status，直到 running 且健康端口可连（无端口则以 running 为准）。 */
     static boolean waitFrameworkReady(Context ctx, String id, long timeoutMs) {
         long deadline = System.currentTimeMillis() + timeoutMs;
-        JSONArray ports = null;
-        try {
-            JSONObject mf = readJson(manifestFile(ctx, id));
-            ports = mf == null ? null : mf.optJSONArray("ports");
-        } catch (Throwable ignored) {
-        }
+        long started = System.currentTimeMillis();
+        boolean capMode = MODE_CAPABILITY.equals(frameworkMode(ctx, id));
+        long lastLog = 0L;
         while (System.currentTimeMillis() < deadline) {
             try {
+                JSONObject raw = readState(ctx, id);
                 JSONObject st = status(ctx, id);
-                if ("running".equals(st.optString("status", ""))) {
-                    if (ports == null || ports.length() == 0) {
+                long startedAt = raw.optLong("startedAt", 0);
+                if (startedAt <= 0) {
+                    startedAt = started;
+                }
+                long live = livePid(ctx, id, raw);
+                long elapsed = Math.max(0,
+                        (System.currentTimeMillis() - startedAt) / 1000L);
+                if (live <= 0) {
+                    String stt = st.optString("status", "");
+                    boolean terminal = "crashed".equals(stt) || "failed".equals(stt)
+                            || "stopped".equals(stt) || "error".equals(stt);
+                    if (terminal) {
+                        logWait(ctx, id, capMode, stt, false, "", false, started,
+                                "状态终止");
+                        return false;
+                    }
+                    // queued/waiting-protocol/starting/spawning/waiting-port 等过渡态：
+                    // pid 未写回不算退出，继续等到超时
+                    long now = System.currentTimeMillis();
+                    if (now - lastLog >= 10000L) {
+                        lastLog = now;
+                        logWait(ctx, id, capMode, stt, false, "", false,
+                                started, "pid未就绪，继续等待");
+                    }
+                    Thread.sleep(2000);
+                    continue;
+                }
+                String ep = "";
+                boolean health = false;
+                if (capMode) {
+                    if ("running".equals(st.optString("status", ""))) {
                         return true;
                     }
-                    int port = st.optInt("port", 0);
-                    if (port > 0 && MainActivity.portOpen(port, 250)) {
+                    ep = capsEndpoint(ctx, id);
+                    if (ep.length() > 0) {
+                        String hu = capHealthUrl(ep);
+                        health = probeCapHealth(hu);
+                        if (health) {
+                            long sec = Math.max(0,
+                                    (System.currentTimeMillis() - startedAt) / 1000L);
+                            String msg = "FW[start:" + id + "] 桥 /health 就绪（"
+                                    + sec + "s）";
+                            android.util.Log.i("botagent", msg);
+                            try {
+                                if (ctx instanceof MainActivity) {
+                                    ((MainActivity) ctx).uiLog(msg);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                            return true;
+                        }
+                    }
+                    if (capsRegisteredAfter(ctx, id, startedAt)) {
                         return true;
                     }
-                    if (st.optBoolean("healthy", false)) {
-                        return true;
+                } else {
+                    if ("running".equals(st.optString("status", ""))) {
+                        JSONArray ports = null;
+                        try {
+                            JSONObject mf = readJson(manifestFile(ctx, id));
+                            ports = mf == null ? null : mf.optJSONArray("ports");
+                        } catch (Throwable ignored) {
+                        }
+                        if (ports == null || ports.length() == 0) {
+                            return true;
+                        }
+                        int port = st.optInt("port", 0);
+                        if (port > 0 && MainActivity.portOpen(port, 250)) {
+                            return true;
+                        }
+                        if (st.optBoolean("healthy", false)) {
+                            return true;
+                        }
                     }
+                }
+                long now = System.currentTimeMillis();
+                if (now - lastLog >= 10000L) {
+                    lastLog = now;
+                    logWait(ctx, id, capMode, st.optString("status", ""),
+                            true, ep, health, started, "");
                 }
             } catch (Throwable ignored) {
             }
             try {
-                Thread.sleep(1500);
+                Thread.sleep(2000);
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 return false;
             }
         }
         return false;
+    }
+
+    private static void logWait(Context ctx, String id, boolean capMode, String status,
+                                boolean pidAlive, String ep, boolean health,
+                                long startedMs, String extra) {
+        long sec = Math.max(0, (System.currentTimeMillis() - startedMs) / 1000L);
+        String msg = "FW[start:" + id + "] 等待就绪 capMode=" + capMode
+                + " status=" + status + " pidAlive=" + pidAlive
+                + " ep=" + (ep == null ? "" : ep)
+                + " health=" + health + " elapsed=" + sec + "s"
+                + (extra == null || extra.length() == 0 ? "" : " " + extra);
+        android.util.Log.i("botagent", msg);
+        try {
+            if (ctx instanceof MainActivity) {
+                ((MainActivity) ctx).uiLog(msg);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 分配端口 → 生成 run.sh → 后台 proot 启动 run.cmd，输出进 logs/run.log。 */
@@ -3083,6 +3170,7 @@ public final class Frameworks {
             JSONObject mf = readJson(manifestFile(ctx, id));
             JSONObject st = readState(ctx, id);
             out.put("mode", frameworkMode(ctx, id));
+            out.put("capEndpoint", st.optString("capEndpoint", ""));
             String status = normalizeStatus(st);
             long pid = st.optLong("pid", 0);
             int port = st.optInt("port", 0);
@@ -3138,6 +3226,28 @@ public final class Frameworks {
             out.put("error", lp.optString("error", ""));
             if (lp.has("status")) {
                 out.put("status", lp.optString("status", out.optString("status")));
+            }
+            // capability 模式下，进程存活且桥 /health 通即可视为 running
+            if (MODE_CAPABILITY.equals(frameworkMode(ctx, id))
+                    && !"running".equals(out.optString("status", ""))
+                    && livePid(ctx, id, st) > 0) {
+                String ep = capsEndpoint(ctx, id);
+                if (ep.length() > 0 && probeCapHealth(capHealthUrl(ep))) {
+                    out.put("status", "running");
+                    out.put("phase", "running");
+                    out.put("phaseText", phaseText("running"));
+                    out.put("progress", 100);
+                    out.put("healthy", true);
+                    out.put("capEndpoint", ep);
+                    setPhase(ctx, id, "running", "running", 100, "");
+                    try {
+                        JSONObject s2 = readState(ctx, id);
+                        s2.put("capEndpoint", ep);
+                        s2.put("capHealthAt", System.currentTimeMillis());
+                        writeState(ctx, id, s2);
+                    } catch (Throwable ignored) {
+                    }
+                }
             }
         } catch (Throwable t) {
             try {
@@ -3670,15 +3780,103 @@ public final class Frameworks {
         private final Context ctx;
         private final String id;
         private final int port;
+        private final long startedAtMs;
 
-        StartWatcher(Context ctx, String id, int port) {
+        StartWatcher(Context ctx, String id, int port, long startedAtMs) {
             this.ctx = ctx;
             this.id = id;
             this.port = port;
+            this.startedAtMs = startedAtMs;
         }
 
         @Override
         public void run() {
+            String mode = frameworkMode(ctx, id);
+            if (MODE_CAPABILITY.equals(mode)) {
+                runCapability();
+            } else {
+                runTakeover();
+            }
+        }
+
+        private void runCapability() {
+            long timeoutMs = capabilityTimeoutMs(ctx, id);
+            long deadline = System.currentTimeMillis() + timeoutMs;
+            long lastLog = System.currentTimeMillis();
+            JSONObject mf = readJson(manifestFile(ctx, id));
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    JSONObject st = readState(ctx, id);
+                    long live = livePid(ctx, id, st);
+                    if (live <= 0) {
+                        return;
+                    }
+                    // 桥 /health 先通也算就绪：不要求等 Yunzai 主流程完成注册
+                    String ep = capsEndpoint(ctx, id);
+                    if (ep.length() > 0) {
+                        String healthUrl = capHealthUrl(ep);
+                        if (probeCapHealth(healthUrl)) {
+                            setPhase(ctx, id, "running", "running", 100, "");
+                            try {
+                                JSONObject s2 = readState(ctx, id);
+                                s2.put("capEndpoint", ep);
+                                s2.put("capHealthAt", System.currentTimeMillis());
+                                writeState(ctx, id, s2);
+                            } catch (Throwable ignored) {
+                            }
+                            long sec = Math.max(0,
+                                    (System.currentTimeMillis() - startedAtMs) / 1000L);
+                            String okMsg = "FW[start:" + id + "] 桥 /health 就绪（"
+                                    + sec + "s）";
+                            android.util.Log.i("botagent", okMsg);
+                            try {
+                                if (ctx instanceof MainActivity) {
+                                    ((MainActivity) ctx).uiLog(okMsg);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                            return;
+                        }
+                    }
+                    if (capsRegisteredAfter(ctx, id, startedAtMs)) {
+                        setPhase(ctx, id, "running", "running", 100, "");
+                        Thread bp = new Thread(new BridgeProbe(ctx, id),
+                                "fw-bridge-" + id);
+                        bp.setDaemon(true);
+                        bp.start();
+                        return;
+                    }
+                    long now = System.currentTimeMillis();
+                    if (now - lastLog >= 30000L) {
+                        lastLog = now;
+                        long sec = Math.max(0, (now - startedAtMs) / 1000L);
+                        String msg = "FW[start:" + id + "] 等待能力桥注册（"
+                                + sec + "s / 超时 " + (timeoutMs / 1000L) + "s）";
+                        android.util.Log.i("botagent", msg);
+                        try {
+                            if (ctx instanceof MainActivity) {
+                                ((MainActivity) ctx).uiLog(msg);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    Thread.sleep(2000L);
+                } catch (InterruptedException ie) {
+                    return;
+                } catch (Throwable ignored) {
+                }
+            }
+            String err = "capability 桥未在 " + (timeoutMs / 1000L) + "s 内注册";
+            setPhase(ctx, id, "failed", "failed", 70, err);
+            try {
+                JSONObject st = readState(ctx, id);
+                st.put("lastError", err);
+                writeState(ctx, id, st);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        private void runTakeover() {
             long deadline = System.currentTimeMillis() + 120000L;
             JSONObject mf = readJson(manifestFile(ctx, id));
             while (System.currentTimeMillis() < deadline) {
@@ -3705,6 +3903,115 @@ public final class Frameworks {
                 } catch (Throwable ignored) {
                 }
             }
+        }
+    }
+
+    /** capability 注册等待：manifest.capTimeout（秒）优先；Yunzai 默认 600s，其余 180s。 */
+    static long capabilityTimeoutMs(Context ctx, String id) {
+        try {
+            JSONObject mf = readJson(manifestFile(ctx, id));
+            if (mf != null) {
+                int sec = mf.optInt("capTimeout", 0);
+                if (sec > 0) {
+                    return Math.max(30, Math.min(900, sec)) * 1000L;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return ("yunzai".equals(id) ? 600000L : 180000L);
+    }
+
+    /** 从 caps.json 读历史 endpoint（文件半写/锁定时返回空串）。 */
+    static String capsEndpoint(Context ctx, String id) {
+        try {
+            File f = new File(new File(ctx.getFilesDir(), "aibot"), "caps.json");
+            if (!f.isFile()) {
+                return "";
+            }
+            JSONObject cfg = readJson(f);
+            if (cfg == null) {
+                return "";
+            }
+            JSONObject fws = cfg.optJSONObject("frameworks");
+            JSONObject rec = fws == null ? null : fws.optJSONObject(id);
+            return rec == null ? "" : rec.optString("endpoint", "").trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    static String capHealthUrl(String endpoint) {
+        String e = endpoint == null ? "" : endpoint.trim();
+        if (e.endsWith("/cap/dispatch")) {
+            return e.substring(0, e.length() - "/cap/dispatch".length()) + "/health";
+        }
+        if (e.endsWith("/cap")) {
+            return e + "/health";
+        }
+        if (e.endsWith("/health")) {
+            return e;
+        }
+        return e.endsWith("/") ? e + "health" : e + "/health";
+    }
+
+    /** GET 桥 /health，2 秒超时；200 且 JSON ok=true 视为就绪。 */
+    static boolean probeCapHealth(String url) {
+        java.net.HttpURLConnection c = null;
+        try {
+            java.net.URL u = new java.net.URL(url);
+            c = (java.net.HttpURLConnection) u.openConnection();
+            c.setConnectTimeout(2000);
+            c.setReadTimeout(2000);
+            c.setRequestMethod("GET");
+            int code = c.getResponseCode();
+            if (code != 200) {
+                return false;
+            }
+            java.io.InputStream in = c.getInputStream();
+            byte[] b = new byte[4096];
+            int n = in.read(b);
+            in.close();
+            if (n <= 0) {
+                return false;
+            }
+            String body = new String(b, 0, n, "UTF-8");
+            try {
+                return new JSONObject(body).optBoolean("ok", false);
+            } catch (Throwable t) {
+                return body.replace(" ", "").contains("\"ok\":true");
+            }
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (c != null) {
+                try {
+                    c.disconnect();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    /** caps.json 里该框架 last_seen 是否晚于本次启动；文件半写/锁定时返回 false。 */
+    static boolean capsRegisteredAfter(Context ctx, String id, long startedAtMs) {
+        try {
+            File f = new File(new File(ctx.getFilesDir(), "aibot"), "caps.json");
+            if (!f.isFile()) {
+                return false;
+            }
+            JSONObject cfg = readJson(f);
+            if (cfg == null) {
+                return false;
+            }
+            JSONObject fws = cfg.optJSONObject("frameworks");
+            JSONObject rec = fws == null ? null : fws.optJSONObject(id);
+            if (rec == null) {
+                return false;
+            }
+            double last = rec.optDouble("last_seen", 0d);
+            return last * 1000d >= startedAtMs - 1500d;
+        } catch (Throwable t) {
+            return false;
         }
     }
 
@@ -3832,7 +4139,8 @@ public final class Frameworks {
                             writeStateRaw(ctx, id, s);
                         }
                     }
-                    Thread w = new Thread(new StartWatcher(ctx, id, port), "fw-watch-" + id);
+                    Thread w = new Thread(new StartWatcher(ctx, id, port, startedAt),
+                            "fw-watch-" + id);
                     w.setDaemon(true);
                     w.start();
                     setPhase(ctx, id, "starting", "waiting-port", 70, "");
