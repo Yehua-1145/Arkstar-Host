@@ -1,5 +1,18 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.222（2026-12-06）
+
+- 新增「宿主安装」：框架未运行时也能从聚合市场下载安装 AstrBot 插件
+  （下载 → 剥顶层解压 → metadata 校验 → uv/pip 装依赖 → 重启框架生效）
+  真机验证：AstrBot 停止状态下安装 proactive_chat 成功，启动后插件正常加载
+- 新增市场兼容性标注：按插件 astrbot_version 对比本机 AstrBot 版本，
+  不兼容显示「需升级 AstrBot」并禁装（内置 4.26.7，市场部分插件要求 4.28+）
+- 修复：插件依赖安装被 PEP 668（EXTERNALLY-MANAGED）拦截
+  - provisioning 自动清理 EXTERNALLY-MANAGED
+  - astrbot/nonebot2/yunzai 启动环境注入 PIP_BREAK_SYSTEM_PACKAGES=1 + 清华源
+- 调试：新增 `--es fw hostinstall:<marketId>|<name>|<url>|<repo>` 便于验证
+
+
 ## 2.2.221（2026-12-06）
 
 - 设备/CPU 探测：新增 deviceProfile() 桥（SoC / CPU 型号 / 核心数与大核数 / 最大频率 / 内存 / 存储 / ABI / Android）

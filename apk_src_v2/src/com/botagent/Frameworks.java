@@ -622,6 +622,18 @@ public final class Frameworks {
         return s == null ? "" : s;
     }
 
+    /** PEP668：清掉 EXTERNALLY-MANAGED，避免 pip/uv 被系统策略拒绝（幂等）。 */
+    static void cleanPep668(Context ctx, Container c) {
+        try {
+            c.run(new String[]{"/bin/sh", "-c",
+                    "rm -f /usr/lib/python3.12/EXTERNALLY-MANAGED"
+                    + " /usr/lib/python3.13/EXTERNALLY-MANAGED 2>/dev/null; true"},
+                    20, null);
+            android.util.Log.i("botagent", "PEP668 清理完成");
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** 启动前统一注入宿主 host/token（capability/takeover 都执行）。 */
     static void ensureFrameworkHostConfig(Context ctx, String id, MainActivity ui) {
         try {
@@ -1567,6 +1579,9 @@ public final class Frameworks {
 
             // 3) 执行 install.steps[]
             importPhase(ui, id, "deps");
+            if ("python".equals(mf.optString("kind", "").trim().toLowerCase())) {
+                cleanPep668(ctx, c);
+            }
             String workdir = workdirOf(mf);
             if (workdir.contains("..")) {
                 String err = "manifest 的 run.workdir 非法：" + workdir;
@@ -3056,6 +3071,12 @@ public final class Frameworks {
                 }
                 android.util.Log.i("botagent", "FW[cap] " + id
                         + " env host=" + capHost + " token_set=" + (capToken.length() > 0));
+            }
+            // Python 框架统一关闭 PEP668 限制，pip/uv 才能装插件依赖
+            if ("astrbot".equals(id) || "nonebot2".equals(id) || "yunzai".equals(id)) {
+                sh.append("export PIP_BREAK_SYSTEM_PACKAGES=1\n");
+                sh.append("export PIP_DISABLE_PIP_VERSION_CHECK=1\n");
+                sh.append("export PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple\n");
             }
             JSONObject env = run.optJSONObject("env");
             if (env != null) {

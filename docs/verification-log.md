@@ -206,3 +206,17 @@ UI：设置→关于 设备信息区 + S 徽章正常显示
    内存 807~923MB 稳定（无泄漏趋势），无 OOM，13 个容器进程存活
 结论：严格 4GB 条件下，四框架能力共享稳定；已知体验点：Yunzai capability dispatch 比桥注册晚 15~60s
 ```
+
+### V-2026-12-06-022 宿主安装插件 + 市场兼容（2.2.222，真机）
+```
+设备：MI6 LineageOS（root），AstrBot 4.26.7
+1) 市场正常安装（框架运行中）：LivingMemory 2.16.1 安装成功并加载
+   已装列表：astrbot_plugin_arkstar_bridge / livingmemory
+2) 版本不兼容案例：meme_manager 5.5.2 要求 AstrBot >=4.28.2 → 安装失败（预期，市场已标注禁装）
+3) 宿主安装（AstrBot 停止）：proactive_chat v1.3.0-beta.2
+   FW[hostinstall] {"ok":true,"dir":"astrbot_plugin_proactive_chat","files":152,"deps":true,"needs_restart":true}
+   启动 AstrBot 后日志：Loaded plugin astrbot_plugin_proactive_chat（插件实例已创建）
+   已装列表出现该插件 ✅
+4) 能力桥：/api/cap/dispatch /help → astrbot:dispatch ✅
+5) 协议端：3001/6099 正常
+```

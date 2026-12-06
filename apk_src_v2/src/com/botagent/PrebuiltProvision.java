@@ -328,6 +328,9 @@ public final class PrebuiltProvision {
                                 + "容器未就绪，依赖 deferred";
                     }
                 }
+                if (containerOk) {
+                    Frameworks.cleanPep668(ctx, c);
+                }
                 for (String id : ids) {
                     boolean rootOk = Boolean.TRUE.equals(rootOkMap.get(id));
                     long unpack = unpackMs.containsKey(id) ? unpackMs.get(id) : 0L;

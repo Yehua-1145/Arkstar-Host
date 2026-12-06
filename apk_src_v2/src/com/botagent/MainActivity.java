@@ -1383,6 +1383,29 @@ class Bridge {
     }
 
     @JavascriptInterface
+    public String marketHostInstall(String marketId, String name,
+                                     String downloadUrl, String repo) {
+        return HostPluginInstaller.install(act, marketId, name, downloadUrl, repo).toString();
+    }
+
+    @JavascriptInterface
+    public String marketHostState() {
+        return HostPluginInstaller.state().toString();
+    }
+
+    @JavascriptInterface
+    public String astrbotVersion() {
+        try {
+            org.json.JSONObject mf = Frameworks.readJson(
+                    Frameworks.manifestFile(act, "astrbot"));
+            String v = mf == null ? "" : mf.optString("version", "").trim();
+            return v.length() > 0 ? v : "4.26.7";
+        } catch (Throwable t) {
+            return "4.26.7";
+        }
+    }
+
+    @JavascriptInterface
     public String frameworkModeGet() {
         try {
             org.json.JSONObject o = new org.json.JSONObject();
@@ -3349,6 +3372,17 @@ class FwJob implements Runnable {
             } else if ("provisionstate".equals(action)) {
                 out = PrebuiltProvision.state().toString();
                 act.uiLog("FW[provisionstate] " + out);
+            } else if ("hostinstall".equals(action)) {
+                String raw = spec.indexOf(':') >= 0
+                        ? spec.substring(spec.indexOf(':') + 1) : "";
+                String[] ps = raw.split("\\|", -1);
+                String marketId = ps.length > 0 ? ps[0].trim() : "";
+                String name = ps.length > 1 ? ps[1].trim() : "";
+                String url = ps.length > 2 ? ps[2].trim() : "";
+                String repo = ps.length > 3 ? ps[3].trim() : "";
+                out = HostPluginInstaller.install(act, marketId, name, url, repo).toString();
+                android.util.Log.i("botagent", "FW[hostinstall] " + out);
+                act.uiLog("FW[hostinstall] " + out);
             } else if ("provisionreset".equals(action)) {
                 out = PrebuiltProvision.reset(act).toString();
                 act.uiLog("FW[provisionreset] " + out);

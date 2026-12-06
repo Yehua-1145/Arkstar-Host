@@ -586,6 +586,18 @@ button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
   line-height:1.6;margin:8px 0}
 .fwdevtip.warn{border-color:rgba(232,184,75,.45);color:var(--amber);
   background:rgba(232,184,75,.07)}
+.pmdetails{margin-top:6px;font-size:11px;color:var(--dim)}
+.pmdetails summary{cursor:pointer;color:var(--amber)}
+.pmlog{max-height:120px;overflow:auto;white-space:pre-wrap;word-break:break-all;
+  margin:4px 0 0;padding:6px 8px;border:1px solid var(--line);border-radius:10px;
+  background:rgba(0,0,0,.18);color:var(--dim)}
+.pmwait{color:var(--amber)}
+.pmreq{font-size:11px;color:var(--dim);margin-left:4px}
+.pmbadge{font-size:10.5px;line-height:1;padding:4px 7px;border-radius:999px;
+  border:1px solid rgba(232,184,75,.45);color:var(--amber);
+  background:rgba(232,184,75,.08);white-space:nowrap}
+.pminst.pmblocked{opacity:.55;color:var(--dim);border-color:var(--line);
+  background:transparent}
 </style>
 </head>
 <body>
@@ -875,6 +887,7 @@ button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
             <button type="button" id="pm-search">搜索</button>
           </div>
           <div id="pm-market-msg" class="hint" style="margin-top:6px"></div>
+          <div id="pm-version-note" class="hint" style="margin-top:2px"></div>
           <div id="pm-market-list" style="margin-top:2px"><div class="fwempty">读取中…</div></div>
           <div class="pmpager" id="pm-pager" style="display:none">
             <button type="button" id="pm-prev">上一页</button>
@@ -4392,6 +4405,8 @@ var PM_INST_BUSY = false;
 var PM_INST_LIMIT = 30;
 var PM_UNINST = {};        // plugin_id -> 卸载中
 var PM_PENDING = {};       // market_id -> {busy, phase:"warning|error|ok", message}
+var PM_HOST_PENDING = {};  // market id/name -> 待重启
+var PM_HOST_TIMER = {};    // market_id -> 进度轮换定时器
 var PM_MARKET = {
   items: null, total: 0, page: 1, pageSize: 20, q: "",
   cached: false, err: "", loading: false
@@ -4474,6 +4489,8 @@ function pmInstalledRows(){
         ver: String(it.version || ""),
         src: src,
         stat: st,
+        pending: !!(it.pending_restart || it.pendingRestart ||
+          PM_HOST_PENDING[pid] || PM_HOST_PENDING[it.name]),
         openId: fwId,
         uninstall: src.cls === "market" ? pid : ""
       });
@@ -4538,6 +4555,7 @@ function pmPaintInstalled(){
          (r.ver ? '<span class="pmver">v' + fwEsc(String(r.ver).replace(/^v/i, "")) + '</span>' : '') +
          '</div>' +
          '<div class="pmmeta2"><span class="pmsrc ' + r.src.cls + '">' + r.src.label + '</span>' +
+         (r.pending ? '<span class="pmver pmwait">待重启</span>' : '') +
          '<span class="fwst ' + r.stat[1] + '">' + fwEsc(r.stat[0]) + '</span></div>' +
          btns + '</div>';
   }
@@ -4599,6 +4617,17 @@ function pmUninstall(pid, name){
 function pmPendHtml(mid){
   var p = mid ? PM_PENDING[mid] : null;
   if (!p) return "";
+  if (p.hostBusy){
+    return '<div class="pmmsg">' + fwEsc(p.message || "安装中…") + '</div>';
+  }
+  if (p.hostOk){
+    return '<div class="pmmsg ok">已安装，待重启加载</div>';
+  }
+  if (p.host && p.phase === "error"){
+    return '<div class="pmmsg err">' + fwEsc(p.message || "安装失败") + '</div>' +
+      (p.log ? '<details class="pmdetails"><summary>查看日志</summary><pre class="pmlog">' +
+        fwEsc(p.log) + '</pre></details>' : '');
+  }
   if (p.phase === "warning"){
     return '<div class="pmmsg warn">' + fwEsc(p.message || "版本检查未通过，确认后仍要安装") + '</div>' +
            '<div class="pmforce"><button type="button" data-pmforce="' + fwEsc(mid) +
@@ -4616,12 +4645,130 @@ function pmMarketMsg(t){
   el.textContent = t || "";
 }
 
+function pmAstrbotRunning(){
+  if (!FW_LIST) return false;
+  for (var i = 0; i < FW_LIST.length; i++){
+    var it = FW_LIST[i] || {};
+    var id = String(it.id || "");
+    if (!id) continue;
+    if (!(id.toLowerCase() === "astrbot" || /astrbot/i.test(String(it.name || "")))) continue;
+    var st = String(it.status || (FW_ST[id] && FW_ST[id].status) || "");
+    if (st === "running") return true;
+  }
+  return false;
+}
+function pmPanelUnreachable(msg){
+  return /面板|不可达|unreachable|not.?reachable|connect|连接|refused|超时|timeout/i.test(String(msg || ""));
+}
+function pmHostPhaseCycle(mid){
+  var phases = ["下载中…", "解压中…", "安装依赖…"];
+  var n = 0;
+  if (PM_HOST_TIMER[mid]) clearInterval(PM_HOST_TIMER[mid]);
+  PM_HOST_TIMER[mid] = setInterval(function(){
+    var p = PM_PENDING[mid];
+    if (!p || !p.hostBusy){ clearInterval(PM_HOST_TIMER[mid]); PM_HOST_TIMER[mid] = null; return; }
+    p.message = phases[n % phases.length];
+    n++;
+    if (!MOTION_LOCK){ try { pmPaintMarket(); } catch (e) {} }
+  }, 1200);
+}
+function pmHostInstall(mid, name, downloadUrl, repo){
+  if (!mid || !fwHasBridge("marketHostInstall")) return;
+  var p = PM_PENDING[mid];
+  if (p && p.busy) return;
+  PM_PENDING[mid] = {
+    busy: true, host: true, hostBusy: true, phase: "",
+    message: "下载中…", name: name || "", log: ""
+  };
+  pmHostPhaseCycle(mid);
+  try { pmPaintMarket(); } catch (e) {}
+  setTimeout(function(){
+    var raw = null;
+    try{ raw = call("marketHostInstall", mid, name || "", downloadUrl || "", repo || ""); }
+    catch(e){ raw = null; }
+    var r = fwJson(raw) || {};
+    if (PM_HOST_TIMER[mid]){ clearInterval(PM_HOST_TIMER[mid]); PM_HOST_TIMER[mid] = null; }
+    if (r.ok === true){
+      PM_PENDING[mid] = {
+        busy: false, host: true, hostOk: true, phase: "ok",
+        message: "已安装，" + (r.needs_restart === false ? "可直接使用" : "待重启加载"),
+        name: name || ""
+      };
+      PM_HOST_PENDING[mid] = true;
+      if (name) PM_HOST_PENDING[name] = true;
+      toast("已安装，重启框架后生效");
+      try { pmLoadInstalled("quiet"); } catch (e) {}
+    } else {
+      var log = String(r.log || r.error || "安装失败");
+      var lines = log.split("\n").slice(-8).join("\n");
+      PM_PENDING[mid] = {
+        busy: false, host: true, phase: "error",
+        message: String(r.error || "安装失败").slice(0, 180),
+        log: lines, name: name || ""
+      };
+    }
+    try { pmPaintMarket(); } catch (e) {}
+  }, 50);
+}
+
+var PM_ASTR_VERSION = "";
+function pmParseVer(v){
+  var m = String(v == null ? "" : v).match(/\d+(?:\.\d+){0,3}/);
+  if (!m) return [0];
+  return m[0].split(".").map(function(x){ return parseInt(x, 10) || 0; });
+}
+function pmVerCmp(a, b){
+  var n = Math.max(a.length, b.length);
+  for (var i = 0; i < n; i++){
+    var x = a[i] || 0, y = b[i] || 0;
+    if (x > y) return 1;
+    if (x < y) return -1;
+  }
+  return 0;
+}
+function pmAstrbotVersion(){
+  if (PM_ASTR_VERSION) return PM_ASTR_VERSION;
+  var raw = null;
+  try{
+    if (fwHasBridge("astrbotVersion")) raw = call("astrbotVersion");
+  }catch(e){ raw = null; }
+  var s = String(raw == null ? "" : raw).trim();
+  var m = s.match(/\d+(?:\.\d+){0,3}/);
+  // TODO: 临时回退到内置 AstrBot 版本；后端提供 astrbotVersion 后自动切换
+  PM_ASTR_VERSION = m ? m[0] : "4.26.7";
+  return PM_ASTR_VERSION;
+}
+function pmVersionOk(req, cur){
+  req = String(req == null ? "" : req).trim();
+  if (!req) return true;
+  var parts = req.split(/[,，;；\s]+/).filter(function(x){ return !!x; });
+  if (!parts.length) return true;
+  var ca = pmParseVer(cur);
+  for (var i = 0; i < parts.length; i++){
+    var m = parts[i].match(/^(>=|<=|>|<|==|=|~|\^)?\s*v?(\d+(?:\.\d+){0,3})/);
+    if (!m) continue;
+    var op = m[1] || ">=";
+    var ra = pmParseVer(m[2]);
+    var c = pmVerCmp(ca, ra);
+    if (op === ">=" && c < 0) return false;
+    if (op === ">" && c <= 0) return false;
+    if (op === "<=" && c > 0) return false;
+    if (op === "<" && c >= 0) return false;
+    if ((op === "=" || op === "==") && c !== 0) return false;
+    if ((op === "~" || op === "^") && c < 0) return false;
+  }
+  return true;
+}
+
 function pmPaintMarket(){
   if (MOTION_LOCK) return;
   var list = $("pm-market-list");
   if (!list) return;
   var M = PM_MARKET;
   var note = $("pm-market-note");
+  var vnote = $("pm-version-note");
+  var curVer = pmAstrbotVersion();
+  if (vnote) vnote.textContent = "本机 AstrBot " + curVer + " · 已过滤不兼容插件的安装按钮";
   var pager = $("pm-pager"), info = $("pm-pageinfo"), prev = $("pm-prev"), next = $("pm-next");
   if (note) note.textContent = "AstrBot 官方市场" + (M.cached && M.items ? "（缓存）" : "");
   if (M.err){
@@ -4642,6 +4789,8 @@ function pmPaintMarket(){
     return;
   }
   pmMarketMsg("共 " + M.total + " 个" + (M.q ? "（搜索：" + M.q + "）" : ""));
+  var astrun = pmAstrbotRunning();
+  var hostAvail = fwHasBridge("marketHostInstall");
   var h = "", i, it, mid, disp, author, ver, stars, p, btnTxt, disabled;
   for (i = 0; i < M.items.length; i++){
     it = M.items[i] || {};
@@ -4651,20 +4800,43 @@ function pmPaintMarket(){
     author = String(it.author || it.author_name || "");
     ver = String(it.version || "");
     stars = Number(it.stars);
+    var req = String(it.astrbot_version || it.astrbotVersion || it.requires_astrbot || "");
+    var compat = pmVersionOk(req, curVer);
     p = mid ? PM_PENDING[mid] : null;
-    disabled = !!(p && (p.busy || p.phase === "ok"));
-    btnTxt = (p && p.busy) ? "安装中…" : ((p && p.phase === "ok") ? "已安装" : "安装");
+    var hostMode = !astrun || !!(p && p.host);
+    var hostBusy = !!(p && p.hostBusy);
+    var hostOk = !!(p && p.hostOk);
+    disabled = !!(p && (p.busy || p.phase === "ok" || hostOk)) || (hostMode && !hostAvail);
+    btnTxt = hostMode
+      ? (hostBusy ? "安装中…" : (hostOk ? "待重启加载" : (hostAvail ? "宿主安装（不启动框架）" : "框架未运行")))
+      : ((p && p.busy) ? "安装中…" : ((p && p.phase === "ok") ? "已安装" : "安装"));
+    var downloadUrl = String(it.download_url || it.downloadUrl || "");
+    var repoUrl = String(it.repo || it.repository || "");
+    var instBtn;
+    if (!compat){
+      instBtn = '<button type="button" class="pminst pmblocked" data-pmblock="' +
+        fwEsc(mid) + '" data-req="' + fwEsc(req) + '" data-cur="' +
+        fwEsc(curVer) + '">需升级 AstrBot</button>';
+    } else if (hostMode){
+      instBtn = '<button type="button" class="pminst" data-pmhost="' + fwEsc(mid) +
+        '" data-name="' + fwEsc(disp) + '" data-download="' + fwEsc(downloadUrl) +
+        '" data-repo="' + fwEsc(repoUrl) + '"' + (disabled ? " disabled" : "") + '>' + btnTxt + '</button>';
+    } else {
+      instBtn = '<button type="button" class="pminst" data-pminst="' + fwEsc(mid) +
+        '" data-name="' + fwEsc(disp) + '" data-author="' + fwEsc(author) +
+        '" data-ver="' + fwEsc(ver) + '"' + (disabled ? " disabled" : "") + '>' + btnTxt + '</button>';
+    }
     h += '<div class="pmmrow">' +
          '<div class="pmmhead"><span class="pmmname">' + fwEsc(disp) + '</span>' +
+         (compat ? '' : '<span class="pmbadge">不兼容</span>') +
          (isFinite(stars) && stars > 0
            ? '<span class="pmmstars">★ ' + (stars >= 1000 ? (Math.round(stars / 100) / 10) + "k" : String(Math.round(stars))) + '</span>'
            : '') +
          '</div>' +
          '<div class="pmmmeta">' + (author ? "作者 " + fwEsc(author) : "作者 —") +
-         (ver ? " · v" + fwEsc(ver.replace(/^v/i, "")) : "") + '</div>' +
-         '<button type="button" class="pminst" data-pminst="' + fwEsc(mid) +
-         '" data-name="' + fwEsc(disp) + '" data-author="' + fwEsc(author) +
-         '" data-ver="' + fwEsc(ver) + '"' + (disabled ? " disabled" : "") + '>' + btnTxt + '</button>' +
+         (ver ? " · v" + fwEsc(ver.replace(/^v/i, "")) : "") +
+         (req ? ' · <span class="pmreq">需 AstrBot ' + fwEsc(req) + '</span>' : "") + '</div>' +
+         instBtn +
          pmPendHtml(mid) +
          '</div>';
   }
@@ -4735,11 +4907,16 @@ function pmInstall(mid, name, author, ver, ignoreCheck){
       PM_PENDING[mid] = Object.assign(base, {phase:"warning",
         message: msg || "版本检查未通过，确认后仍要安装"});
     } else {
-      PM_PENDING[mid] = Object.assign(base, {phase:"error", message: msg || "安装失败"});
+      var hostFallback = (pmPanelUnreachable(msg) || !pmAstrbotRunning()) &&
+        fwHasBridge("marketHostInstall");
+      PM_PENDING[mid] = Object.assign(base, {phase:"error", host:hostFallback,
+        message: msg || "安装失败"});
     }
   }).catch(function(e){
+    var em = (e && e.message ? e.message : "市场服务未就绪");
     PM_PENDING[mid] = {busy:false, phase:"error",
-      message: "安装失败：" + (e && e.message ? e.message : "市场服务未就绪"),
+      host: (pmPanelUnreachable(em) || !pmAstrbotRunning()) && fwHasBridge("marketHostInstall"),
+      message: "安装失败：" + em,
       name:name || "", author:author || "", ver:ver || ""};
   }).then(function(){
     try { pmPaintMarket(); } catch (e) {}
@@ -4855,6 +5032,19 @@ document.querySelectorAll(".mkseg").forEach(function(b){
           pmInstall(force, el.getAttribute("data-name") || "",
                     el.getAttribute("data-author") || "",
                     el.getAttribute("data-ver") || "", true);
+          return;
+        }
+        var host = el.getAttribute("data-pmhost");
+        if (host != null && host !== ""){
+          pmHostInstall(host, el.getAttribute("data-name") || "",
+                        el.getAttribute("data-download") || "",
+                        el.getAttribute("data-repo") || "");
+          return;
+        }
+        var block = el.getAttribute("data-pmblock");
+        if (block != null && block !== ""){
+          toast("该插件要求 AstrBot " + (el.getAttribute("data-req") || "更高版本") +
+                "，当前 " + (el.getAttribute("data-cur") || pmAstrbotVersion()));
           return;
         }
         var mid = el.getAttribute("data-pminst");
