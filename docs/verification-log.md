@@ -232,3 +232,11 @@ UI：设置→关于 设备信息区 + S 徽章正常显示
 6) 已装插件：bridge / livingmemory / proactive_chat / meme_manager
 7) 资源：容器 4.3G、AstrBot RSS 257MB、MemAvailable 3.7GB（6GB 设备）
 ```
+
+### V-2026-12-06-024 市场描述与兼容提示（2.2.224，真机截图确认）
+```
+聚合 → AstrBot 市场：卡片显示 名称/作者/版本/星标/版本要求 + 2 行描述
+  meme_manager 卡片：需 AstrBot >=4.28.2，按钮为「宿主安装（不启动框架）」（AstrBot 未运行）
+顶部提示：本机 AstrBot 4.30.3 · 已过滤不兼容插件的安装按钮
+共 3718 个插件可浏览
+```

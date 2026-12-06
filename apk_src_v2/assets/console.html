@@ -413,9 +413,9 @@
 .pmbtns button.del{border-color:rgba(244,119,109,.4);background:rgba(244,119,109,.08);color:#ffb3ad}
 .pmbtns button:disabled{opacity:.45}
 .pmmmeta{font-size:11.5px;color:var(--dim);margin-top:5px;word-break:break-all}
-.pmmdesc{font-size:11.5px;color:#a9c6c3;line-height:1.6;margin-top:4px;
+.pmmdesc{font-size:12.5px;color:#9fb0b8;line-height:1.55;margin-top:4px;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
-  overflow:hidden;word-break:break-all}
+  overflow:hidden;word-break:break-all;contain:content}
 .pmmsg{font-size:11.5px;line-height:1.6;margin-top:6px;word-break:break-all}
 .pmmsg.warn{color:var(--amber)}
 .pmmsg.err{color:#ffb3ad}
@@ -586,6 +586,8 @@ button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
   line-height:1.6;margin:8px 0}
 .fwdevtip.warn{border-color:rgba(232,184,75,.45);color:var(--amber);
   background:rgba(232,184,75,.07)}
+.fwdesc{font-size:12px;color:#9fb0b8;line-height:1.5;margin-top:4px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pmdetails{margin-top:6px;font-size:11px;color:var(--dim)}
 .pmdetails summary{cursor:pointer;color:var(--amber)}
 .pmlog{max-height:120px;overflow:auto;white-space:pre-wrap;word-break:break-all;
@@ -4802,6 +4804,7 @@ function pmPaintMarket(){
     stars = Number(it.stars);
     var req = String(it.astrbot_version || it.astrbotVersion || it.requires_astrbot || "");
     var compat = pmVersionOk(req, curVer);
+    var desc = String(it.desc || it.description || it.summary || "");
     p = mid ? PM_PENDING[mid] : null;
     var hostMode = !astrun || !!(p && p.host);
     var hostBusy = !!(p && p.hostBusy);
@@ -4836,6 +4839,7 @@ function pmPaintMarket(){
          '<div class="pmmmeta">' + (author ? "作者 " + fwEsc(author) : "作者 —") +
          (ver ? " · v" + fwEsc(ver.replace(/^v/i, "")) : "") +
          (req ? ' · <span class="pmreq">需 AstrBot ' + fwEsc(req) + '</span>' : "") + '</div>' +
+         (desc ? '<div class="pmmdesc">' + fwEsc(desc) + '</div>' : "") +
          instBtn +
          pmPendHtml(mid) +
          '</div>';
@@ -5141,6 +5145,7 @@ function kmPaintMarket(){
     var pkg = String(it.package || it.name || "");
     if (!pkg) continue;
     var name = String(it.name || pkg);
+    var desc = String(it.desc || it.description || it.summary || "");
     var ver = String(it.version || "");
     var dl = Number(it.downloads);
     var size = kmSize(it);
@@ -5155,6 +5160,7 @@ function kmPaintMarket(){
          '<div class="pmmmeta">' +
          (isFinite(dl) && dl > 0 ? "下载 " + kmNum(dl) + " · " : "") +
          '体积 ' + kmSizeText(size) + '</div>' +
+         (desc ? '<div class="pmmdesc">' + fwEsc(desc) + '</div>' : "") +
          (blocked
            ? '<div class="kmblocked">体积过大（4GB 设备不建议）' +
              (it.blocked_reason ? " · " + fwEsc(it.blocked_reason) : '') + '</div>'
@@ -6447,6 +6453,24 @@ function fwModeSet(id, mode){
   try { fwPaint(); } catch (e) {}
 }
 
+/* ---------- 框架卡片简介（固定文案） ---------- */
+var FW_DESC = {
+  astrbot: "Python 生态、插件最多，占用较高",
+  koishi: "Node 生态、轻量，适合低配",
+  nonebot2: "Python 轻量，适合二次开发",
+  yunzai: "Node 生态，群管/娱乐插件多"
+};
+function fwDescOf(id, it){
+  var key = String(id || "").toLowerCase();
+  var name = String((it && it.name) || "").toLowerCase();
+  if (FW_DESC[key]) return FW_DESC[key];
+  if (name.indexOf("astrbot") >= 0) return FW_DESC.astrbot;
+  if (name.indexOf("koishi") >= 0) return FW_DESC.koishi;
+  if (name.indexOf("nonebot") >= 0) return FW_DESC.nonebot2;
+  if (name.indexOf("yunzai") >= 0) return FW_DESC.yunzai;
+  return "";
+}
+
 /* ---------- 设备能力提示 ---------- */
 var DEV = null;
 function devNum(v){ var n = Number(v); return isFinite(n) ? n : 0; }
@@ -6636,6 +6660,7 @@ function fwPaint(){
     var mode = fwModeOf(id, it, st);
     var modeCtl = fwModeControl(id, mode);
     var modeHint = fwModeHint(mode);
+    var fdesc = fwDescOf(id, it);
     var pst = Object.assign({}, it, st);
     var extra = "";
     if (starting) extra = fwProgressHtml(pst, stt);
@@ -6658,6 +6683,7 @@ function fwPaint(){
          '<div class="fwtop"><span class="fwname">' + fwEsc(it.name || id) + ver +
          fwModeBadge(mode) + '</span>' +
          '<span class="fwst ' + b[1] + '">' + b[0] + '</span></div>' +
+         (fdesc ? '<div class="fwdesc">' + fwEsc(fdesc) + '</div>' : "") +
          (meta ? '<div class="fwmeta">' + fwEsc(meta) + '</div>' : "") +
          modeCtl +
          extra +
