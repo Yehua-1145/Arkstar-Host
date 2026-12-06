@@ -102,3 +102,10 @@
 - tab 切换（8 次）：135 帧 / Janky 7.41% / 50th 7ms / 95th 19ms / 99th 23ms ✅ ≤10%
 - 控制页分组切换：动画实现完成（20ms stagger 前 8 张）；样本帧数少，待人工体感确认
 - 约束：仅 transform/opacity；reduced-motion 关闭全部动画；#main 无 transition
+
+### V-2026-12-06-014 稳定性与启动进度（2.2.192）
+- 修复 StackOverflowError（RuntimeManager.log 自递归）；启动 90 秒日志无 StackOverflow/FATAL ✅
+- 孤儿清理：6099/8080 恢复监听；协议端运行中（QQ 未登录 → 3001 不监听属预期）
+- 框架启动进度：点启动后卡片显示「等待协议端（3s）」+ 10% 进度条，按钮变「启动中…」✅
+- 底部 tab「市场」已显示为「聚合」✅
+- 待办：QQ 登录后才能验证 3001/框架正式启动/能力共享 captest

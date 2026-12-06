@@ -39,7 +39,21 @@ public final class PrebuiltProvision {
     }
 
     public static boolean busy() {
-        return busy;
+        if (!busy) {
+            return false;
+        }
+        // 卡死超过 15 分钟视为失效，不能再无限阻塞协议端重启
+        if (startedAt > 0 && System.currentTimeMillis() - startedAt > 15L * 60L * 1000L) {
+            synchronized (LOCK) {
+                busy = false;
+                running = false;
+                phase = "deferred";
+                errorText = "预装超时 15 分钟，已强制释放";
+                logText = errorText;
+            }
+            return false;
+        }
+        return true;
     }
 
     /** 控制台桥：{busy,current,phase,elapsedMs,done:[ids],depsReady:[ids],error}。 */
@@ -73,6 +87,14 @@ public final class PrebuiltProvision {
     /** 启动/恢复时调用；有资产且未完成才起后台线程，绝不阻塞 UI。 */
     public static void provisionAsync(MainActivity ui) {
         synchronized (LOCK) {
+            if (running && startedAt > 0
+                    && System.currentTimeMillis() - startedAt > 15L * 60L * 1000L) {
+                running = false;
+                busy = false;
+                phase = "deferred";
+                errorText = "预装超时 15 分钟，已强制释放";
+                logText = errorText;
+            }
             if (running || noPrebuilt) {
                 return;
             }
@@ -737,7 +759,7 @@ public final class PrebuiltProvision {
                         note("deps deferred：dpkg/apt 锁等待超时 " + id);
                         return false;
                     }
-                    int sec = timeout > 0 ? Math.min(timeout, 3600) : 600;
+                    int sec = timeout > 0 ? Math.min(timeout, 900) : 600;
                     note("deps " + id + " 步骤 " + (i + 1) + "/" + steps.length());
                     boolean thisUv = false;
                     if (useUv && step.contains("pip install")) {

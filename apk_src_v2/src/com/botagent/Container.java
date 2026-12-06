@@ -524,6 +524,18 @@ public class Container {
     }
 
     /** 同上，额外指定 proot 的工作目录（-w）。 */
+    private static long readPid(java.io.File f) {
+        try {
+            if (!f.isFile()) {
+                return 0;
+            }
+            String s = new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8").trim();
+            return s.matches("\\d{1,10}") ? Long.parseLong(s) : 0;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     public String run(String[] argv, int timeoutSec, MainActivity ui,
                       java.util.List<String> extraBinds, String workdir) {
         try {
@@ -542,11 +554,33 @@ public class Container {
             for (String a : argv) {
                 cmd.add(a);
             }
-            ProcessBuilder pb = new ProcessBuilder(cmd);
+            // 用宿主机 shell 包一层，把 proot 的 pid 写文件；超时可按 pid 杀整棵进程树
+            java.io.File pidFile = new java.io.File(ctx.getCacheDir(),
+                    "run_" + System.nanoTime() + ".pid");
+            java.util.List<String> host = new java.util.ArrayList<String>();
+            host.add("/system/bin/sh");
+            host.add("-c");
+            host.add("echo $$ > " + pidFile.getAbsolutePath().replace("'", "")
+                    + "; exec \"$@\"");
+            host.add("/bin/sh");
+            host.addAll(cmd);
+            ProcessBuilder pb = new ProcessBuilder(host);
             pb.redirectErrorStream(true);
             prootEnv(pb);
             Process p = pb.start();
+            long prootPid = 0;
+            for (int i = 0; i < 50; i++) {
+                prootPid = readPid(pidFile);
+                if (prootPid > 0) {
+                    break;
+                }
+                Thread.sleep(20);
+            }
             StringBuilder sb = new StringBuilder();
+            RunWatchdog wd = new RunWatchdog(p, pidFile, timeoutSec * 1000L);
+            Thread wt = new Thread(wd, "container-timeout");
+            wt.setDaemon(true);
+            wt.start();
             InputStream in = p.getInputStream();
             byte[] b = new byte[8192];
             long deadline = System.currentTimeMillis() + timeoutSec * 1000L;
@@ -561,13 +595,15 @@ public class Container {
                         }
                     }
                 }
-                if (System.currentTimeMillis() > deadline) {
-                    p.destroy();
+                if (wd.fired || System.currentTimeMillis() > deadline) {
                     sb.append("\n(超时)");
                     break;
                 }
             }
+            wd.done = true;
+            wt.interrupt();
             p.waitFor();
+            pidFile.delete();
             return sb.toString();
         } catch (Exception e) {
             String msg = "运行失败：" + e;
@@ -576,5 +612,54 @@ public class Container {
             }
             return msg;
         }
+    }
+}
+
+/** proot 命令超时看门狗：到点按 pid 杀整棵树，避免 silent read 永远阻塞。 */
+class RunWatchdog implements Runnable {
+
+    private final Process p;
+    private final java.io.File pidFile;
+    private final long timeoutMs;
+    volatile boolean done = false;
+    volatile boolean fired = false;
+
+    RunWatchdog(Process p, java.io.File pidFile, long timeoutMs) {
+        this.p = p;
+        this.pidFile = pidFile;
+        this.timeoutMs = timeoutMs;
+    }
+
+    @Override
+    public void run() {
+        try {
+            Thread.sleep(Math.max(1000L, timeoutMs));
+        } catch (InterruptedException ie) {
+            return;
+        }
+        if (done) {
+            return;
+        }
+        fired = true;
+        long pid = 0;
+        try {
+            if (pidFile.isFile()) {
+                String s = new String(java.nio.file.Files.readAllBytes(
+                        pidFile.toPath()), "UTF-8").trim();
+                if (s.matches("\\d{1,10}")) {
+                    pid = Long.parseLong(s);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (pid > 0) {
+            ProcessJanitor.killTree((int) pid);
+        }
+        try {
+            p.destroyForcibly();
+        } catch (Throwable ignored) {
+        }
+        android.util.Log.i("botagent", "Container timeout kill pid=" + pid
+                + " timeout=" + timeoutMs + "ms");
     }
 }

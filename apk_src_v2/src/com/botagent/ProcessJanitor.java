@@ -1,0 +1,298 @@
+package com.botagent;
+
+import android.content.Context;
+
+import java.io.File;
+import java.util.ArrayList;
+
+/**
+ * 启动自愈：清理上一会话遗留的 python/proot 孤儿，检查端口与 qq_bot 单实例。
+ * 只处理本应用 uid 的进程，且只杀 ppid==1 且启动时间早于当前 App 进程的旧进程。
+ */
+final class ProcessJanitor {
+
+    private ProcessJanitor() {
+    }
+
+    static boolean portAlive(int port) {
+        java.net.Socket s = null;
+        try {
+            s = new java.net.Socket();
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", port), 400);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            try {
+                if (s != null) {
+                    s.close();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** 协议端完整就绪：3001 + 6099 都可连，且还有 napcat/proot 进程。 */
+    static boolean protocolReady(Context ctx) {
+        if (!portAlive(3001)) {
+            return false;
+        }
+        return protocolRuntimeReady(ctx);
+    }
+
+    /**
+     * 协议端运行时是否在跑：6099 + napcat/proot 进程即可。
+     * QQ 未登录时 NapCat 处于 waiting_qrcode，3001 本来就不监听，不能据此重启协议端。
+     */
+    static boolean protocolRuntimeReady(Context ctx) {
+        if (portAlive(6099) && napcatProcessAlive()) {
+            return true;
+        }
+        // 6099 还没监听时，用 webui 的 nap_state 判断：扫码/登出/在线都算协议端在运行
+        if (napcatProcessAlive()) {
+            try {
+                org.json.JSONObject q = new org.json.JSONObject(
+                        new NativeApi(ctx).get("/api/qq"));
+                String st = q.optString("nap_state", "");
+                if ("waiting_qrcode".equals(st) || "generating_qrcode".equals(st)
+                        || "logged_out".equals(st) || "online".equals(st)) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
+    private static boolean napcatProcessAlive() {
+        try {
+            File[] ps = new File("/proc").listFiles();
+            if (ps == null) {
+                return false;
+            }
+            for (File d : ps) {
+                if (!d.getName().matches("\\d+")) {
+                    continue;
+                }
+                String c = cmdline(Integer.parseInt(d.getName()));
+                if (c.contains("napcat") || c.contains("run-napcat-run")) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    static String cmdline(int pid) {
+        try {
+            byte[] b = new byte[4096];
+            java.io.FileInputStream in = new java.io.FileInputStream(
+                    "/proc/" + pid + "/cmdline");
+            int n = in.read(b);
+            in.close();
+            if (n <= 0) {
+                return "";
+            }
+            return new String(b, 0, n, "UTF-8").replace('\0', ' ').trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static String status(int pid) {
+        try {
+            byte[] b = new byte[4096];
+            java.io.FileInputStream in = new java.io.FileInputStream(
+                    "/proc/" + pid + "/status");
+            int n = in.read(b);
+            in.close();
+            return n <= 0 ? "" : new String(b, 0, n, "UTF-8");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    static int ppid(int pid) {
+        String s = status(pid);
+        for (String line : s.split("\n")) {
+            if (line.startsWith("PPid:")) {
+                try {
+                    return Integer.parseInt(line.substring(5).trim());
+                } catch (Throwable ignored) {
+                    return -1;
+                }
+            }
+        }
+        return -1;
+    }
+
+    static int uid(int pid) {
+        String s = status(pid);
+        for (String line : s.split("\n")) {
+            if (line.startsWith("Uid:")) {
+                String[] a = line.substring(4).trim().split("\\s+");
+                try {
+                    return Integer.parseInt(a[0]);
+                } catch (Throwable ignored) {
+                    return -1;
+                }
+            }
+        }
+        return -1;
+    }
+
+    /** /proc/pid/stat 第 22 列（starttime）。 */
+    static long startTime(int pid) {
+        try {
+            String s = new String(java.nio.file.Files.readAllBytes(
+                    java.nio.file.Paths.get("/proc/" + pid + "/stat")), "UTF-8");
+            int r = s.lastIndexOf(')');
+            if (r < 0) {
+                return -1;
+            }
+            String[] f = s.substring(r + 2).trim().split("\\s+");
+            if (f.length < 20) {
+                return -1;
+            }
+            return Long.parseLong(f[19]);
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** 当前 App 进程的启动时间，用于区分旧会话。 */
+    static long selfStartTime() {
+        return startTime(android.os.Process.myPid());
+    }
+
+    static boolean isAlivePid(int pid) {
+        return pid > 0 && new File("/proc/" + pid).exists();
+    }
+
+    static void kill(int pid) {
+        if (pid <= 0 || pid == android.os.Process.myPid()) {
+            return;
+        }
+        try {
+            android.os.Process.killProcess(pid);
+        } catch (Throwable ignored) {
+        }
+        try {
+            Runtime.getRuntime().exec(new String[]{"kill", "-9", String.valueOf(pid)});
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 杀掉 pid 及其全部后代（用于 proot 超时）。 */
+    static void killTree(int root) {
+        if (root <= 0) {
+            return;
+        }
+        ArrayList<Integer> all = new ArrayList<Integer>();
+        collect(root, all, 0);
+        for (int i = all.size() - 1; i >= 0; i--) {
+            kill(all.get(i));
+        }
+    }
+
+    private static void collect(int pid, ArrayList<Integer> out, int depth) {
+        if (depth > 8 || out.contains(pid)) {
+            return;
+        }
+        out.add(pid);
+        try {
+            File[] ps = new File("/proc").listFiles();
+            if (ps == null) {
+                return;
+            }
+            for (File d : ps) {
+                if (!d.getName().matches("\\d+")) {
+                    continue;
+                }
+                int c = Integer.parseInt(d.getName());
+                if (ppid(c) == pid) {
+                    collect(c, out, depth + 1);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 清理上一会话遗留的 qq_bot/webui/proot 安装/协议端孤儿。 */
+    static int cleanupStale(Context ctx) {
+        int killed = 0;
+        try {
+            long selfStart = selfStartTime();
+            int myUid = android.os.Process.myUid();
+            int myPid = android.os.Process.myPid();
+            File[] ps = new File("/proc").listFiles();
+            if (ps == null) {
+                return 0;
+            }
+            for (File d : ps) {
+                if (!d.getName().matches("\\d+")) {
+                    continue;
+                }
+                int pid = Integer.parseInt(d.getName());
+                if (pid == myPid || uid(pid) != myUid || ppid(pid) != 1) {
+                    continue;
+                }
+                long st = startTime(pid);
+                if (st <= 0 || selfStart <= 0 || st >= selfStart) {
+                    continue;
+                }
+                String c = cmdline(pid);
+                boolean bot = c.contains("qq_bot.py");
+                boolean web = c.contains("webui.py");
+                boolean inst = c.contains("proot") && (c.contains("install-")
+                        || c.contains("run-napcat-run") || c.contains("fw_"));
+                if (!bot && !web && !inst) {
+                    continue;
+                }
+                killTree(pid);
+                killed++;
+                android.util.Log.i("botagent", "JANITOR kill stale pid=" + pid
+                        + " ppid=1 cmd=" + c);
+                if (bot) {
+                    new File(ctx.getFilesDir(), "aibot/qq_bot.pid").delete();
+                }
+                if (web) {
+                    new File(ctx.getFilesDir(), "aibot/webui.pid").delete();
+                }
+            }
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "JANITOR 清理失败 " + t);
+        }
+        android.util.Log.i("botagent", "JANITOR 清理孤儿完成 killed=" + killed);
+        return killed;
+    }
+
+    /** qq_bot.pid 指向的进程若不属于当前 App 且不是孤儿，也算旧进程。 */
+    static int staleQqBotPid(Context ctx) {
+        try {
+            File f = new File(ctx.getFilesDir(), "aibot/qq_bot.pid");
+            if (!f.isFile()) {
+                return 0;
+            }
+            int pid = Integer.parseInt(new String(java.nio.file.Files.readAllBytes(
+                    f.toPath()), "UTF-8").trim());
+            if (!isAlivePid(pid)) {
+                f.delete();
+                return 0;
+            }
+            if (!cmdline(pid).contains("qq_bot.py")) {
+                f.delete();
+                return 0;
+            }
+            if (ppid(pid) == android.os.Process.myPid()) {
+                return 0; // 当前 App 管理，保留
+            }
+            killTree(pid);
+            f.delete();
+            return pid;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+}

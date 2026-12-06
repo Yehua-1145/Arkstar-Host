@@ -50,6 +50,15 @@ public final class Frameworks {
     /** 正在启动的框架 id，防重复点启动。 */
     private static final java.util.Set<String> STARTING =
             java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+    /** 等待协议端就绪的框架 id。 */
+    private static final java.util.Set<String> QUEUED =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+    /** 每框架崩溃后自动重试次数（最多 2 次）。 */
+    private static final java.util.Map<String, Integer> CRASH_RETRY =
+            java.util.Collections.synchronizedMap(new java.util.HashMap<String, Integer>());
+    /** 内存中的实时启动进度：{status,phase,progress,phaseText,error,startedAt}。 */
+    private static final java.util.Map<String, JSONObject> PROGRESS =
+            java.util.Collections.synchronizedMap(new java.util.HashMap<String, JSONObject>());
     private static final String ASSET_DIR = "frameworks";
     private static final int PORT_SPAN = 50;
 
@@ -418,6 +427,127 @@ public final class Frameworks {
     /** 是否有框架正在 start 过程中（预装用来让路）。 */
     static boolean anyStarting() {
         return !STARTING.isEmpty();
+    }
+
+    static String phaseText(String phase) {
+        if ("queued".equals(phase) || "waiting-protocol".equals(phase)) {
+            return "等待 QQ 登录/协议端就绪";
+        }
+        if ("spawning".equals(phase)) {
+            return "正在启动进程";
+        }
+        if ("waiting-port".equals(phase)) {
+            return "等待健康端口";
+        }
+        if ("health".equals(phase)) {
+            return "健康检查中";
+        }
+        if ("running".equals(phase)) {
+            return "运行中";
+        }
+        if ("crashed".equals(phase)) {
+            return "已崩溃";
+        }
+        if ("failed".equals(phase)) {
+            return "启动失败";
+        }
+        return "已停止";
+    }
+
+    /** 更新内存进度并同步 state 文件字段。 */
+    static void setPhase(Context ctx, String id, String status, String phase,
+                         int progress, String error) {
+        try {
+            JSONObject p;
+            synchronized (PROGRESS) {
+                p = PROGRESS.get(id);
+                if (p == null) {
+                    p = new JSONObject();
+                    p.put("startedAt", System.currentTimeMillis());
+                    PROGRESS.put(id, p);
+                }
+                p.put("status", status == null ? "" : status);
+                p.put("phase", phase == null ? "" : phase);
+                p.put("progress", Math.max(0, Math.min(100, progress)));
+                p.put("phaseText", phaseText(phase));
+                p.put("error", error == null ? "" : clip(error, 200));
+            }
+            if (ctx != null) {
+                JSONObject st = readState(ctx, id);
+                String stStatus = status == null ? "stopped" : status;
+                // 内部进程状态仍用 running，进度对外用 starting，避免 Runner/看门狗判定断裂
+                if ("starting".equals(stStatus)) {
+                    stStatus = "running";
+                } else if ("queued".equals(stStatus)) {
+                    stStatus = "waiting-protocol";
+                }
+                if ("running".equals(stStatus) && "running".equals(st.optString("status", ""))) {
+                    stStatus = "running";
+                }
+                st.put("status", stStatus);
+                st.put("phase", phase == null ? "" : phase);
+                st.put("progress", Math.max(0, Math.min(100, progress)));
+                st.put("phaseText", phaseText(phase));
+                if (error != null && error.length() > 0) {
+                    st.put("lastError", clip(error, 200));
+                }
+                writeState(ctx, id, st);
+            }
+            android.util.Log.i("botagent", "FW[start:" + id + "] phase="
+                    + phase + " progress=" + progress
+                    + (error != null && error.length() > 0 ? " error=" + clip(error, 120) : ""));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static JSONObject progressSnapshot(Context ctx, String id, JSONObject state) {
+        try {
+            JSONObject p;
+            synchronized (PROGRESS) {
+                p = PROGRESS.get(id);
+            }
+            if (p != null) {
+                JSONObject o = new JSONObject();
+                o.put("status", p.optString("status", "starting"));
+                o.put("phase", p.optString("phase", "spawning"));
+                o.put("phaseText", p.optString("phaseText", phaseText(p.optString("phase"))));
+                o.put("progress", p.optInt("progress", 0));
+                long at = p.optLong("startedAt", 0);
+                o.put("elapsedMs", at > 0 ? Math.max(0, System.currentTimeMillis() - at) : 0L);
+                o.put("error", p.optString("error", ""));
+                return o;
+            }
+            // 无内存进度：按 state 给保守值
+            String status = normalizeStatus(state);
+            JSONObject o = new JSONObject();
+            if ("running".equals(status)) {
+                o.put("phase", "running");
+                o.put("progress", 100);
+                o.put("status", "running");
+            } else if ("waiting-protocol".equals(status)) {
+                o.put("phase", "waiting-protocol");
+                o.put("progress", 10);
+                o.put("status", "queued");
+            } else if ("crashed".equals(status)) {
+                o.put("phase", "crashed");
+                o.put("progress", 0);
+                o.put("status", "crashed");
+            } else if ("error".equals(status)) {
+                o.put("phase", "failed");
+                o.put("progress", 0);
+                o.put("status", "failed");
+            } else {
+                o.put("phase", "stopped");
+                o.put("progress", 0);
+                o.put("status", "stopped");
+            }
+            o.put("phaseText", phaseText(o.optString("phase")));
+            o.put("elapsedMs", 0L);
+            o.put("error", state.optString("lastError", ""));
+            return o;
+        } catch (Throwable t) {
+            return new JSONObject();
+        }
     }
 
     // ---------- 安装进度（给 frameworkImportState 桥 / uiLog 用） ----------
@@ -1155,7 +1285,7 @@ public final class Frameworks {
                 if (step == null || step.trim().length() == 0) {
                     continue;
                 }
-                int sec = timeout > 0 ? Math.min(timeout, 3600) : 600;
+                int sec = timeout > 0 ? Math.min(timeout, 900) : 600;
                 importNote(ui, id, "deps 步骤 " + (i + 1) + "/" + steps.length());
                 // 外层 timeout 保证命令一定会返回；标记里带退出码，c.run 本身不给码。
                 String wrapped = "timeout " + sec + " /bin/sh -c " + shq(step)
@@ -2427,6 +2557,27 @@ public final class Frameworks {
             if ("running".equals(cur) && oldPid > 0 && alive(oldPid)) {
                 return "已在运行（端口 " + st.optInt("port", 0) + "）";
             }
+            // 协议端未就绪（3001/6099/进程任一不满足）：排队，不直接失败
+            if (!ProtocolHeal.ready(ctx)) {
+                if (!QUEUED.add(id)) {
+                    return "queued（已在等待协议端就绪）";
+                }
+                try {
+                    JSONObject qs = freshState();
+                    qs.put("status", "waiting-protocol");
+                    qs.put("pid", 0);
+                    qs.put("port", 0);
+                    qs.put("startedAt", System.currentTimeMillis());
+                    qs.put("lastError", "等待 QQ 登录/协议端就绪（3001），最多 180 秒");
+                    writeState(ctx, id, qs);
+                    setPhase(ctx, id, "queued", "waiting-protocol", 10,
+                            "等待 QQ 登录/协议端就绪");
+                } catch (Throwable ignored) {
+                }
+                ProtocolHeal.requestStart(ctx);
+                new Thread(new ProtocolGate(ctx, id, c, ui), "fw-gate-" + id).start();
+                return "queued（等待协议端就绪，最多 180 秒）";
+            }
             // AstrBot 是反向 ws 服务端：启动前确保 NapCat 有一个连 6199 的 ws 客户端
             if ("astrbot".equals(id)) {
                 JSONObject bridge = ensureAstrBotBridge(ctx, ui);
@@ -2523,6 +2674,7 @@ public final class Frameworks {
             ns.put("startedAt", now);
             ns.put("lastError", "");
             writeState(ctx, id, ns);
+            setPhase(ctx, id, "starting", "spawning", 30, "");
 
             Thread t = new Thread(new Runner(ctx, id, c, workdir, port), "fw-" + id);
             t.setDaemon(true);
@@ -2531,6 +2683,7 @@ public final class Frameworks {
         } catch (Throwable t) {
             try {
                 setErrorState(ctx, id, "启动异常：" + t);
+                setPhase(ctx, id, "failed", "failed", 0, "启动异常：" + t);
             } catch (Throwable ignored) {
             }
             return "启动失败：" + t;
@@ -2565,6 +2718,7 @@ public final class Frameworks {
             st.put("startedAt", 0);
             st.put("lastError", "");
             writeState(ctx, id, st);
+            setPhase(ctx, id, "stopped", "stopped", 0, "");
             try {
                 new File(c.dir(), "tmp/.fw_" + id + ".pid").delete();
             } catch (Throwable ignored) {
@@ -2640,6 +2794,15 @@ public final class Frameworks {
                 }
             }
             out.put("lastError", errTxt);
+            JSONObject lp = progressSnapshot(ctx, id, st);
+            out.put("phase", lp.optString("phase", "stopped"));
+            out.put("phaseText", lp.optString("phaseText", phaseText(lp.optString("phase"))));
+            out.put("progress", lp.optInt("progress", 0));
+            out.put("elapsedMs", lp.optLong("elapsedMs", 0));
+            out.put("error", lp.optString("error", ""));
+            if (lp.has("status")) {
+                out.put("status", lp.optString("status", out.optString("status")));
+            }
         } catch (Throwable t) {
             try {
                 out.put("lastError", "状态读取失败：" + t);
@@ -3059,6 +3222,106 @@ public final class Frameworks {
      * 命名线程（不用匿名内部类）：启动 proot，等脚本写回 pid，随后把输出实时写进
      * logs/run.log，进程退出时更新 .state.json。
      */
+    static final class StartWatcher implements Runnable {
+
+        private final Context ctx;
+        private final String id;
+        private final int port;
+
+        StartWatcher(Context ctx, String id, int port) {
+            this.ctx = ctx;
+            this.id = id;
+            this.port = port;
+        }
+
+        @Override
+        public void run() {
+            long deadline = System.currentTimeMillis() + 120000L;
+            JSONObject mf = readJson(manifestFile(ctx, id));
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    JSONObject st = readState(ctx, id);
+                    if (!"running".equals(normalizeStatus(st))
+                            && !"starting".equals(st.optString("status", ""))) {
+                        return;
+                    }
+                    if (port > 0 && ProcessJanitor.portAlive(port)) {
+                        setPhase(ctx, id, "starting", "health", 90, "");
+                        if (mf == null || probeHealthy(mf, st)) {
+                            setPhase(ctx, id, "running", "running", 100, "");
+                            return;
+                        }
+                    }
+                    Thread.sleep(1500L);
+                } catch (InterruptedException ie) {
+                    return;
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    static final class ProtocolGate implements Runnable {
+
+        private final Context ctx;
+        private final String id;
+        private final Container c;
+        private final MainActivity ui;
+
+        ProtocolGate(Context ctx, String id, Container c, MainActivity ui) {
+            this.ctx = ctx;
+            this.id = id;
+            this.c = c;
+            this.ui = ui;
+        }
+
+        @Override
+        public void run() {
+            try {
+                boolean ok = ProtocolHeal.waitReady(ctx, 180000L);
+                if (!ok) {
+                    setErrorState(ctx, id, "协议端 180 秒未就绪（3001/6099）");
+                    return;
+                }
+                android.util.Log.i("botagent", "FW queue " + id + "：协议端就绪，自动启动");
+                start(ctx, id, c, ui);
+            } catch (Throwable t) {
+                setErrorState(ctx, id, "协议端等待异常：" + t);
+            } finally {
+                QUEUED.remove(id);
+            }
+        }
+    }
+
+    static final class CrashRetry implements Runnable {
+
+        private final Context ctx;
+        private final String id;
+        private final Container c;
+        private final MainActivity ui;
+
+        CrashRetry(Context ctx, String id, Container c, MainActivity ui) {
+            this.ctx = ctx;
+            this.id = id;
+            this.c = c;
+            this.ui = ui;
+        }
+
+        @Override
+        public void run() {
+            try {
+                if (!ProtocolHeal.waitReady(ctx, 180000L)) {
+                    setErrorState(ctx, id, "崩溃后等待协议端超时");
+                    return;
+                }
+                android.util.Log.i("botagent", "FW crash " + id + "：协议端就绪，自动重启");
+                start(ctx, id, c, ui);
+            } catch (Throwable t) {
+                setErrorState(ctx, id, "崩溃自动重启异常：" + t);
+            }
+        }
+    }
+
     static final class Runner implements Runnable {
 
         private final Context ctx;
@@ -3122,6 +3385,10 @@ public final class Frameworks {
                             writeStateRaw(ctx, id, s);
                         }
                     }
+                    Thread w = new Thread(new StartWatcher(ctx, id, port), "fw-watch-" + id);
+                    w.setDaemon(true);
+                    w.start();
+                    setPhase(ctx, id, "starting", "waiting-port", 70, "");
                 } else {
                     // 没拿到 pid 也继续跑，stop() 会用脚本名兜底
                     synchronized (LOCK) {
@@ -3152,8 +3419,37 @@ public final class Frameworks {
                         if (rc == 0) {
                             s.put("status", "stopped");
                         } else {
-                            s.put("status", "error");
-                            s.put("lastError", "进程退出码 " + rc);
+                            String lg = "";
+                            try {
+                                lg = tail(readText(runLog(ctx, id)), 1200);
+                            } catch (Throwable ignored) {
+                            }
+                            boolean protoCrash = lg.contains("ConnectionRefused")
+                                    || lg.contains("ECONNREFUSED")
+                                    || lg.contains("127.0.0.1:3001");
+                            s.put("status", protoCrash ? "crashed" : "error");
+                            s.put("lastError", protoCrash
+                                    ? "ConnectionRefused：" + tail(lg, 200)
+                                    : "进程退出码 " + rc);
+                            writeStateRaw(ctx, id, s);
+                            setPhase(ctx, id,
+                                    protoCrash ? "crashed" : "failed",
+                                    protoCrash ? "crashed" : "failed",
+                                    70, s.optString("lastError", ""));
+                            if (protoCrash) {
+                                int retryN = CRASH_RETRY.containsKey(id)
+                                        ? CRASH_RETRY.get(id) : 0;
+                                if (retryN < 2) {
+                                    CRASH_RETRY.put(id, retryN + 1);
+                                    android.util.Log.i("botagent", "FW crash " + id
+                                            + " 自动重试 " + (retryN + 1) + "/2");
+                                    Thread rt = new Thread(new CrashRetry(ctx, id, c, null),
+                                            "fw-crash-" + id);
+                                    rt.setDaemon(true);
+                                    rt.start();
+                                }
+                            }
+                            return;
                         }
                         writeStateRaw(ctx, id, s);
                     }
@@ -3285,7 +3581,8 @@ public final class Frameworks {
     static String normalizeStatus(JSONObject st) {
         String s = st.optString("status", "stopped");
         if ("running".equals(s) || "installing".equals(s) || "error".equals(s)
-                || "stopped".equals(s)) {
+                || "stopped".equals(s) || "waiting-protocol".equals(s)
+                || "crashed".equals(s)) {
             return s;
         }
         return "stopped";

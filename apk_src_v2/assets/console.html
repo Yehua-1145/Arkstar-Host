@@ -221,12 +221,12 @@
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
 @keyframes popIn{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
 @keyframes slideNext{
-  from{opacity:.35;transform:translate3d(30px,0,0)}
-  to{opacity:1;transform:translate3d(0,0,0)}
+  from{opacity:.35;transform:translateX(30px)}
+  to{opacity:1;transform:translateX(0)}
 }
 @keyframes slidePrev{
-  from{opacity:.35;transform:translate3d(-30px,0,0)}
-  to{opacity:1;transform:translate3d(0,0,0)}
+  from{opacity:.35;transform:translateX(-30px)}
+  to{opacity:1;transform:translateX(0)}
 }
 @keyframes tabBar{from{opacity:0;transform:scaleX(.3)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion: reduce){
@@ -520,41 +520,52 @@ button:active{transform:scale(.98)}
 
 /* ===== Motion v1：只动 transform / opacity ===== */
 :root{
-  --dur-fast:150ms; --dur-base:220ms; --dur-slow:300ms;
+  --dur-fast:200ms; --dur-base:320ms; --dur-slow:380ms; --dur-modal:340ms; --dur-slide:320ms; --dur-chip:300ms;
   --ease-standard:cubic-bezier(.2,0,0,1);
   --ease-enter:cubic-bezier(.22,1,.36,1);
   --ease-exit:cubic-bezier(.4,0,1,1);
   --ease-spring:cubic-bezier(.34,1.56,.64,1);
 }
-@keyframes viewEnter{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @keyframes cardIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 @keyframes rowIn{from{opacity:0}to{opacity:1}}
 @keyframes modalIn{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
-.view.on{animation:viewEnter var(--dur-base) var(--ease-enter);will-change:transform,opacity}
+.view.on{animation:none}
+.motion-slide{transition:transform var(--dur-slide) var(--ease-enter),
+  opacity var(--dur-slide) var(--ease-enter)}
 .jumpchip{position:relative;isolation:isolate;overflow:hidden;
   transition:color var(--dur-fast) var(--ease-standard)}
 .jumpchip::before{content:"";position:absolute;inset:0;border-radius:inherit;
   background:rgba(42,212,166,.14);transform:scaleX(0);transform-origin:center;
-  transition:transform var(--dur-base) var(--ease-spring);z-index:-1;
-  will-change:transform}
+  transition:transform var(--dur-chip) var(--ease-spring);z-index:-1}
 .jumpchip.on{background:transparent}
 .jumpchip.on::before{transform:scaleX(1)}
-button,.ghost,.savebtn,#send{transition:transform 120ms var(--ease-standard)}
+button,.ghost,.savebtn,#send{transition:transform 180ms var(--ease-standard)}
 button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
-.card-enter{animation:cardIn var(--dur-base) var(--ease-enter) both;
-  will-change:transform,opacity}
-.row-enter{animation:rowIn var(--dur-fast) var(--ease-enter);will-change:opacity}
-.askbox{animation:modalIn var(--dur-base) var(--ease-enter);will-change:transform,opacity}
-.sheet.on > *{animation:modalIn var(--dur-base) var(--ease-enter)}
+.card-enter{animation:cardIn var(--dur-base) var(--ease-enter) both}
+.row-enter{animation:rowIn var(--dur-fast) var(--ease-enter)}
+.askbox{animation:modalIn var(--dur-modal) var(--ease-enter)}
+.sheet.on > *{animation:modalIn var(--dur-modal) var(--ease-enter)}
 #toast,#pgtoast{transform:translateX(-50%) translateY(8px) scale(.96);
-  transition:opacity var(--dur-base) var(--ease-enter),
-             transform var(--dur-base) var(--ease-enter);
-  will-change:transform,opacity}
+  transition:opacity var(--dur-modal) var(--ease-enter),
+             transform var(--dur-modal) var(--ease-enter)}
 #toast.on,#pgtoast.on{transform:translateX(-50%) translateY(0) scale(1)}
 @media (prefers-reduced-motion: reduce){
   .view.on,.card-enter,.row-enter,.askbox,.sheet.on > *{animation:none!important}
+  .motion-slide{transition:none!important}
   #toast,#pgtoast{transition:none!important}
 }
+/* 框架启动进度 */
+.fwprog{margin-top:8px}
+.fwprog-line{font-size:11.5px;color:var(--dim);margin-bottom:4px}
+.fwprog-track{height:4px;border-radius:999px;background:rgba(255,255,255,.08);
+  overflow:hidden}
+.fwprog-track i{display:block;height:100%;background:var(--cyan);
+  transform:scaleX(0);transform-origin:left;transition:transform 100ms linear}
+.fwfail{color:#ff8d8d;font-size:12px;line-height:1.6;margin-top:8px;
+  word-break:break-all}
+.fwfail button{margin-top:6px;border:1px solid rgba(255,107,107,.4);
+  background:rgba(255,107,107,.08);color:#ff8d8d;border-radius:14px;
+  padding:7px 12px;font-size:12px}
 </style>
 </head>
 <body>
@@ -836,7 +847,7 @@ button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
 
       <div class="mkpane on" id="mk-pane-astrbot">
         <div class="card">
-          <div class="pmhead"><span class="pmtitle">插件市场</span><span class="pmcount" id="pm-market-note">AstrBot 官方市场</span></div>
+          <div class="pmhead"><span class="pmtitle">聚合</span><span class="pmcount" id="pm-market-note">AstrBot 官方市场</span></div>
           <div class="hint" style="margin:4px 0 0">来源：AstrBot 官方市场；安装由 AstrBot 自己完成，需 AstrBot 正在运行</div>
           <div class="pmsearch">
             <input id="pm-q" type="search" placeholder="搜索插件：名称 / 作者 / 关键词" autocomplete="off" spellcheck="false">
@@ -968,7 +979,7 @@ button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
   <div class="tabs">
     <div class="tab on" data-v="chat">对话</div>
     <div class="tab" data-v="status">控制</div>
-    <div class="tab" data-v="market">市场</div>
+    <div class="tab" data-v="market">聚合</div>
     <div class="tab" data-v="settings">设置</div>
   </div>
 </div>
@@ -1073,6 +1084,7 @@ function bindIf(id, evt, fn){
 
 /* ---------- 页面自带 toast（原来调用的 toast 根本没定义） ---------- */
 function toast(msg, ms){
+  if (MOTION_LOCK) return;
   var el = document.getElementById("pgtoast");
   if (!el){
     el = document.createElement("div");
@@ -1266,6 +1278,10 @@ function apiCached(path, key, render){
 
 var TAB_ORDER = ["chat", "status", "market", "settings"];
 function show(v){
+  var prev = view;
+  var pi = TAB_ORDER.indexOf(prev), vi = TAB_ORDER.indexOf(v);
+  var doMotion = (prev !== v && pi >= 0 && vi >= 0 && !motionReduced());
+  var seq = doMotion ? motionBegin() : 0;
   view = v;
   TAB_ORDER.forEach(function (k) {
     var el = $("v-" + k);
@@ -1278,7 +1294,7 @@ function show(v){
 
   if (v === "status"){
     mountCtrlGroup(CTRL_GROUP);
-    ctrlEnter(CTRL_GROUP);
+    afterMotion(function(){ if (view === "status") ctrlEnter(CTRL_GROUP); });
   } else {
     ctrlLeave();
     unmountCtrlGroup();
@@ -1286,22 +1302,29 @@ function show(v){
 
   if (v === "market"){
     mountTab("market");
-    try { marketEnter(); } catch (e) {}
+    afterMotion(function(){ if (view === "market") marketEnter(); });
   } else {
     unmountTab("market");
   }
   if (v === "settings"){
     mountTab("settings");
-    loadMoreSettings();
-    try { updCheck(false); } catch (e) {}
+    afterMotion(function(){
+      if (view !== "settings") return;
+      loadMoreSettings();
+      try { updCheck(false); } catch (e) {}
+    });
   } else {
     unmountTab("settings");
   }
+  if (v === "chat") afterMotion(function(){ try { headKick(); } catch (e) {} });
 
   // 对话页要看到最新一条；其它页从顶部开始
   if (v === "chat") chatToBottom(true);
   else $("main").scrollTop = 0;
   if (v === "status") setTimeout(jumpUpdate, 150);
+  if (doMotion){
+    animateSlide($("v-" + v), vi >= pi ? 1 : -1, seq);
+  }
 }
 document.querySelectorAll(".tab").forEach(function (t) {
   t.onclick = function () { show(t.dataset.v); };
@@ -1402,7 +1425,7 @@ function headStop(){
 }
 
 function headRefreshNow(){
-  if (document.hidden) return Promise.resolve(null);
+  if (MOTION_LOCK || document.hidden) return Promise.resolve(null);
   if (HEAD_TIMER){ clearTimeout(HEAD_TIMER); HEAD_TIMER = null; }
   return refreshHead().then(function(){
     headSchedule(5000);
@@ -1411,7 +1434,7 @@ function headRefreshNow(){
 
 /* 动作后 1 秒内刷新（600ms 内只刷一次，避免重复请求） */
 function headKick(){
-  if (document.hidden) return;
+  if (MOTION_LOCK || document.hidden) return;
   var now = Date.now();
   if (now - HEAD_KICK_T < 600) return;
   HEAD_KICK_T = now;
@@ -1428,6 +1451,7 @@ function kickAll(){
 var FW_HEAD_TIMER = null;
 /* 统一刷新：模式 + 框架列表 + 顶栏，同一 tick 只触发一次 */
 function refreshAll(){
+  if (MOTION_LOCK) return;
   try { cModeLoad(); } catch (e) {}
   try { fwLoad(); } catch (e) {}
   try { headKick(); } catch (e) {}
@@ -1718,7 +1742,7 @@ function rowHtml(k, v, cls){
 }
 /* 相同 HTML 不碰 DOM，减少轮询造成的整块重排 */
 function setHTML(el, h){
-  if (!el) return;
+  if (!el || MOTION_LOCK) return;
   if (el._h === h) return;
   el._h = h;
   el.innerHTML = h;
@@ -1728,6 +1752,32 @@ function motionReduced(){
   return !!(window.matchMedia &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 }
+var MOTION_LOCK = false, MOTION_QUEUE = [], MOTION_SEQ = 0;
+function motionBegin(){
+  MOTION_LOCK = true;
+  MOTION_QUEUE = [];
+  MOTION_SEQ++;
+  return MOTION_SEQ;
+}
+function afterMotion(fn){
+  if (!MOTION_LOCK){
+    try { fn(); } catch (e) {}
+    return;
+  }
+  MOTION_QUEUE.push(fn);
+}
+function motionEnd(seq){
+  if (seq !== MOTION_SEQ || !MOTION_LOCK) return;
+  MOTION_LOCK = false;
+  setTimeout(function(){
+    var q = MOTION_QUEUE;
+    MOTION_QUEUE = [];
+    for (var i = 0; i < q.length; i++){
+      try { q[i](); } catch (e) {}
+    }
+    try { headKick(); } catch (e) {}
+  }, 100);
+}
 function animateNewRows(box){
   if (!box || motionReduced()) return;
   var rows = box.querySelectorAll(".row,.fwrow,.pmrow,.pmmrow,.skrow,.task");
@@ -1736,18 +1786,18 @@ function animateNewRows(box){
     if (r.classList.contains("row-enter")) continue;
     r.classList.add("row-enter");
     (function(node){
-      setTimeout(function(){ node.classList.remove("row-enter"); }, 170);
+      setTimeout(function(){ node.classList.remove("row-enter"); }, 220);
     })(r);
   }
 }
 function animateGroupCards(wrap){
   if (!wrap || motionReduced()) return;
   var cards = wrap.querySelectorAll(".card");
-  var n = Math.min(cards.length, 8);
+  var n = Math.min(cards.length, 4);
   for (var i = 0; i < n; i++){
     var c = cards[i];
     c.classList.remove("card-enter");
-    c.style.animationDelay = (i * 20) + "ms";
+    c.style.animationDelay = (i * 40) + "ms";
     c.classList.add("card-enter");
     (function(node){
       var done = function(){
@@ -1756,9 +1806,52 @@ function animateGroupCards(wrap){
         node.removeEventListener("animationend", done);
       };
       node.addEventListener("animationend", done);
-      setTimeout(done, 700);
+      setTimeout(done, 1000);
     })(c);
   }
+}
+/* 方向性进场：新内容先显示并放到起始位移，再下一帧走 transition */
+function animateSlide(el, dir, seq){
+  if (!el){
+    if (seq) motionEnd(seq);
+    return;
+  }
+  if (motionReduced()){
+    el.classList.remove("motion-slide");
+    el.style.transition = "";
+    el.style.transform = "";
+    el.style.opacity = "";
+    return;
+  }
+  var x = (dir >= 0) ? 12 : -12;
+  el.classList.remove("motion-slide");
+  el.style.transition = "none";
+  el.style.transform = "translateX(" + x + "px)";
+  el.style.opacity = "0.7";
+  void el.offsetWidth;
+  var started = false, doneTimer = null;
+  var done = function(e){
+    if (e && e.target !== el) return;
+    if (doneTimer){ clearTimeout(doneTimer); doneTimer = null; }
+    el.classList.remove("motion-slide");
+    el.style.transition = "";
+    el.style.transform = "";
+    el.style.opacity = "";
+    el.removeEventListener("transitionend", done);
+    if (seq) motionEnd(seq);
+  };
+  requestAnimationFrame(function(){
+    requestAnimationFrame(function(){
+      if (started) return;
+      started = true;
+      el.style.transition = "";
+      el.classList.add("motion-slide");
+      el.style.transform = "translateX(0)";
+      el.style.opacity = "1";
+      el.addEventListener("transitionend", done);
+      doneTimer = setTimeout(done, 380);
+    });
+  });
 }
 
 function renderStatusRun(q){
@@ -1782,6 +1875,7 @@ function renderStatusRun(q){
 }
 var KA_SIG = "";
 function renderKeepAlive(){
+  if (MOTION_LOCK) return;
   var box = $("st-keepalive");
   if (!box) return;
   var ka = {};
@@ -1824,6 +1918,7 @@ function renderKeepAlive(){
 }
 
 function renderStatusModel(m){
+  if (MOTION_LOCK) return;
   const ch = (m.model_chain && m.model_chain.chain) || [];
   const unset = (m.configured === false);
   const ctx = unset ? "—"
@@ -1846,6 +1941,7 @@ function renderStatusModel(m){
     '</div>';
 }
 function renderStatusGallery(g){
+  if (MOTION_LOCK) return;
   $("st-gallery").innerHTML =
     rowHtml("总数", String(g.total || 0)) +
     rowHtml("可用", String(g.safe || 0), "ok") +
@@ -1943,6 +2039,7 @@ function perfLoad(){
   updateStopFwBtn();
 }
 function perfTick(){
+  if (MOTION_LOCK) return;
   if (view !== "status" || document.hidden || PERF_BUSY) return;
   PERF_BUSY = true;
   try{
@@ -1971,7 +2068,9 @@ async function loadStatus(fast){
   if (fast){
     // 5 秒轮询只刷易变的运行状态，模型/图库不重复拉
     try{
-      renderStatusRun(await api("/api/qq"));
+      var qq = await api("/api/qq");
+      if (MOTION_LOCK) return;
+      renderStatusRun(qq);
     }catch(e){
       $("st-run").innerHTML = rowHtml("服务", "读不到（没启动）", "bad");
     }
@@ -1991,6 +2090,7 @@ async function loadStatus(fast){
   ]);
 }
 function statusTick(){
+  if (MOTION_LOCK) return;
   if (view !== "status" || document.hidden || STATUS_BUSY) return;
   STATUS_BUSY = true;
   loadStatus(true).catch(function(){}).then(function(){ STATUS_BUSY = false; });
@@ -2055,9 +2155,11 @@ function jumpUpdate(){
 function jumpScroll(){}
 
 async function loadLog(){
+  if (MOTION_LOCK) return;
   var box = $("logbox"), prev = $("log-preview");
   try{
     const d = await api("/api/log?lines=220");
+    if (MOTION_LOCK) return;
     const txt = d.lines || "（日志为空）";
     if (box){
       const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
@@ -2125,6 +2227,7 @@ if ($("logcopy")) $("logcopy").onclick = function () {
 setLogFollow(true);
 
 function renderTasks(d){
+    if (MOTION_LOCK) return;
     const ts = (d && d.tasks) || [];
     if (!ts.length){
       $("tasklist").innerHTML = '<div class="row"><span>还没有任务</span><span>—</span></div>';
@@ -2157,8 +2260,9 @@ function renderTasks(d){
 }
 
 async function loadTasks(){
+  if (MOTION_LOCK) return;
   await apiCached("/api/tasks", "tasks", renderTasks).catch(function(){
-    $("tasklist").innerHTML = '<div class="row"><span>读不到任务</span><span>服务没启动</span></div>';
+    if (!MOTION_LOCK) $("tasklist").innerHTML = '<div class="row"><span>读不到任务</span><span>服务没启动</span></div>';
   });
 }
 
@@ -3993,6 +4097,11 @@ var PROV_TOTAL = 4;
 var FW_BADGE = {
   running:    ["运行中", "running", "ok"],
   stopped:    ["已停止", "stopped", ""],
+  starting:   ["启动中", "installing", "warn"],
+  queued:     ["排队中", "installing", "warn"],
+  "waiting-protocol": ["等待协议端", "installing", "warn"],
+  crashed:    ["已崩溃", "error", "bad"],
+  failed:     ["启动失败", "error", "bad"],
   installing: ["安装中", "installing", "warn"],
   error:      ["出错",   "error",     "bad"]
 };
@@ -4365,6 +4474,7 @@ function pmInstalledRows(){
 }
 
 function pmPaintInstalled(){
+  if (MOTION_LOCK) return;
   var box = $("pm-installed");
   if (!box) return;
   var rows = pmInstalledRows();
@@ -4479,6 +4589,7 @@ function pmMarketMsg(t){
 }
 
 function pmPaintMarket(){
+  if (MOTION_LOCK) return;
   var list = $("pm-market-list");
   if (!list) return;
   var M = PM_MARKET;
@@ -4782,6 +4893,7 @@ function kmSizeText(mb){
   return mb.toFixed(mb >= 10 ? 0 : 1) + " MB";
 }
 function kmPaintMarket(){
+  if (MOTION_LOCK) return;
   var list = $("km-list");
   if (!list) return;
   var M = KM_MARKET;
@@ -5143,6 +5255,7 @@ function skillExample(s){
 }
 
 function skillPaint(){
+  if (MOTION_LOCK) return;
   var box = $("skill-list");
   if (!box) return;
   if (SKILLS === null){
@@ -5384,6 +5497,7 @@ function capTags(v, label){
   return h;
 }
 function capPaint(){
+  if (MOTION_LOCK) return;
   var fwBox = $("cap-frameworks"), list = $("cap-list"), sw = $("cap-sw");
   if (!fwBox || !list) return;
   if (!CAP_REG || !CAP_CFG){
@@ -5594,6 +5708,7 @@ function fileQuotaPaint(q){
   el.style.color = ratio > 0.95 ? "var(--red)" : (ratio > 0.8 ? "var(--amber)" : "");
 }
 function filePaint(){
+  if (MOTION_LOCK) return;
   var list = $("file-list");
   if (!list) return;
   fileQuotaPaint(FILE_QUOTA);
@@ -6006,7 +6121,7 @@ function provButtons(){
   }
 }
 function provTick(){
-  if (document.hidden) return;
+  if (MOTION_LOCK || document.hidden) return;
   if (!fwHasBridge("frameworkProvisionState")){
     PROV_READY = false;
     PROV.busy = false;
@@ -6057,7 +6172,95 @@ function provStop(){
   if (PROV_TIMER){ clearInterval(PROV_TIMER); PROV_TIMER = null; }
 }
 
+/* ---------- 框架启动进度 ---------- */
+var FW_PROG_TIMER = null;
+function fwIsStarting(s){
+  s = String(s || "");
+  return s === "starting" || s === "queued" || s === "waiting-protocol";
+}
+function fwIsFailed(s){
+  s = String(s || "");
+  return s === "failed" || s === "crashed" || s === "error";
+}
+function fwPhaseLabel(st, s){
+  var txt = st && st.phaseText ? String(st.phaseText) : "";
+  if (txt) return txt;
+  var ph = String((st && st.phase) || s || "");
+  if (ph === "queued") return "排队中";
+  if (ph === "spawning") return "正在启动";
+  if (ph === "waiting-port") return "等待端口就绪";
+  if (ph === "health") return "健康检查中";
+  if (ph === "waiting-protocol") return "等待协议端就绪";
+  if (ph === "starting") return "启动中";
+  return "启动中";
+}
+function fwProgressHtml(st, s){
+  var ms = Number(st && st.elapsedMs);
+  var sec = (isFinite(ms) && ms > 0) ? Math.round(ms / 1000) : 0;
+  var p = Number(st && st.progress);
+  var pct = (isFinite(p) && p >= 0) ? Math.max(0, Math.min(100, p)) : 30;
+  return '<div class="fwprog"><div class="fwprog-line">' +
+    fwEsc(fwPhaseLabel(st, s)) + (sec > 0 ? "（" + sec + "s）" : "") +
+    '</div><div class="fwprog-track"><i style="transform:scaleX(' +
+    (pct / 100) + ')"></i></div></div>';
+}
+function fwProgressPaint(id){
+  var box = $("fw-list"), st = FW_ST[id] || {};
+  if (!box) return;
+  var rows = box.querySelectorAll(".fwrow");
+  for (var i = 0; i < rows.length; i++){
+    if (rows[i].getAttribute("data-id") !== id) continue;
+    var line = rows[i].querySelector(".fwprog-line");
+    var fill = rows[i].querySelector(".fwprog-track i");
+    if (line) line.textContent = fwPhaseLabel(st, st.status) +
+      (Number(st.elapsedMs) > 0 ? "（" + Math.round(Number(st.elapsedMs) / 1000) + "s）" : "");
+    if (fill){
+      var p = Number(st.progress);
+      var pct = (isFinite(p) && p >= 0) ? Math.max(0, Math.min(100, p)) : 30;
+      fill.style.transform = "scaleX(" + (pct / 100) + ")";
+    }
+    return;
+  }
+}
+function fwProgressStop(){
+  if (FW_PROG_TIMER){ clearInterval(FW_PROG_TIMER); FW_PROG_TIMER = null; }
+}
+function fwProgressStart(){
+  if (FW_PROG_TIMER) return;
+  FW_PROG_TIMER = setInterval(fwProgressTick, 1500);
+  fwProgressTick();
+}
+function fwProgressTick(){
+  if (MOTION_LOCK || document.hidden) return;
+  if (view !== "status" || CTRL_GROUP !== "ext" || !FW_LIST){
+    fwProgressStop();
+    return;
+  }
+  var any = false, changed = false, still = false;
+  for (var i = 0; i < FW_LIST.length; i++){
+    var it = FW_LIST[i] || {};
+    var id = String(it.id || "");
+    var stt = String(it.status || "");
+    if (!id || !fwIsStarting(stt)) continue;
+    any = true;
+    var st = fwJson(call("frameworkStatus", id));
+    if (st && typeof st === "object"){
+      FW_ST[id] = st;
+      if (st.status){
+        it.status = String(st.status);
+        if (!fwIsStarting(it.status)) changed = true;
+      }
+    }
+    if (fwIsStarting(it.status)) still = true;
+    fwProgressPaint(id);
+  }
+  if (!any){ fwProgressStop(); return; }
+  if (changed){ try { fwPaint(); } catch (e) {} }
+  if (!still) fwProgressStop();
+}
+
 function fwPaint(){
+  if (MOTION_LOCK) return;
   var box = $("fw-list");
   if (!box) return;
   try { cModeStatusPaint(); } catch (e) {}
@@ -6083,16 +6286,33 @@ function fwPaint(){
     if (stt === "running" && st.healthy === true) meta += (meta ? " · " : "") + "健康";
     ver = (it.version == null || it.version === "") ? "" : " <b>v" + fwEsc(it.version) + "</b>";
     var needPrep = provDepsMissing(id);
+    var starting = fwIsStarting(stt);
+    var failed = fwIsFailed(stt);
+    var pst = Object.assign({}, it, st);
+    var extra = "";
+    if (starting) extra = fwProgressHtml(pst, stt);
+    else if (failed){
+      var err = String(st.error || it.error || st.lastError || it.lastError || "启动失败");
+      if (err.length > 120) err = err.slice(0, 120) + "…";
+      extra = '<div class="fwfail">' + fwEsc(err) +
+        '<br><button data-fw="start" data-id="' + fwEsc(id) + '">重试</button></div>';
+    }
+    var startBtn = "";
+    if (it.installed === false){
+      startBtn = '<button data-fw="install" data-id="' + fwEsc(id) + '">安装</button>';
+    } else if (!failed){
+      var dis = needPrep || starting;
+      startBtn = '<button data-fw="start" data-id="' + fwEsc(id) + '"' +
+        (dis ? " disabled" : "") + ">" +
+        (starting ? "启动中…" : (needPrep ? "准备中…" : "启动")) + "</button>";
+    }
     h += '<div class="fwrow" data-id="' + fwEsc(id) + '">' +
          '<div class="fwtop"><span class="fwname">' + fwEsc(it.name || id) + ver + '</span>' +
          '<span class="fwst ' + b[1] + '">' + b[0] + '</span></div>' +
          (meta ? '<div class="fwmeta">' + fwEsc(meta) + '</div>' : "") +
+         extra +
          '<div class="fwbtns">' +
-         (it.installed === false
-           ? '<button data-fw="install" data-id="' + fwEsc(id) + '">安装</button>'
-           : '<button data-fw="start" data-id="' + fwEsc(id) + '"' +
-             (needPrep ? ' disabled' : '') + '>' +
-             (needPrep ? '准备中…' : '启动') + '</button>') +
+         startBtn +
          '<button data-fw="stop" data-id="' + fwEsc(id) + '">停止</button>' +
          (port > 0 && stt === "running"
            ? '<button data-fw="open" data-id="' + fwEsc(id) + '" data-port="' + port + '">打开</button>'
@@ -6138,6 +6358,7 @@ function fwPaint(){
 
 /* 列表 + 运行中/已展开的框架的状态（frameworksList 后对它们调 frameworkStatus） */
 function fwLoad(){
+  if (MOTION_LOCK) return;
   /* 配置表单展开时不重绘，避免把用户正在输入的内容刷掉；
      但仍更新 FW_LIST，保证顶栏与卡片使用同一份最新状态。 */
   var keepForm = fwAnyCfgOpen();
@@ -6159,6 +6380,14 @@ function fwLoad(){
   }
   if (!keepForm) fwPaint();
   else { try { cModeStatusPaint(); } catch (e) {} }
+  var anyStart = false;
+  if (FW_LIST){
+    for (var j = 0; j < FW_LIST.length; j++){
+      if (FW_LIST[j] && fwIsStarting(FW_LIST[j].status)){ anyStart = true; break; }
+    }
+  }
+  if (anyStart) fwProgressStart();
+  else fwProgressStop();
 }
 
 function fwDetail(id){
@@ -6457,6 +6686,17 @@ function fwAct(id, act, btn){
     toast(r == null || r === "" ? "没反应（桥方法不可用）" : String(r));
     if (act === "start" || act === "stop" || act === "install") setTimeout(kickAll, 900);
     fwLoad();
+    if (act === "start" && r && FW_LIST){
+      for (var si = 0; si < FW_LIST.length; si++){
+        if (String(FW_LIST[si].id || "") !== id) continue;
+        FW_LIST[si].status = "starting";
+        FW_ST[id] = Object.assign(FW_ST[id] || {}, {
+          status: "starting", phase: "spawning", progress: 10, elapsedMs: 0
+        });
+        try { fwPaint(); fwProgressStart(); } catch (e) {}
+        break;
+      }
+    }
   }, 50);
 }
 
@@ -6466,6 +6706,7 @@ function fwPoll(){
 }
 function fwStop(){
   if (FW_TIMER){ clearInterval(FW_TIMER); FW_TIMER = null; }
+  fwProgressStop();
 }
 function fwEnter(id){
   if (id != null && id !== ""){ fwOpenWebui(String(id)); return; }
@@ -6633,9 +6874,18 @@ function showGroup(key){
     jumpPaint(key);
     return;
   }
+  var oldKey = CTRL_GROUP;
+  var oi = 0, ni = 0;
+  for (var i = 0; i < CTRL_GROUPS.length; i++){
+    if (CTRL_GROUPS[i].key === oldKey) oi = i;
+    if (CTRL_GROUPS[i].key === key) ni = i;
+  }
+  var doMotion = (oldKey !== key && !motionReduced());
+  var seq = doMotion ? motionBegin() : 0;
   ctrlLeave();
   mountCtrlGroup(key);
-  if (view === "status") ctrlEnter(key);
+  afterMotion(function(){ if (view === "status") ctrlEnter(key); });
+  if (doMotion) animateSlide(GROUP_MOUNTED, ni >= oi ? 1 : -1, seq);
   $("main").scrollTop = 0;
 }
 function cacheTab(key){

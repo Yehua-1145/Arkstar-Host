@@ -36,6 +36,12 @@ public class MainActivity extends Activity {
     static volatile long LAST_FW_RECONCILE = 0L;
     /** 预装只调度一次。 */
     static volatile boolean provisionScheduled = false;
+    /** 孤儿进程清理节流。 */
+    static volatile long LAST_JANITOR = 0L;
+    /** proot 补文件自愈节流/重入。 */
+    static volatile long LAST_HEAL = 0L;
+    static final java.util.concurrent.atomic.AtomicBoolean HEALING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
     WebView web;
     /** 当前是否停在框架 WebUI（返回键要回控制台）。 */
@@ -126,8 +132,19 @@ public class MainActivity extends Activity {
         setContentView(root);
         // ensureProotAtStart：proot 与 loader 缺一个，容器里所有命令都会 ENOENT
         try {
-            new RuntimeManager(this, false).ensureProotBinPublic();
-            healProot();
+            long hn = System.currentTimeMillis();
+            if (hn - LAST_HEAL > 60000L && HEALING.compareAndSet(false, true)) {
+                LAST_HEAL = hn;
+                try {
+                    new RuntimeManager(this, false).ensureProotBinPublic();
+                    healProot();
+                } finally {
+                    HEALING.set(false);
+                }
+            }
+        } catch (StackOverflowError so) {
+            LAST_HEAL = System.currentTimeMillis();
+            android.util.Log.i("botagent", "HEAL StackOverflow，冷却 60 秒 " + so);
         } catch (Throwable t) {
             android.util.Log.i("botagent", "HEAL 启动自愈异常 " + t);
         }
@@ -239,7 +256,12 @@ public class MainActivity extends Activity {
                         .postDelayed(new ProvisionTrigger(this), 5000L);
             } else {
                 // 后续 onResume 继续重试未完成的依赖（provisionAsync 内部幂等/判忙）
-                                Frameworks.autoProvisionBuiltin(this);
+                Frameworks.autoProvisionBuiltin(this);
+            }
+            long jn = System.currentTimeMillis();
+            if (jn - LAST_JANITOR > 60000L) {
+                LAST_JANITOR = jn;
+                new Thread(new JanitorTask(this), "janitor").start();
             }
         } catch (Throwable ignored) {
         }
@@ -3131,6 +3153,22 @@ class XvfbKeeper implements Runnable {
 }
 
 
+/** App 启动/恢复时清理上一会话遗留的 python/proot 孤儿。 */
+class JanitorTask implements Runnable {
+
+    private final MainActivity act;
+
+    JanitorTask(MainActivity a) {
+        this.act = a;
+    }
+
+    @Override
+    public void run() {
+        ProcessJanitor.cleanupStale(act);
+        ProcessJanitor.staleQqBotPid(act);
+    }
+}
+
 /** App 启动 5 秒后触发全内置预装（无资产时内部直接返回）。 */
 class ProvisionTrigger implements Runnable {
 
@@ -3427,6 +3465,10 @@ class AutoProtoKick implements Runnable {
 
 class AutoProtocolStarter implements Runnable {
 
+    /** 同一次 App 生命周期只允许 AUTO 自动拉起一次，防止自愈/AUTO 互相触发。 */
+    private static final java.util.concurrent.atomic.AtomicBoolean STARTED =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
     private final MainActivity act;
 
     AutoProtocolStarter(MainActivity a) {
@@ -3435,9 +3477,13 @@ class AutoProtocolStarter implements Runnable {
 
     @Override
     public void run() {
+        if (!STARTED.compareAndSet(false, true)) {
+            android.util.Log.i("botagent", "AUTO 已启动过，跳过重复拉起");
+            return;
+        }
         try {
-            if (MainActivity.portAlive(6099)) {
-                android.util.Log.i("botagent", "AUTO 协议端已在运行，跳过");
+            if (ProtocolHeal.runtimeReady(act)) {
+                android.util.Log.i("botagent", "AUTO 协议端运行中（可能是等扫码），不重复启动");
                 return;
             }
             if (!act.napcatInstalled()) {
@@ -4994,22 +5040,22 @@ class StartAllTask implements Runnable {
                 act.uiLog("一键启动：还没有容器，先去第 3 步创建");
                 return;
             }
-            if (!MainActivity.portOpen(6099, 300)) {
+            if (!ProtocolHeal.ready(act)) {
                 act.uiLog("① 启动协议端（QQ + NapCat）…");
                 act.uiLog("   " + RunnerKit.start(act, act));
                 for (int i = 0; i < 36; i++) {
                     Thread.sleep(2500);
-                    if (MainActivity.portOpen(6099, 400)) {
-                        act.uiLog("   协议端就绪（6099）");
+                    if (ProtocolHeal.ready(act)) {
+                        act.uiLog("   协议端就绪（3001 + 6099）");
                         break;
                     }
                 }
-                if (!MainActivity.portOpen(6099, 400)) {
+                if (!ProtocolHeal.ready(act)) {
                     act.uiLog("   协议端没起来：看第 3 步日志；可能是 QQ 包没导入");
                     return;
                 }
             } else {
-                act.uiLog("① 协议端已在运行");
+                act.uiLog("① 协议端已在运行（3001 + 6099）");
             }
 
             if (!BotService.running) {

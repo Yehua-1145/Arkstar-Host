@@ -1,5 +1,16 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.192（2026-12-06）
+
+- 修复：`RuntimeManager.log()` 自递归导致 HEAL 阶段 StackOverflowError（改成 act.uiLog）
+- 修复：自愈/自动启动协议端无限递归（IN_HEAL/STARTED 守卫 + 60s 冷却）
+- 框架启动进度：frameworkStatus 增加 phase/phaseText/progress/elapsedMs/error；
+  控制台卡片显示进度条（queued 10 → spawning 30 → waiting-port 70 → health 90 → running 100）
+- 协议端就绪判定：6099+进程视为运行；QQ 未登录不再反复触发自愈
+- UI：底部「市场」→「聚合」；左右方向切换动画 320ms/±12px；动画速度整体放慢
+- 真机验证：启动 90 秒无 StackOverflow；AstrBot 启动进度条显示「等待协议端（3s）10%」
+
+
 ## 2.2.184（2026-12-06）
 
 - 动效：新增非线性缓动运动系统（fast 150/base 220/slow 300ms；

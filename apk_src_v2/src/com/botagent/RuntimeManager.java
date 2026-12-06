@@ -96,7 +96,7 @@ public class RuntimeManager implements Runnable {
 
     private void log(String msg) {
         if (act != null) {
-            log(msg);
+            act.uiLog(msg);
         } else {
             android.util.Log.i("botagent", msg);
         }
@@ -129,6 +129,8 @@ public class RuntimeManager implements Runnable {
     public boolean prepare() {
         try {
             log("准备运行时…");
+            ProcessJanitor.cleanupStale(ctx);
+            ProcessJanitor.staleQqBotPid(ctx);
             File rt = new File(ctx.getFilesDir(), "rt");
             File py = new File(rt, "usr/bin/python3");
             File proot = new File(rt, "usr/bin/proot");
@@ -168,6 +170,18 @@ public class RuntimeManager implements Runnable {
             log("控制台端口: " + port);
             startService(rt, aibot, "webui.py", 1);
             Thread.sleep(4000);
+            if (!ProcessJanitor.portAlive(port)) {
+                log("webui 8080 未就绪，杀掉重启");
+                try {
+                    if (webuiProc != null) {
+                        webuiProc.destroy();
+                        webuiProc = null;
+                    }
+                } catch (Throwable ignored) {
+                }
+                startService(rt, aibot, "webui.py", 1);
+                Thread.sleep(3000);
+            }
             startService(rt, aibot, "qq_bot.py", 2);
             done("已启动");
             return true;
@@ -350,6 +364,24 @@ public class RuntimeManager implements Runnable {
             }
         } catch (Throwable t) {
             log("重启失败: " + t);
+        }
+    }
+
+    /** webui 进程活着但 8080 不可连：杀掉重启。 */
+    void restartWebuiIfDead() {
+        try {
+            if (ProcessJanitor.portAlive(port)) {
+                return;
+            }
+            log("webui 端口 " + port + " 不可连，重启");
+            if (webuiProc != null) {
+                webuiProc.destroy();
+                webuiProc = null;
+            }
+            startService(new File(ctx.getFilesDir(), "rt"),
+                    new File(ctx.getFilesDir(), "aibot"), "webui.py", 1);
+        } catch (Throwable t) {
+            log("webui 重启失败: " + t);
         }
     }
 
@@ -722,6 +754,13 @@ public class RuntimeManager implements Runnable {
     }
 
     private void startService(File rt, File aibot, String script, int which) throws Exception {
+        if (which == 2) {
+            // qq_bot 单实例：旧/孤儿 pid 先清掉，当前 App 管理的保留
+            int stale = ProcessJanitor.staleQqBotPid(ctx);
+            if (stale > 0) {
+                log("qq_bot 旧进程已清理 pid=" + stale);
+            }
+        }
         String lib = ctx.getApplicationInfo().nativeLibraryDir;
         java.util.List<String> cmd = new java.util.ArrayList<>();
         cmd.add(rt.getAbsolutePath() + "/usr/bin/python3");
