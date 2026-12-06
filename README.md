@@ -40,7 +40,7 @@ Arkstar Host 是中间那一层：**它不实现机器人逻辑，只当宿主**
 
 ## 下载（1.1 Beta）
 
-👉 **[发布页](https://github.com/Yehua-1145/Arkstar-Host/releases)**（有网时上传，当前构建号 2.2.166）
+👉 **[发布页](https://github.com/Yehua-1145/Arkstar-Host/releases)**（当前构建号 2.2.166）
 
 | 文件 | 说明 | 体积 |
 |---|---|---|
