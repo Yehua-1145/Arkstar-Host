@@ -220,3 +220,15 @@ UI：设置→关于 设备信息区 + S 徽章正常显示
 4) 能力桥：/api/cap/dispatch /help → astrbot:dispatch ✅
 5) 协议端：3001/6099 正常
 ```
+
+### V-2026-12-06-023 AstrBot 4.30.3 升级（2.2.223，真机）
+```
+设备：MI6 LineageOS root
+1) 导入新 astrbot.fwpkg（144MB，1615 entries，sha 931f7e03…），安装完成
+2) 启动：AstrBot v4.30.3 / WebUI ready at 6185 / arkstar-bridge registered ✅
+3) 能力桥：/api/cap/dispatch /help → AstrBot v4.30.3 中文帮助 ✅
+4) 模型配置迁移：provider=DeepSeek / model=deepseek-chat / key_set=true ✅
+5) 之前不兼容插件：meme_manager 5.5.2（要求 >=4.28.2）安装成功并加载（17 个 Mixin 指令）✅
+6) 已装插件：bridge / livingmemory / proactive_chat / meme_manager
+7) 资源：容器 4.3G、AstrBot RSS 257MB、MemAvailable 3.7GB（6GB 设备）
+```

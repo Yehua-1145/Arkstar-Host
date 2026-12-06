@@ -4735,7 +4735,7 @@ function pmAstrbotVersion(){
   var s = String(raw == null ? "" : raw).trim();
   var m = s.match(/\d+(?:\.\d+){0,3}/);
   // TODO: 临时回退到内置 AstrBot 版本；后端提供 astrbotVersion 后自动切换
-  PM_ASTR_VERSION = m ? m[0] : "4.26.7";
+  PM_ASTR_VERSION = m ? m[0] : "4.30.3";
   return PM_ASTR_VERSION;
 }
 function pmVersionOk(req, cur){

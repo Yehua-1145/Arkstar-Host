@@ -1399,9 +1399,9 @@ class Bridge {
             org.json.JSONObject mf = Frameworks.readJson(
                     Frameworks.manifestFile(act, "astrbot"));
             String v = mf == null ? "" : mf.optString("version", "").trim();
-            return v.length() > 0 ? v : "4.26.7";
+            return v.length() > 0 ? v : "4.30.3";
         } catch (Throwable t) {
-            return "4.26.7";
+            return "4.30.3";
         }
     }
 

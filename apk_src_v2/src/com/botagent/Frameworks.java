@@ -2321,6 +2321,35 @@ public final class Frameworks {
                 changed = true;
             }
 
+            // 4.30.3：实际生效的默认模型在 agent.config.model.provider_id
+            JSONObject agent = cfg.optJSONObject("agent");
+            if (agent == null) {
+                agent = new JSONObject();
+                cfg.put("agent", agent);
+                changed = true;
+            }
+            if (!agent.has("runtime")) {
+                agent.put("runtime", "astrbot");
+                changed = true;
+            }
+            JSONObject agentCfg = agent.optJSONObject("config");
+            if (agentCfg == null) {
+                agentCfg = new JSONObject();
+                agent.put("config", agentCfg);
+                changed = true;
+            }
+            JSONObject agentModel = agentCfg.optJSONObject("model");
+            if (agentModel == null) {
+                agentModel = new JSONObject();
+                agentCfg.put("model", agentModel);
+                changed = true;
+            }
+            if (!"arkstar_host_model".equals(
+                    agentModel.optString("provider_id", ""))) {
+                agentModel.put("provider_id", "arkstar_host_model");
+                changed = true;
+            }
+
             res.put("changed", changed);
             res.put("ok", true);
             if (!changed) {
@@ -2414,7 +2443,11 @@ public final class Frameworks {
                 if (p == null) {
                     continue;
                 }
-                if (!"onebot11".equals(p.optString("id", ""))) {
+                String platId = p.optString("id", "").trim();
+                String ptype = p.optString("type", "").trim().toLowerCase();
+                boolean isOneBot = "onebot11".equals(platId) || "aiocqhttp".equals(platId)
+                        || "default".equals(platId) || ptype.contains("aiocqhttp");
+                if (!isOneBot) {
                     continue;
                 }
                 found = true;

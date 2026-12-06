@@ -1,5 +1,16 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.223（2026-12-06）
+
+- 内置 AstrBot 升级：4.26.7 → 4.30.3
+  - 源码/PyPI sdist 重建，依赖闭包 150 pins + 151 wheels（含 uv）
+  - 能力桥零改动兼容（4.30.3 pipeline/事件符号全部通过）
+  - console.json 按 4.30.3 新配置结构更新；宿主 ensureAstrBotModel/Platform 适配（agent.provider_id、default id）
+  - 实测：meme_manager 5.5.2（要求 >=4.28.2）安装成功并加载；3 个旧插件全部正常
+  - 资源代价：fwpkg 74→144MB，容器约 2.0→4.3GB；AstrBot 进程 RSS ~257MB（与旧版相当）
+- 市场兼容标注自动按 4.30.3 判断，绝大多数插件恢复可装
+
+
 ## 2.2.222（2026-12-06）
 
 - 新增「宿主安装」：框架未运行时也能从聚合市场下载安装 AstrBot 插件
