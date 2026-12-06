@@ -97,3 +97,8 @@
 - gfxinfo：扩展分组滚动 49 帧 Janky 28.6%（95th 20ms/99th 22ms）；tab 切换 6 帧 69ms 峰值（首次挂载）
 - 结论：长帧已消除（99 分位 22ms vs 历史 300ms）；小样本 Janky 比例仍偏高，持续优化项
 - 回归：Python 全量 802 PASS / 0 FAIL；preflight 通过
+
+### V-2026-12-06-013 非线性缓动动画（2.2.184）
+- tab 切换（8 次）：135 帧 / Janky 7.41% / 50th 7ms / 95th 19ms / 99th 23ms ✅ ≤10%
+- 控制页分组切换：动画实现完成（20ms stagger 前 8 张）；样本帧数少，待人工体感确认
+- 约束：仅 transform/opacity；reduced-motion 关闭全部动画；#main 无 transition

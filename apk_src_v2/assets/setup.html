@@ -87,7 +87,29 @@ label{font-size:12px;color:var(--dim)}
 .chk .v{font-size:12px;color:var(--dim)}
 .progress,.prepbar,.onebar{background:rgba(255,255,255,.08)}
 .progress i,.prepbar i,.onebar i{background:var(--cyan)}
-#toast{background:var(--card2);border:1px solid var(--line);border-radius:999px}
+#toast{background:var(--card2);border:1px solid var(--line);border-radius:999px;
+  transform:translateX(-50%) translateY(8px) scale(.96);
+  transition:opacity var(--dur-base) var(--ease-enter),
+             transform var(--dur-base) var(--ease-enter)}
+#toast.on{transform:translateX(-50%) translateY(0) scale(1)}
+
+/* ===== Motion v1：只动 transform / opacity ===== */
+:root{
+  --dur-fast:150ms; --dur-base:220ms; --dur-slow:300ms;
+  --ease-standard:cubic-bezier(.2,0,0,1);
+  --ease-enter:cubic-bezier(.22,1,.36,1);
+  --ease-exit:cubic-bezier(.4,0,1,1);
+  --ease-spring:cubic-bezier(.34,1.56,.64,1);
+}
+@keyframes stepIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.card:not(.hide){animation:stepIn var(--dur-base) var(--ease-enter);
+  will-change:transform,opacity}
+button{transition:transform 120ms var(--ease-standard)}
+button:active{transform:scale(.97);background:#202b33}
+@media (prefers-reduced-motion: reduce){
+  .card:not(.hide){animation:none!important}
+  #toast{transition:none!important}
+}
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation:none!important;transition:none!important;
     scroll-behavior:auto!important}

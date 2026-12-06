@@ -517,6 +517,44 @@ textarea#input{background:#111a20;border-radius:14px}
 #toast,#pgtoast{background:var(--card2);border:1px solid var(--line);border-radius:999px}
 button{transition:transform 80ms ease}
 button:active{transform:scale(.98)}
+
+/* ===== Motion v1：只动 transform / opacity ===== */
+:root{
+  --dur-fast:150ms; --dur-base:220ms; --dur-slow:300ms;
+  --ease-standard:cubic-bezier(.2,0,0,1);
+  --ease-enter:cubic-bezier(.22,1,.36,1);
+  --ease-exit:cubic-bezier(.4,0,1,1);
+  --ease-spring:cubic-bezier(.34,1.56,.64,1);
+}
+@keyframes viewEnter{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes cardIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes rowIn{from{opacity:0}to{opacity:1}}
+@keyframes modalIn{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
+.view.on{animation:viewEnter var(--dur-base) var(--ease-enter);will-change:transform,opacity}
+.jumpchip{position:relative;isolation:isolate;overflow:hidden;
+  transition:color var(--dur-fast) var(--ease-standard)}
+.jumpchip::before{content:"";position:absolute;inset:0;border-radius:inherit;
+  background:rgba(42,212,166,.14);transform:scaleX(0);transform-origin:center;
+  transition:transform var(--dur-base) var(--ease-spring);z-index:-1;
+  will-change:transform}
+.jumpchip.on{background:transparent}
+.jumpchip.on::before{transform:scaleX(1)}
+button,.ghost,.savebtn,#send{transition:transform 120ms var(--ease-standard)}
+button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
+.card-enter{animation:cardIn var(--dur-base) var(--ease-enter) both;
+  will-change:transform,opacity}
+.row-enter{animation:rowIn var(--dur-fast) var(--ease-enter);will-change:opacity}
+.askbox{animation:modalIn var(--dur-base) var(--ease-enter);will-change:transform,opacity}
+.sheet.on > *{animation:modalIn var(--dur-base) var(--ease-enter)}
+#toast,#pgtoast{transform:translateX(-50%) translateY(8px) scale(.96);
+  transition:opacity var(--dur-base) var(--ease-enter),
+             transform var(--dur-base) var(--ease-enter);
+  will-change:transform,opacity}
+#toast.on,#pgtoast.on{transform:translateX(-50%) translateY(0) scale(1)}
+@media (prefers-reduced-motion: reduce){
+  .view.on,.card-enter,.row-enter,.askbox,.sheet.on > *{animation:none!important}
+  #toast,#pgtoast{transition:none!important}
+}
 </style>
 </head>
 <body>
@@ -1684,6 +1722,43 @@ function setHTML(el, h){
   if (el._h === h) return;
   el._h = h;
   el.innerHTML = h;
+  animateNewRows(el);
+}
+function motionReduced(){
+  return !!(window.matchMedia &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+function animateNewRows(box){
+  if (!box || motionReduced()) return;
+  var rows = box.querySelectorAll(".row,.fwrow,.pmrow,.pmmrow,.skrow,.task");
+  for (var i = 0; i < rows.length; i++){
+    var r = rows[i];
+    if (r.classList.contains("row-enter")) continue;
+    r.classList.add("row-enter");
+    (function(node){
+      setTimeout(function(){ node.classList.remove("row-enter"); }, 170);
+    })(r);
+  }
+}
+function animateGroupCards(wrap){
+  if (!wrap || motionReduced()) return;
+  var cards = wrap.querySelectorAll(".card");
+  var n = Math.min(cards.length, 8);
+  for (var i = 0; i < n; i++){
+    var c = cards[i];
+    c.classList.remove("card-enter");
+    c.style.animationDelay = (i * 20) + "ms";
+    c.classList.add("card-enter");
+    (function(node){
+      var done = function(){
+        node.classList.remove("card-enter");
+        node.style.animationDelay = "";
+        node.removeEventListener("animationend", done);
+      };
+      node.addEventListener("animationend", done);
+      setTimeout(done, 700);
+    })(c);
+  }
 }
 
 function renderStatusRun(q){
@@ -2053,6 +2128,7 @@ function renderTasks(d){
     const ts = (d && d.tasks) || [];
     if (!ts.length){
       $("tasklist").innerHTML = '<div class="row"><span>还没有任务</span><span>—</span></div>';
+      animateNewRows($("tasklist"));
       return;
     }
     $("tasklist").innerHTML = ts.map(function (t) {
@@ -2062,6 +2138,7 @@ function renderTasks(d){
         '<small>' + (when || "手动") + (t.enabled === false ? " · 已停用" : "") + '</small></div>' +
         '<button data-id="' + id + '">执行</button></div>';
     }).join("");
+    animateNewRows($("tasklist"));
     $("tasklist").querySelectorAll("button").forEach(function (b) {
       b.onclick = async function () {
         b.disabled = true; b.textContent = "执行中…";
@@ -4331,6 +4408,7 @@ function pmPaintInstalled(){
          '加载更多（还有 ' + (totalRows - rows.length) + ' 条）</button>';
   }
   box.innerHTML = h;
+  animateNewRows(box);
 }
 
 /* 拉已装插件（AstrBot）。失败只标记未就绪，不清掉框架入口 */
@@ -4452,6 +4530,7 @@ function pmPaintMarket(){
          '</div>';
   }
   list.innerHTML = h;
+  animateNewRows(list);
   if (pager && info && prev && next){
     pager.style.display = "flex";
     var pages = Math.max(1, Math.ceil(M.total / M.pageSize));
@@ -4756,6 +4835,7 @@ function kmPaintMarket(){
          btnTxt + '</button></div>';
   }
   list.innerHTML = h;
+  animateNewRows(list);
   if (pager && info && prev && next){
     pager.style.display = "flex";
     var pages = Math.max(1, Math.ceil(M.total / M.pageSize));
@@ -6050,6 +6130,7 @@ function fwPaint(){
   }
   box._fwHtml = h;
   box.innerHTML = h;
+  animateNewRows(box);
   updateStopFwBtn();
   fwPluginPaint();
   try { headKick(); } catch (e) {}
@@ -6505,6 +6586,7 @@ function mountCtrlGroup(key){
   GROUP_MOUNTED = wrap;
   CTRL_GROUP = key;
   jumpPaint(key);
+  animateGroupCards(wrap);
 }
 function unmountCtrlGroup(){
   if (GROUP_MOUNTED && GROUP_MOUNTED.parentNode) GROUP_MOUNTED.parentNode.removeChild(GROUP_MOUNTED);

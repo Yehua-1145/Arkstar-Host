@@ -1,5 +1,15 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.184（2026-12-06）
+
+- 动效：新增非线性缓动运动系统（fast 150/base 220/slow 300ms；
+  ease-standard(0.2,0,0,1)、ease-enter(0.22,1,0.36,1)、ease-exit(0.4,0,1,1)、ease-spring(0.34,1.56,0.64,1)）
+- 落地：tab/页面进场（opacity+translateY 220ms）、胶囊 scaleX spring、按钮 :active、
+  分组卡片 20ms stagger（前 8 张）、弹窗/Toast scale+opacity
+- 性能：真机 tab 切换 Janky 7.41%（50th 7ms / 95th 19ms / 99th 23ms），达到 ≤10% 目标
+- 约束：只动 transform/opacity；reduced-motion 全关；#main 不做动画
+
+
 ## 2.2.183（2026-12-06）
 
 - 设计语言：扁平圆角（20px 卡片 / 14px 按钮输入 / 胶囊 999px / 1px 描边替代阴影；无渐变/模糊）
