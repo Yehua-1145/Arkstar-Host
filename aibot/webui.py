@@ -428,7 +428,7 @@ min-height:90px;font-size:13px;margin-top:10px}
 </style>
 <h2>Arkstar 控制台</h2>
 <div class=card><h3>群聊</h3><div class=row>
-<button class=green onclick="act('group_on')">开放群 000000000</button>
+<button class=green onclick="act('group_on')">开放群聊（需在配置中设置群号）</button>
 <button class=gray onclick="act('group_off')">关闭群聊</button>
 </div></div>
 <div class=card><h3>服务</h3><div class=row>
@@ -1440,9 +1440,9 @@ def _act(action, value=""):
         ok = _sh("test -s '%s' && echo YES" % dst).endswith("YES")
         return ("二维码已导出（旧图兜底）: " + dst) if ok else "没找到二维码（NapCat 可能还没启动）"
     if action == "group_on":
-        return _sh("grep -q 'ALLOWED_GROUPS' /data/data/com.termux/files/home/aibot/qq_bot.py && echo '群聊 000000000 已启用（@bot 才会回复）'")
+        return _sh("grep -q 'ALLOWED_GROUPS' /data/data/com.termux/files/home/aibot/qq_bot.py && echo '群聊已启用（@bot 才会回复）'")
     if action == "group_off":
-        return _sh("sed -i 's/ALLOWED_GROUPS = {000000000}/ALLOWED_GROUPS = set()/' /data/data/com.termux/files/home/aibot/qq_bot.py && echo '群聊已关闭'")
+        return _sh("sed -i 's/ALLOWED_GROUPS = {[0-9]*}/ALLOWED_GROUPS = set()/' /data/data/com.termux/files/home/aibot/qq_bot.py && echo '群聊已关闭'")
     if action == "restart_bot":
         _sh("sh /data/local/tmp/start_bot.sh")
         tail = _sh("sleep 6; tail -3 /data/data/com.termux/files/home/aibot/qq_bot.log")

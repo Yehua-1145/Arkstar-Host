@@ -1,9 +1,7 @@
-Arkstar Host v1.1.0（APK 2.2.226，debug 签名）
+Arkstar Host v1.1.0（APK 2.2.227，debug 签名，去敏版）
 签名：CN=Botagent（可直接覆盖升级）
-验证：Python 802 PASS / preflight 全过 / 真机四框架与市场全通
+验证：Python 802 PASS / preflight 全过 / 真机四框架与市场全通 / 去敏扫描通过
 ------------------------------------------------------------
-Arkstar-Frameworks-2.2.226-框架包.zip                 185.8 MB  b1cfed9c1e41f154d24c81e85e6d1a7297312b7c27d7682a61ceabeec21f9475
-Arkstar-Host-2.2.226-全内置版-debug签名.apk              545.0 MB  358c2474006c3d4add52b5d8c0b18339f35eb03bf095fabe55d36bd26ee14278
-Arkstar-Host-2.2.226-单机版-debug签名.apk               359.2 MB  d6b3a97493fa92f141378e2b2fed665fd443d72f3c74e0d6c186f28c88a252b3
-
-文档：RELEASE-v1.1.0.md / README-先看这个.md / 部署指南.md / THIRD_PARTY_NOTICES.md / screenshots/
+Arkstar-Frameworks-2.2.227-框架包.zip                 185.8 MB  4a768417e43fcdd3a20da93e4df94c611eaee9bf01dc4c6d7e0f05002e072bac
+Arkstar-Host-2.2.227-全内置版-debug签名.apk              545.0 MB  785603a9a52f7fc9e14d12811ff200b5a1c8c8e14b7e1c3c39afba0a83eed709
+Arkstar-Host-2.2.227-单机版-debug签名.apk               359.2 MB  83a00662f04df643687db3efc5033ec7d36668a81b088e25f65f307e3b23d2bf

@@ -127,7 +127,7 @@ QUIET_START = int(os.environ.get("PHONEAGENT_QUIET_START") or 3)
 QUIET_END = int(os.environ.get("PHONEAGENT_QUIET_END") or 7)
 
 # ---- 群里"重点关照"的人：他们一说话就 @ 他们回复（不用 @bot）----
-WATCH_GROUP = int(os.environ.get("PHONEAGENT_WATCH_GROUP") or 000000000)   # （群名略）
+WATCH_GROUP = int(os.environ.get("PHONEAGENT_WATCH_GROUP") or 0)  # 0=未配置；由用户 config/env 指定
 _watch_src = (_BOT_CFG.get("watch_uids")
               or os.environ.get("PHONEAGENT_WATCH_UIDS") or "")
 if isinstance(_watch_src, (list, tuple)):

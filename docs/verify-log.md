@@ -95,7 +95,7 @@ qq_bot: connected to NapCat，QQ online state -> True
    修：函数内补 import json as _json；并且接管失败时也放行这一条
 
 2) 群聊白名单：gid 不在 allowed_groups 时静默 return
-   修：把群 000000000 写进 allowed_groups；群消息仍要求 @机器人
+   修：把群 （群号略） 写进 allowed_groups；群消息仍要求 @机器人
 
 3) 群 @ 检测：用 BOT_UIN（配置里是 0）拼 "[CQ:at,qq=0]" 去匹配
    → 永远 False → 群消息被丢弃
