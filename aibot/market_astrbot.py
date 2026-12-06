@@ -431,7 +431,8 @@ def search(q="", page=1, page_size=DEFAULT_PAGE_SIZE):
     """在索引里按 name/display_name/author/desc 模糊搜索并分页。
 
     成功: {"ok": True, "total": N, "page": P, "page_size": PS,
-           "items": [12 个精简字段...], "cached": bool, "stale": bool,
+           "items": [12 个精简字段 + installed/installed_version...],
+           "cached": bool, "stale": bool,
            ["warning": "..."]}
     失败: 透传 fetch_index 的结构化错误，并补 total=0 / 空 items。
     """
@@ -460,12 +461,14 @@ def search(q="", page=1, page_size=DEFAULT_PAGE_SIZE):
     if page_size > MAX_PAGE_SIZE:
         page_size = MAX_PAGE_SIZE
     start = (page - 1) * page_size
+    imap = installed_map()
     out = {
         "ok": True,
         "total": len(matched),
         "page": page,
         "page_size": page_size,
-        "items": [_compact(it) for it in matched[start:start + page_size]],
+        "items": [_with_installed(_compact(it), imap)
+                  for it in matched[start:start + page_size]],
         "cached": bool(idx.get("cached")),
         "stale": bool(idx.get("stale")),
     }
@@ -475,7 +478,7 @@ def search(q="", page=1, page_size=DEFAULT_PAGE_SIZE):
 
 
 def detail(market_id):
-    """单个插件详情（比列表多 tags/logo/updated_at/changelog_url）。
+    """单个插件详情（比列表多 tags/logo/updated_at/changelog_url + installed 字段）。
 
     成功: {"ok": True, "item": {...}, "cached": bool}
     失败: {"ok": False, "code": "bad_request|not_found|...", "error": "..."}
@@ -489,7 +492,9 @@ def detail(market_id):
     item = _find_cached(market_id)
     if item is None:
         return _err("not_found", "市场索引中未找到插件：%s" % market_id)
-    return {"ok": True, "item": item, "cached": bool(idx.get("cached"))}
+    return {"ok": True,
+            "item": _with_installed(dict(item), installed_map()),
+            "cached": bool(idx.get("cached"))}
 
 
 # ---------------------------------------------------------------- 已装插件
@@ -573,7 +578,11 @@ def _read_plugin_metadata(plugin_dir):
     return {}
 
 
-def installed():
+_INST_CACHE = {"at": 0.0, "mtime": 0.0, "data": None, "map": None}
+_INST_TTL = 30.0
+
+
+def _installed_uncached():
     """读 AstrBot 数据目录的 data/plugins/ 列举已装插件（目录列举 + metadata）。
 
     成功: {"ok": True, "available": bool, "items": [...], "dir": "...",
@@ -622,6 +631,80 @@ def installed():
             "has_metadata": bool(meta),
         })
     out["items"] = items
+    return out
+
+
+def installed():
+    """已装插件列表（30 秒 TTL + plugins 目录 mtime 失效）。"""
+    global _INST_CACHE
+    plugins_dir = os.path.join(ASTRBOT_DATA_DIR, "plugins")
+    try:
+        mtime = os.path.getmtime(plugins_dir) if os.path.isdir(plugins_dir) else 0.0
+    except OSError:
+        mtime = 0.0
+    now = time.time()
+    with _LOCK:
+        if (_INST_CACHE.get("data") is not None
+                and now - _INST_CACHE.get("at", 0.0) < _INST_TTL
+                and _INST_CACHE.get("mtime") == mtime):
+            return _INST_CACHE["data"]
+    data = _installed_uncached()
+    with _LOCK:
+        _INST_CACHE["at"] = now
+        _INST_CACHE["mtime"] = mtime
+        _INST_CACHE["data"] = data
+        _INST_CACHE["map"] = None
+    return data
+
+
+def _norm_repo(repo):
+    """URL 归一化：忽略协议/大小写 host/.git 后缀/末尾斜杠。"""
+    value = _s(repo).strip().lower()
+    if not value:
+        return ""
+    value = re.sub(r"^https?://", "", value)
+    value = value.rstrip("/")
+    if value.endswith(".git"):
+        value = value[:-4]
+    if value.startswith("www."):
+        value = value[4:]
+    return value.rstrip("/")
+
+
+def installed_map():
+    """已装插件索引：目录名 / metadata name / 归一化 repo 三种键。"""
+    data = installed()
+    with _LOCK:
+        cached = _INST_CACHE.get("map")
+    if cached is not None:
+        return cached
+    imap = {"by_dir": {}, "by_name": {}, "by_repo": {}, "items": []}
+    for item in data.get("items") or []:
+        imap["items"].append(item)
+        for key in (_s(item.get("dir")), _s(item.get("plugin_id")),
+                    _s(item.get("name"))):
+            if key:
+                imap["by_name"].setdefault(key.lower(), item)
+        repo = _norm_repo(item.get("repo"))
+        if repo:
+            imap["by_repo"].setdefault(repo, item)
+    with _LOCK:
+        _INST_CACHE["map"] = imap
+    return imap
+
+
+def _with_installed(item, imap=None):
+    """给市场条目补 installed/installed_version（按 name → 目录名 → repo）。"""
+    out = dict(item)
+    if imap is None:
+        imap = installed_map()
+    name = _s(out.get("name")).lower()
+    repo = _norm_repo(out.get("repo"))
+    rec = (imap["by_name"].get(name) if name else None)
+    if rec is None and repo:
+        rec = imap["by_repo"].get(repo)
+    out["installed"] = bool(rec)
+    out["installed_version"] = _s(rec.get("version")) if rec else ""
     return out
 
 

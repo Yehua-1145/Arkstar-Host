@@ -724,12 +724,14 @@ def search(q="", page=1, page_size=DEFAULT_PAGE_SIZE):
                                  _s(it.get("name")).lower()))
     page, page_size = _clamp_page(page, page_size)
     start = (page - 1) * page_size
+    imap = installed_map()
     out = {
         "ok": True,
         "total": len(matched),
         "page": page,
         "page_size": page_size,
-        "items": [_api_item(it) for it in matched[start:start + page_size]],
+        "items": [_with_installed(_api_item(it), imap)
+                  for it in matched[start:start + page_size]],
         "cached": bool(idx.get("cached")),
         "stale": bool(idx.get("stale")),
     }
@@ -1138,7 +1140,50 @@ def _pkg_on_disk(pkg, ext_dir):
     return os.path.isdir(os.path.join(ext_dir, *parts))
 
 
-def installed():
+def _scan_node_modules(ext_dir):
+    """扫 ext/node_modules 下的包（含 @scope），返回 pkg -> {version, dir}。"""
+    out = {}
+    if not os.path.isdir(ext_dir):
+        return out
+    try:
+        names = sorted(os.listdir(ext_dir), key=lambda n: n.lower())
+    except OSError:
+        return out
+    for name in names:
+        if name.startswith("."):
+            continue
+        path = os.path.join(ext_dir, name)
+        if not os.path.isdir(path):
+            continue
+        if name.startswith("@") and len(name) > 1:
+            try:
+                subs = sorted(os.listdir(path), key=lambda n: n.lower())
+            except OSError:
+                subs = []
+            for sub in subs:
+                if sub.startswith("."):
+                    continue
+                sp = os.path.join(path, sub)
+                if os.path.isdir(sp):
+                    out[name + "/" + sub] = {
+                        "dir": name + "/" + sub,
+                        "version": _pkg_version(sp),
+                    }
+            continue
+        out[name] = {"dir": name, "version": _pkg_version(path)}
+    return out
+
+
+def _pkg_version(path):
+    try:
+        with open(os.path.join(path, "package.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        return _s(data.get("version"))
+    except Exception:
+        return ""
+
+
+def _installed_uncached():
     """已装插件 = 安装记录 + 检测 ext/node_modules/<pkg> 是否存在。
 
     以安装记录为准（框架升级会重写 root/，ext 可能整个丢失，记录另存 data/）；
@@ -1154,24 +1199,42 @@ def installed():
     """
     record = install_record()
     if not record.get("ok"):
-        return record
+        record = {"ok": True, "available": False, "items": [],
+                  "warning": record.get("error") or "安装记录读取失败"}
     items = record.get("items") or []
     ext_dir = _ext_node_modules_dir()
     checked = os.path.isdir(ext_dir)
+    scanned = _scan_node_modules(ext_dir) if checked else {}
     out_items = []
+    seen = set()
     for item in items:
+        pkg = _s(item.get("pkg"))
+        seen.add(pkg)
+        disk = scanned.get(pkg) or {}
         out_items.append({
-            "pkg": item["pkg"],
-            "version": item["version"],
+            "pkg": pkg,
+            "version": _s(disk.get("version")) or item["version"],
             "installed_at": item["installed_at"],
             "size_mb": item["size_mb"],
             "size_bytes": item["size_bytes"],
-            "on_disk": (_pkg_on_disk(item["pkg"], ext_dir)
-                        if checked else None),
+            "on_disk": (_pkg_on_disk(pkg, ext_dir) if checked else None),
         })
+    # 磁盘上有但安装记录缺失的包也列出来（历史安装/外部安装）
+    for pkg, info in scanned.items():
+        if pkg in seen:
+            continue
+        out_items.append({
+            "pkg": pkg,
+            "version": _s(info.get("version")),
+            "installed_at": "",
+            "size_mb": 0,
+            "size_bytes": 0,
+            "on_disk": True,
+        })
+    out_items.sort(key=lambda it: _s(it.get("pkg")).lower())
     out = {
         "ok": True,
-        "available": bool(record.get("available")),
+        "available": bool(record.get("available")) or checked,
         "items": out_items,
         "record_path": RECORD_PATH,
         "ext_dir": ext_dir,
@@ -1182,4 +1245,59 @@ def installed():
     elif not checked:
         out["warning"] = ("未找到 Koishi ext 目录（%s），已装状态以记录为准"
                           % ext_dir)
+    return out
+
+
+_KO_INST_CACHE = {"at": 0.0, "mtime": 0.0, "data": None, "map": None}
+_KO_INST_TTL = 30.0
+
+
+def installed():
+    """已装 Koishi 插件（30 秒 TTL + ext/node_modules mtime 失效）。"""
+    global _KO_INST_CACHE
+    ext_dir = _ext_node_modules_dir()
+    try:
+        mtime = os.path.getmtime(ext_dir) if os.path.isdir(ext_dir) else 0.0
+    except OSError:
+        mtime = 0.0
+    now = time.time()
+    with _LOCK:
+        if (_KO_INST_CACHE.get("data") is not None
+                and now - _KO_INST_CACHE.get("at", 0.0) < _KO_INST_TTL
+                and _KO_INST_CACHE.get("mtime") == mtime):
+            return _KO_INST_CACHE["data"]
+    data = _installed_uncached()
+    with _LOCK:
+        _KO_INST_CACHE["at"] = now
+        _KO_INST_CACHE["mtime"] = mtime
+        _KO_INST_CACHE["data"] = data
+        _KO_INST_CACHE["map"] = None
+    return data
+
+
+def installed_map():
+    """pkg 名 -> 已装记录（按 pkg 小写匹配）。"""
+    data = installed()
+    with _LOCK:
+        cached = _KO_INST_CACHE.get("map")
+    if cached is not None:
+        return cached
+    imap = {}
+    for item in data.get("items") or []:
+        pkg = _s(item.get("pkg")).lower()
+        if pkg:
+            imap.setdefault(pkg, item)
+    with _LOCK:
+        _KO_INST_CACHE["map"] = imap
+    return imap
+
+
+def _with_installed(item, imap=None):
+    out = dict(item)
+    if imap is None:
+        imap = installed_map()
+    name = _s(out.get("name")).lower()
+    rec = imap.get(name)
+    out["installed"] = bool(rec)
+    out["installed_version"] = _s(rec.get("version")) if rec else ""
     return out

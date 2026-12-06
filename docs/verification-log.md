@@ -240,3 +240,14 @@ UI：设置→关于 设备信息区 + S 徽章正常显示
 顶部提示：本机 AstrBot 4.30.3 · 已过滤不兼容插件的安装按钮
 共 3718 个插件可浏览
 ```
+
+### V-2026-12-06-025 市场已安装状态（2.2.225，真机截图）
+```
+/api/market/astrbot/list?q=meme:
+  anka/meme_manager          installed=true  installed_version=5.5.2
+  其它搜索项 installed=false
+UI（聚合 → AstrBot 市场）：
+  表情包管理器卡片：绿色「已安装」徽章 + 按钮「已安装」禁用
+  LivingMemory 卡片：同样显示「已安装」
+共 3719 个插件可浏览
+```

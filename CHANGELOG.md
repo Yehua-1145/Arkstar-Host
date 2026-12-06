@@ -1,5 +1,15 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.225（2026-12-06）
+
+- 聚合市场「已安装」状态同步：
+  - 后端：AstrBot/Koishi 市场列表/详情条目新增 installed / installed_version
+    （按 plugin 目录名、metadata name、归一化 repo 三路匹配；30s 缓存 + 目录 mtime 失效）
+  - 前端：已安装卡片显示绿色「已安装」徽章、安装按钮禁用；版本差异显示「可更新」
+  - 安装成功（含宿主安装）乐观标记，无需刷新
+- 真机验证：meme_manager（已装 5.5.2）在市场显示「已安装」，LivingMemory 同样显示
+
+
 ## 2.2.224（2026-12-06）
 
 - 聚合市场：插件卡片恢复描述（`item.desc`，最多 2 行省略，含 contain:content 保持性能）
