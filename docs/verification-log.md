@@ -187,3 +187,22 @@ deviceProfile()：soc=msm8998 / cpu=Qualcomm MSM8998 / cores=8(大核4) / ram=5.
                  storage=15GB / android=11 / abi=arm64-v8a(64位) / tier=S 旗舰 / maxFrameworks=4
 UI：设置→关于 设备信息区 + S 徽章正常显示
 ```
+
+### V-2026-12-06-021 压力测试（2.2.221，严格 4GB 环境）
+```
+环境：MI6 LineageOS root；tmpfs 占 2.6GB（可用 807~923MB）；zram swap 关闭；App cpuset 限 2 核
+四框架（仅能力）全部 running，负载 loadavg ~5
+
+1) 并发压力（400 请求 / 12 并发 / 4 框架轮询）：
+   成功 400 / 失败 0（100%），QPS 7.39
+   延迟 p50=140ms p90=1602ms p95=1893ms p99=2118ms max=2139ms
+   命中分布均匀：astrbot/koishi/nonebot2/yunzai 各 100
+2) 限流保护（300 请求 / 10 并发，同一来源）：
+   成功 60 / 被限流 240（"每来源每分钟 60 次"）→ 限流器按设计工作
+3) 冷启动循环（3 轮，每轮 force-stop + multi 启动 + 四路体检）：
+   第 1 轮首次可用 71s；第 2 轮 70s；第 3 轮 80s；全部 4 框架启动成功
+   yunzai 需要额外 15~60s 才能响应 dispatch（命令管线预热），宿主已能等到进程/桥就绪
+4) 浸泡（10 分钟，每 20s 四路调用）：30 轮 120 次调用，失败 0
+   内存 807~923MB 稳定（无泄漏趋势），无 OOM，13 个容器进程存活
+结论：严格 4GB 条件下，四框架能力共享稳定；已知体验点：Yunzai capability dispatch 比桥注册晚 15~60s
+```
