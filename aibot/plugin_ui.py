@@ -217,10 +217,49 @@ def _find_roots(plugin_path):
     return out
 
 
-def _page_entry(plugin, title, name):
-    path = "/#/plugin-page/%s" % plugin
-    if name:
-        path += "/" + name
+ASSET_TTL = 7 * 24 * 60 * 60
+
+
+def _plugin_page_content_path(plugin, name):
+    """AstrBot 插件页独立内容路径（路径 token，页面内相对资源自动继承 token）。"""
+    try:
+        import urllib.parse
+        import framework_auth
+        import market_astrbot
+        cfg, _code, _err = framework_auth._astrbot_config()
+        dash = cfg.get("dashboard") if isinstance(cfg, dict) else None
+        if not isinstance(dash, dict):
+            dash = {}
+        secret = str(dash.get("jwt_secret") or "").strip()
+        if not secret:
+            return ""
+        user = str(dash.get("username") or "").strip() or "astrbot"
+        now = int(time.time())
+        tok = market_astrbot.encode_hs256({
+            "username": user,
+            "token_type": "plugin_page_asset",
+            "purpose": "page_session",
+            "plugin_name": plugin,
+            "page_name": name,
+            "locale": "zh-CN",
+            "iat": now,
+            "exp": now + ASSET_TTL,
+        }, secret)
+        q = urllib.parse.quote
+        return "/api/v1/plugins/%s/views/%s/_t/%s/" % (
+            q(plugin, safe=""), q(name, safe=""), q(tok, safe=""))
+    except Exception:
+        return ""
+
+
+def _page_entry(plugin, title, name, real_view=False):
+    path = ""
+    if real_view and name:
+        path = _plugin_page_content_path(plugin, name)
+    if not path:
+        path = "/#/plugin-page/%s" % plugin
+        if name:
+            path += "/" + name
     return {"plugin": plugin, "title": title, "name": name, "path": path}
 
 
@@ -293,7 +332,7 @@ def _astrbot_pages_api(port):
             if key in seen:
                 continue
             seen.add(key)
-            pages.append(_page_entry(plugin, title, name))
+            pages.append(_page_entry(plugin, title, name, real_view=True))
     pages.sort(key=lambda x: (x["plugin"].lower(), x["name"].lower()))
     return pages, len(data)
 

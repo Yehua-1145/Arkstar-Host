@@ -1,5 +1,17 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.251 ~ 2.2.252（2026-12-07）
+
+- 插件页改为「独立内容页直载」，彻底解决窄屏自适应问题：
+  - 不再走 dashboard 的 `/#/plugin-page/<plugin>/<page>` 外壳路由
+  - 宿主用 dashboard.jwt_secret 自签 `plugin_page_asset / page_session` token，
+    拼出 AstrBot 官方内容地址 `/api/v1/plugins/<plugin>/views/<page>/_t/<token>/`
+  - token 在路径中，页面内 css/js/图片等相对资源自动继承，无需改写资源 URL
+  - 插件页拿到整屏视口，自身响应式布局生效（真机 LivingMemory 满屏正常渲染）
+  - 通用：任意插件、任意页面（来自 /api/plugin/get 动态发现）
+- 回退之前的宽度/高度注入 hack；面板（dashboard 根页）仍走 JWT localStorage 注入
+
+
 ## 2.2.241 ~ 2.2.250（2026-12-07）
 
 - console 兜底与诊断：`window.__ARK_UI` 版本标记、`ARKUI=` logcat 探针、DOM dump，

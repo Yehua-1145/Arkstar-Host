@@ -364,3 +364,13 @@ logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
 4) 结论：插件自带控制台「可打开、可鉴权、多插件多页面」已达成；
    桌面型插件页在手机窄屏下的自适应需要插件自身响应式或独立窗口方案
 ```
+
+### V-2026-12-07-009 插件页独立直载（2.2.251~252，真机通过）
+```
+1) plugin_ui 返回每页 path = /api/v1/plugins/<plugin>/views/<page>/_t/<asset_token>/
+   宿主机 fetch 该路径：HTTP 200，HTML 41,682 字节
+2) App 内打开 LivingMemory「知识图谱」：满屏自适应渲染
+   头部/工具栏/统计卡/搜索框全部正常，无 dashboard 外壳挤压、无裁切黑边
+3) 通用性：页面列表来自 /api/plugin/get（meme_manager app 同路径可用）
+4) 结论：插件自带控制台体验问题解决
+```
