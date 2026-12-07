@@ -1398,6 +1398,26 @@ class PageClient extends WebViewClient {
                 view.postDelayed(fix, 20000L);
                 view.postDelayed(fix, 45000L);
             }
+            if (act.frameworkOpen && url != null && !url.contains("/plugin-page/")) {
+                // 框架面板页（Dashboard 等）：诊断滚动尺寸 + 尝试修复整页不可滚动
+                String js = "(function(){try{"
+                        + "console.log('SCROLLDBG inner='+window.innerHeight"
+                        + "+' bodyH='+document.body.scrollHeight"
+                        + "+' docH='+document.documentElement.scrollHeight);"
+                        + "function fix(){try{"
+                        + "document.documentElement.style.overflow='auto';"
+                        + "document.body.style.overflow='auto';"
+                        + "var els=document.querySelectorAll('#app,.v-application,.v-application__wrap,"
+                        + ".v-main,.v-main__wrap,main');"
+                        + "for(var i=0;i<els.length;i++){var e=els[i];if(!e)continue;"
+                        + "e.style.overflow='auto';e.style.height='auto';}"
+                        + "}catch(e){}}"
+                        + "fix();setTimeout(fix,600);setTimeout(fix,1500);setTimeout(fix,3000);"
+                        + "setTimeout(function(){try{console.log('SCROLLAFTER bodyH='+document.body.scrollHeight"
+                        + "+' docH='+document.documentElement.scrollHeight);}catch(e){}},3500);"
+                        + "}catch(e){}})();";
+                view.evaluateJavascript(js, null);
+            }
             if (act.frameworkOpen && url != null && url.contains("/plugin-page/")) {
                 // 插件页：只补白色底色（避免宿主深色背景露出黑边），布局交给页面自身响应式
                 String js = "(function(){try{"
@@ -1415,6 +1435,18 @@ class PageClient extends WebViewClient {
     @Override
     public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
         if (act.onConsole && (request == null || request.isForMainFrame())) {
+            if (act.frameworkOpen) {
+                // 面板/插件页加载失败：提示并回到「控制 → 扩展」，不要莫名跳回对话页
+                act.frameworkOpen = false;
+                try {
+                    android.widget.Toast.makeText(act,
+                            "页面加载失败：端口未监听或页面不可用",
+                            android.widget.Toast.LENGTH_SHORT).show();
+                } catch (Throwable ignored) {
+                }
+                act.web.loadUrl(act.pageUrl("console.html") + "#ctrl");
+                return;
+            }
             act.backToSetup();
         }
     }

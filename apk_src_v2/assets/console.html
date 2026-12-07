@@ -6993,9 +6993,29 @@ function fwOpenPlain(port, path){
 function fwCanOpenPage(){
   return fwHasBridge("openFrameworkPage") || fwHasBridge("openFrameworkPageAuth");
 }
+function fwIsRunningNow(id){
+  var key = String(id || "");
+  var st = FW_ST[key] || {};
+  var status = String(st.status || "");
+  if (status === "running" || status === "sleeping") return true;
+  if (FW_LIST){
+    for (var i = 0; i < FW_LIST.length; i++){
+      var it = FW_LIST[i] || {};
+      if (String(it.id || "") === key){
+        var s2 = String(it.status || "");
+        return s2 === "running" || s2 === "sleeping";
+      }
+    }
+  }
+  return false;
+}
 function openFwAuth(fwId, port, path){
   var p = Number(port) || 0;
   path = path || "/";
+  if (fwId && !fwIsRunningNow(fwId)){
+    toast("框架未运行，请先在「框架」卡片点启动");
+    return;
+  }
   var fallback = function(){ fwOpenPlain(p, path); };
   if (!fwHasBridge("openFrameworkPageAuth")){
     fallback();
@@ -7837,6 +7857,12 @@ setTimeout(function(){ try { cModeLoad(); } catch (e) {} }, 8000);
   }
 })();
 show("chat");
+try {
+  if (location.hash === "#ctrl" || location.hash === "#ext"){
+    show("status");
+    ctrlEnter("ext");
+  }
+} catch (e) {}
 </script>
 
 <!-- 添加模型弹窗 -->

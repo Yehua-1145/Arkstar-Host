@@ -429,3 +429,12 @@ logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
 验证：重启协议端后 QQ 进程拉起、6099 正常、二维码正常显示（等待扫码登录）；
       2.2.260 冷启动后协议端可直接启动，不再出现「账号不一致」中止
 ```
+
+### V-2026-12-07-014 面板跳页与滚动修复（2.2.261~262，真机通过）
+`
+1) 点插件「打开面板」不再跳对话页：框架未运行时 toast 提示；加载失败回「控制→扩展」
+2) AstrBot Dashboard 划不动根因：Vue/Vuetify 固定视口（SCROLLDBG inner=616 bodyH=616 docH=616），
+   整页无滚动容器；注入 #app/.v-main/.v-application overflow:auto + height:auto 后
+   SCROLLAFTER 正常，真机滑动可浏览 活跃会话/系统状态/快速引导 等下方内容
+3) 设备状态：QQ 在线、四框架 running
+`
