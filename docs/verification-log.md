@@ -276,3 +276,22 @@ UI（聚合 → AstrBot 市场）：
   · 源码残留运行时 caps.json -> 空注册表
 其余数字为示例/常量/时间戳（123456789、1073741824、unix ts），非敏感
 ```
+
+### V-2026-12-07-003 低配设备框架休眠 + 内存地板（2.2.228，真机）
+```
+设备：MI6 LineageOS 18.1（6GB，root），App 2.2.228
+1) 内存地板实测（无框架 / 单框架）：
+   App(Java+webui+qq_bot) PSS 62~95MB，RSS 136~172MB
+   协议端容器（Linux QQ 132~142MB + NapCat node 137~250MB + network 37MB
+                + zygote 70MB + Xvfb 10MB + proot/webui）RSS 430~540MB
+   NoneBot2 常驻 +51MB（51.3MB）；Koishi +58MB（58.4MB，heap 192 上限）；AstrBot +257MB
+   结论：3GB 设备可跑「内置机器人 + 0~1 轻框架」，4GB 舒适，2GB 不可行
+2) 强制休眠：sleep:koishi -> fw_sleep/koishi marker 生成，state=status sleeping
+3) 自动唤醒：/api/cap/dispatch prefer=koishi "echo wake-test"
+   -> 等待 8.5s，ok=true，reply="wake-test"，marker 清除，koishi 恢复 running
+4) 自动 sweep：settings.json enable + idle 1 分钟 + last_used 改为很旧
+   -> 45 秒内自动休眠（marker + state sleeping）
+5) 设置页 UI：显示「低配设备框架休眠」卡片
+   「本机等级 S · 内存 5724MB · 高性能设备默认关闭 · 空闲 1 分钟后休眠」
+6) 门控：S/A 默认关（本机 S 实测默认关）；B/C 或 ram<=4200MB 默认开
+```

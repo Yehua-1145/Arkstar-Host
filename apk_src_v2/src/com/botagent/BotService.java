@@ -339,6 +339,9 @@ class Supervisor implements Runnable {
         BotService.running = true;
         try {
             svc.updateState("启动中…");
+            ProcessJanitor.cleanupStale(svc);
+            ProcessJanitor.staleQqBotPid(svc);
+            IdleManager.start(svc);
             // 协议端优先挂到外部运行器（root / Shizuku），这样 App 被冻结/回收也不影响 QQ
             try {
                 String ext = RunnerKit.ensureExternal(svc);
@@ -412,8 +415,17 @@ class Supervisor implements Runnable {
                 boolean webOk = RuntimeManager.webuiProc != null
                         && RuntimeManager.isAlive(RuntimeManager.webuiProc);
                 boolean builtinOn = RuntimeManager.builtinEnabled(svc);
+                if (webOk && !ProcessJanitor.portAlive(RuntimeManager.port)) {
+                    Log.i("botagent", "WEBUI 进程在但 8080 不可连，重启");
+                    mgr.restartWebuiIfDead();
+                }
+                if (builtinOn && !ProtocolHeal.runtimeReady(svc)) {
+                    if (ProtocolHeal.requestStart(svc)) {
+                        Log.i("botagent", "协议端运行态不在（6099/进程），已触发自愈");
+                    }
+                }
                 if (!builtinOn && RuntimeManager.botProc != null) {
-                    Log.i("botagent", "模式=astrbot：停掉内置机器人");
+                    Log.i("botagent", "模式=" + RuntimeManager.botMode(svc) + "：停掉内置机器人");
                     RuntimeManager.stopBot();
                 }
                 boolean botOk = !builtinOn || (RuntimeManager.botProc != null

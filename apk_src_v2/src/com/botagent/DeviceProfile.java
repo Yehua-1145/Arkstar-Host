@@ -18,6 +18,19 @@ final class DeviceProfile {
     private DeviceProfile() {
     }
 
+    /** 调试强制 tier（仅本进程有效，重启失效）。 */
+    private static volatile String forcedTier = "";
+
+    static void forceTier(String tier) {
+        String t = tier == null ? "" : tier.trim().toUpperCase();
+        forcedTier = ("S".equals(t) || "A".equals(t) || "B".equals(t) || "C".equals(t))
+                ? t : "";
+    }
+
+    static String forceTierValue() {
+        return forcedTier;
+    }
+
     static JSONObject json(Context ctx) {
         JSONObject o = new JSONObject();
         try {
@@ -145,6 +158,13 @@ final class DeviceProfile {
             o.put("tierLabel", label);
             o.put("maxFrameworks", maxFw);
             o.put("advice", advice);
+            String ft = forcedTier;
+            if (ft.length() > 0) {
+                o.put("tier", ft);
+                o.put("tierLabel", "调试强制");
+                o.put("maxFrameworks", "S".equals(ft) ? 4 : ("A".equals(ft) ? 2 : 1));
+                o.put("forced", true);
+            }
         } catch (Throwable t) {
             try {
                 o.put("error", String.valueOf(t));

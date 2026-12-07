@@ -305,11 +305,15 @@ public final class Frameworks {
                             writeState(ctx, id, st);
                         }
                     }
+                    if (!"running".equals(status) && IdleManager.isAsleep(ctx, id)) {
+                        status = "sleeping";
+                    }
                     JSONObject o = new JSONObject();
                     o.put("id", id);
                     o.put("name", mf.optString("name", id));
                     o.put("version", mf.optString("version", ""));
                     o.put("status", status);
+                    o.put("sleeping", "sleeping".equals(status));
                     o.put("port", st.optInt("port", 0));
                     o.put("installed", true);
                     o.put("hasConfig", hasConfig(ctx, id, mf));
@@ -776,6 +780,9 @@ public final class Frameworks {
         if ("running".equals(phase)) {
             return "运行中";
         }
+        if ("sleeping".equals(phase)) {
+            return "已休眠（调用自动唤醒）";
+        }
         if ("crashed".equals(phase)) {
             return "已崩溃";
         }
@@ -863,6 +870,10 @@ public final class Frameworks {
                 o.put("phase", "crashed");
                 o.put("progress", 0);
                 o.put("status", "crashed");
+            } else if ("sleeping".equals(status)) {
+                o.put("phase", "sleeping");
+                o.put("progress", 0);
+                o.put("status", "sleeping");
             } else if ("error".equals(status)) {
                 o.put("phase", "failed");
                 o.put("progress", 0);
@@ -2978,6 +2989,8 @@ public final class Frameworks {
         if (inst != null) {
             return "正在安装 " + inst + "，请稍候";
         }
+        IdleManager.touch(ctx, id);
+        IdleManager.markAwake(ctx, id);
         if (PrebuiltProvision.pending(ctx, id)) {
             return "依赖准备中（约 60 秒），请稍候";
         }
@@ -3248,6 +3261,15 @@ public final class Frameworks {
                 }
             }
 
+            if (!"running".equals(status) && IdleManager.isAsleep(ctx, id)) {
+                status = "sleeping";
+                st.put("status", "sleeping");
+                st.put("phase", "sleeping");
+                st.put("phaseText", "已休眠（调用自动唤醒）");
+                st.put("pid", 0);
+                st.put("startedAt", 0);
+            }
+
             long uptime = 0;
             if ("running".equals(status) && startedAt > 0) {
                 uptime = Math.max(0, (System.currentTimeMillis() - startedAt) / 1000L);
@@ -3257,6 +3279,7 @@ public final class Frameworks {
                 healthy = probeHealthy(mf, st);
             }
             out.put("status", status);
+            out.put("sleeping", "sleeping".equals(status));
             out.put("port", port);
             out.put("uptime", uptime);
             out.put("healthy", healthy);
@@ -4391,7 +4414,7 @@ public final class Frameworks {
         String s = st.optString("status", "stopped");
         if ("running".equals(s) || "installing".equals(s) || "error".equals(s)
                 || "stopped".equals(s) || "waiting-protocol".equals(s)
-                || "crashed".equals(s)) {
+                || "crashed".equals(s) || "sleeping".equals(s)) {
             return s;
         }
         return "stopped";

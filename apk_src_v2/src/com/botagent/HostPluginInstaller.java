@@ -148,6 +148,7 @@ final class HostPluginInstaller {
                 deps = true;
             }
             phase = "done";
+            IdleManager.touch(ctx, "astrbot");
             JSONObject o = new JSONObject();
             o.put("ok", true);
             o.put("dir", dirName);

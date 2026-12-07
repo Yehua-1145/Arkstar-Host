@@ -1,5 +1,22 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.228（2026-12-07）
+
+- 新增「低配设备框架休眠」（门控开启）：
+  - 判定：ramTotalMB <= 4200 或 tier B/C 才默认开启（S/A 设备默认关，可在设置手动开）
+  - 仅对「仅能力」框架生效：空闲 10 分钟（可调 1~120）自动 stop 释放内存，接管框架永不休眠
+  - capability dispatch 命中休眠框架 → 自动唤醒（最多等 90 秒），首次调用慢几十秒属预期
+  - 休眠状态用独立 marker 持久化，避免 stop 线程异步回写覆盖；UI 显示「已休眠（调用自动唤醒）」
+  - 设置页新增开关与门控说明（等级 / 内存 / 阈值）
+- 调试入口：`--es fw 'tier:B'`（强制等级）、`idle:<id>`（立即检查）、`sleep:<id>`（立即休眠）
+- 实测内存地板（MI6 LineageOS）：
+  - App（Java + webui + qq_bot）PSS 62~95MB
+  - 协议端容器（Linux QQ + NapCat + Xvfb + node）RSS 430~540MB
+  - NoneBot2 +51MB / Koishi +58MB（heap 192 上限）/ AstrBot +257MB
+  - 结论：3GB 设备可跑「内置机器人 + 0~1 轻框架」；4GB 舒适；2GB 不可行
+- 真机验证：sleep → marker/status sleeping；dispatch 8.5s 自动唤醒成功；自动 sweep 45s 内休眠
+
+
 ## v1.1.0 去敏重建（2.2.227）
 
 - 去敏：移除 qq_bot.py 内置个人群号默认值、清空 qq_sys_groups.json、webui 遗留硬编码群号/群名、文档内群号

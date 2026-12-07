@@ -588,6 +588,8 @@ button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
   background:rgba(232,184,75,.07)}
 .fwdesc{font-size:12px;color:#9fb0b8;line-height:1.5;margin-top:4px;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fwsleep{font-size:11.5px;color:var(--dim);line-height:1.5;margin-top:4px}
+.fwst.sleeping{color:var(--dim);border-color:var(--line);background:rgba(255,255,255,.03)}
 .pmdetails{margin-top:6px;font-size:11px;color:var(--dim)}
 .pmdetails summary{cursor:pointer;color:var(--amber)}
 .pmlog{max-height:120px;overflow:auto;white-space:pre-wrap;word-break:break-all;
@@ -1005,6 +1007,14 @@ button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
         <button class="ghost" id="btn-mode">切换模式</button>
       </div>
 
+      <div class="card" id="sleep-card" style="display:none">
+        <h3>低配设备框架休眠</h3>
+        <div class="hint" style="margin-top:0">低配设备上自动休眠空闲框架省内存，调用时自动唤醒（首次慢几十秒）</div>
+        <div class="row"><span>自动休眠</span><span id="sleep-sw" class="sw"><i></i></span></div>
+        <div class="hint" id="sleep-auto" style="display:none"></div>
+        <div class="hint" id="sleep-msg"></div>
+      </div>
+
       <div class="card">
         <h3>备份恢复</h3>
         <div class="hint" style="margin-top:0">导出配置、导入恢复与缓存清理</div>
@@ -1354,6 +1364,7 @@ function show(v){
   if (v === "settings"){
     mountTab("settings");
     devLoad();
+    sleepLoad();
     afterMotion(function(){
       if (view !== "settings") return;
       loadMoreSettings();
@@ -1539,6 +1550,7 @@ function pageResume(){
   } else if (view === "settings"){
     mountTab("settings");
     try { devLoad(); } catch (e) {}
+    try { sleepLoad(); } catch (e) {}
     try { loadMoreSettings(); } catch (e) {}
   }
 }
@@ -3360,6 +3372,56 @@ async function loadGroupSettings(){
   }catch(e){}
 }
 
+/* ---------- 低配设备框架休眠 ---------- */
+var SLEEP_CFG = null, SLEEP_BUSY = false;
+function sleepPaint(){
+  var card = $("sleep-card");
+  if (!card) return;
+  if (!SLEEP_CFG){ card.style.display = "none"; return; }
+  card.style.display = "block";
+  var sw = $("sleep-sw");
+  if (sw) sw.classList.toggle("on", !!SLEEP_CFG.enabled);
+  var auto = $("sleep-auto");
+  if (auto){
+    auto.style.display = "block";
+    auto.textContent = "本机等级 " + (SLEEP_CFG.tier || "—") + " · 内存 " +
+      (SLEEP_CFG.ramTotalMB || "?") + "MB · " +
+      (SLEEP_CFG.defaultEnabled ? "低配默认开启" : "高性能设备默认关闭") +
+      " · 空闲 " + (SLEEP_CFG.minutes || 10) + " 分钟后休眠";
+  }
+}
+function sleepLoad(){
+  if (!fwHasBridge("idleSettingsGet")){
+    SLEEP_CFG = null;
+    sleepPaint();
+    return;
+  }
+  var d = fwJson(call("idleSettingsGet"));
+  SLEEP_CFG = (d && typeof d === "object") ? d : null;
+  sleepPaint();
+}
+function sleepToggle(){
+  if (SLEEP_BUSY || !SLEEP_CFG || !fwHasBridge("idleSettingsSet")) return;
+  var old = !!SLEEP_CFG.enabled;
+  var want = !old;
+  SLEEP_CFG.enabled = want;
+  sleepPaint();
+  SLEEP_BUSY = true;
+  var raw = null;
+  try{ raw = call("idleSettingsSet", want); }catch(e){ raw = null; }
+  var r = fwJson(raw) || {};
+  SLEEP_BUSY = false;
+  if (r && r.ok === true){
+    if (typeof r.enabled === "boolean") SLEEP_CFG.enabled = r.enabled;
+    toast(want ? "已开启框架休眠" : "已关闭框架休眠");
+  } else {
+    SLEEP_CFG.enabled = old;
+    toast("切换失败：" + ((r && r.error) || "未知"));
+  }
+  sleepPaint();
+}
+bindIf("sleep-sw", "click", sleepToggle);
+
 $("btn-mode").onclick = async function () {
   const cur = (settingsCache && settingsCache.mode) || "normal";
   const next = cur === "normal" ? "r18" : "normal";
@@ -4148,6 +4210,7 @@ var FW_BADGE = {
   starting:   ["启动中", "installing", "warn"],
   queued:     ["排队中", "installing", "warn"],
   "waiting-protocol": ["等待协议端", "installing", "warn"],
+  sleeping:   ["已休眠（调用自动唤醒）", "sleeping", ""],
   crashed:    ["已崩溃", "error", "bad"],
   failed:     ["启动失败", "error", "bad"],
   installing: ["安装中", "installing", "warn"],
@@ -6681,6 +6744,8 @@ function fwPaint(){
     id = String(it.id || ("#" + i));
     st = FW_ST[id] || {};
     stt = String(it.status || st.status || "stopped");
+    var sleeping = !!(st.sleeping === true || stt === "sleeping");
+    if (sleeping) stt = "sleeping";
     b = FW_BADGE[stt] || FW_BADGE.stopped;
     port = Number(st.port || it.port || 0);
     meta = port > 0 ? ":" + port : "";
@@ -6693,6 +6758,7 @@ function fwPaint(){
     var modeCtl = fwModeControl(id, mode);
     var modeHint = fwModeHint(mode);
     var fdesc = fwDescOf(id, it);
+    var sleepHint = sleeping ? '<div class="fwsleep">调用会自动唤醒</div>' : "";
     var pst = Object.assign({}, it, st);
     var extra = "";
     if (starting) extra = fwProgressHtml(pst, stt);
@@ -6709,13 +6775,14 @@ function fwPaint(){
       var dis = needPrep || starting;
       startBtn = '<button data-fw="start" data-id="' + fwEsc(id) + '"' +
         (dis ? " disabled" : "") + ">" +
-        (starting ? "启动中…" : (needPrep ? "准备中…" : "启动")) + "</button>";
+        (starting ? "启动中…" : (needPrep ? "准备中…" : (sleeping ? "唤醒" : "启动"))) + "</button>";
     }
     h += '<div class="fwrow" data-id="' + fwEsc(id) + '">' +
          '<div class="fwtop"><span class="fwname">' + fwEsc(it.name || id) + ver +
          fwModeBadge(mode) + '</span>' +
          '<span class="fwst ' + b[1] + '">' + b[0] + '</span></div>' +
          (fdesc ? '<div class="fwdesc">' + fwEsc(fdesc) + '</div>' : "") +
+         sleepHint +
          (meta ? '<div class="fwmeta">' + fwEsc(meta) + '</div>' : "") +
          modeCtl +
          extra +
@@ -6782,7 +6849,7 @@ function fwLoad(){
     var it = arr[i] || {};
     var id = String(it.id || "");
     if (!id) continue;
-    if (it.status === "running" || FW_OPEN[id]){
+    if (it.status === "running" || it.status === "sleeping" || it.sleeping || FW_OPEN[id]){
       var st = fwJson(call("frameworkStatus", id));
       if (st && typeof st === "object") FW_ST[id] = st;
     }
@@ -7101,7 +7168,8 @@ function fwAct(id, act, btn){
         if (String(FW_LIST[si].id || "") !== id) continue;
         FW_LIST[si].status = "starting";
         FW_ST[id] = Object.assign(FW_ST[id] || {}, {
-          status: "starting", phase: "spawning", progress: 10, elapsedMs: 0
+          status: "starting", phase: "spawning", progress: 10, elapsedMs: 0,
+          sleeping: false
         });
         try { fwPaint(); fwProgressStart(); } catch (e) {}
         break;

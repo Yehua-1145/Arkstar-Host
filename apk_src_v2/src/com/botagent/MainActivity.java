@@ -111,6 +111,10 @@ public class MainActivity extends Activity {
         } catch (Throwable t2) {
             android.util.Log.i("botagent", "启动服务失败 " + t2);
         }
+        try {
+            IdleManager.start(this);
+        } catch (Throwable ignored) {
+        }
         // 全新安装兜底：没人点「创建容器」时 3.5 秒后自动建（只一次）
         try {
             if (!container().ready()) {
@@ -1391,6 +1395,16 @@ class Bridge {
     @JavascriptInterface
     public String marketHostState() {
         return HostPluginInstaller.state().toString();
+    }
+
+    @JavascriptInterface
+    public String idleSettingsGet() {
+        return IdleManager.config(act).toString();
+    }
+
+    @JavascriptInterface
+    public String idleSettingsSet(boolean enabled) {
+        return IdleManager.setEnabled(act, enabled).toString();
     }
 
     @JavascriptInterface
@@ -3383,6 +3397,22 @@ class FwJob implements Runnable {
                 out = HostPluginInstaller.install(act, marketId, name, url, repo).toString();
                 android.util.Log.i("botagent", "FW[hostinstall] " + out);
                 act.uiLog("FW[hostinstall] " + out);
+            } else if ("tier".equals(action)) {
+                String t = spec.indexOf(':') >= 0
+                        ? spec.substring(spec.indexOf(':') + 1).trim() : "";
+                DeviceProfile.forceTier(t);
+                out = "{\"ok\":true,\"tier\":\"" + DeviceProfile.forceTierValue() + "\"}";
+                act.uiLog("FW[tier] " + out);
+            } else if ("idle".equals(action)) {
+                String fwId = spec.indexOf(':') >= 0
+                        ? spec.substring(spec.indexOf(':') + 1).trim() : "";
+                out = IdleManager.checkNow(act, fwId).toString();
+                act.uiLog("FW[idle] " + out);
+            } else if ("sleep".equals(action)) {
+                String fwId = spec.indexOf(':') >= 0
+                        ? spec.substring(spec.indexOf(':') + 1).trim() : "";
+                out = IdleManager.sleepNow(act, fwId).toString();
+                act.uiLog("FW[sleep] " + out);
             } else if ("provisionreset".equals(action)) {
                 out = PrebuiltProvision.reset(act).toString();
                 act.uiLog("FW[provisionreset] " + out);

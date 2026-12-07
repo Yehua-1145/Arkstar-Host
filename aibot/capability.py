@@ -99,6 +99,35 @@ def _now():
     return time.time()
 
 
+def _touch_used(framework):
+    """把框架最后使用时间写给 Java 休眠管理器（files/aibot/fw_last_used/<fw>）。"""
+    fw = str(framework or "").strip().lower()
+    if not fw:
+        return
+    try:
+        d = os.path.join(_home_root(), "aibot", "fw_last_used")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, fw), "w", encoding="utf-8") as f:
+            f.write(str(int(_now() * 1000)))
+    except Exception:
+        pass
+
+
+def _request_wake(framework):
+    """写唤醒请求给 Java（files/aibot/fw_wake/<fw>）。"""
+    fw = str(framework or "").strip().lower()
+    if not fw:
+        return False
+    try:
+        d = os.path.join(_home_root(), "aibot", "fw_wake")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, fw), "w", encoding="utf-8") as f:
+            f.write(str(int(_now() * 1000)))
+        return True
+    except Exception:
+        return False
+
+
 def _ts_text(ts):
     try:
         return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(ts)))
@@ -1056,6 +1085,26 @@ class CapabilityRuntime(object):
 
         candidates = []
         skipped = []
+        if prefer_id and ":" not in prefer_id:
+            rec = snapshot.get(prefer_id)
+            if rec is not None and not self._endpoint_alive(rec):
+                self._log("dispatch wake: %s 不在线，请求自动唤醒" % prefer_id)
+                if self._wake_and_wait(prefer_id, 90):
+                    with self._lock:
+                        names = self._order_names()
+                        snapshot = {}
+                        for fw in names:
+                            r = self._frameworks.get(fw)
+                            if not r:
+                                continue
+                            snapshot[fw] = {
+                                "framework": fw,
+                                "endpoint": r.get("endpoint") or "",
+                                "stale": bool(r.get("stale")),
+                                "caps": [dict(c) for c in (r.get("caps") or [])],
+                                "priority": r.get("priority", 100),
+                                "last_seen": r.get("last_seen", 0),
+                            }
         if prefer_id:
             # 指定 prefer：只问它（koishi:echo 或框架名 koishi）
             if ":" in prefer_id:
@@ -1106,6 +1155,8 @@ class CapabilityRuntime(object):
                         skipped.append("%s:%s" % (cap.get("id") or "?", why))
 
         if not candidates:
+            if prefer_id and ":" not in prefer_id:
+                _touch_used(prefer_id)
             self._log("dispatch miss src=%s uid=%s candidates=0 skipped=%s ctx=%s"
                       % (str(source)[:40], uid, ",".join(skipped)[:300],
                          ctx_brief))
@@ -1122,6 +1173,7 @@ class CapabilityRuntime(object):
             call_payload["capability"] = cap_id
             call_payload["framework"] = fw
             reply, err, ms = self._call_cap(fw_rec, cap, call_payload)
+            _touch_used(fw)
             if reply:
                 self._mark_hit(fw)
                 self._log("dispatch hit cap=%s via=%s ms=%d src=%s uid=%s "
@@ -1140,6 +1192,41 @@ class CapabilityRuntime(object):
                      ",".join(str(c.get("id")) for _, c in candidates)[:300],
                      ctx_brief))
         return {"ok": False, "error": "没有能力命中"}
+
+    def _endpoint_alive(self, rec):
+        """桥 /health 是否可达（用于判断是否 sleeping）。"""
+        try:
+            import socket as _sk
+            u = urllib.parse.urlparse(str(rec.get("endpoint") or ""))
+            host = u.hostname or "127.0.0.1"
+            port = u.port or 80
+            s = _sk.create_connection((host, port), timeout=0.8)
+            s.close()
+            return True
+        except Exception:
+            return False
+
+    def _wake_and_wait(self, framework, timeout_s):
+        """写唤醒请求给 Java，轮询 registry/endpoint 最多 timeout_s 秒。"""
+        if not _request_wake(framework):
+            return False
+        deadline = time.time() + max(5, int(timeout_s))
+        while time.time() < deadline:
+            time.sleep(2.0)
+            try:
+                self._sync()
+            except Exception:
+                pass
+            with self._lock:
+                rec = self._frameworks.get(framework)
+                if rec is None:
+                    continue
+                snap = {"endpoint": rec.get("endpoint") or "",
+                        "stale": bool(rec.get("stale"))}
+            if not snap["stale"] and self._endpoint_alive(snap):
+                _touch_used(framework)
+                return True
+        return False
 
     def _cap_ready(self, fw_rec, cap, at_me):
         """这条能力现在能不能转投（enabled / text 进出 / needs / endpoint）。"""
