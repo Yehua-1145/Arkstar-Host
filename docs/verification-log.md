@@ -342,3 +342,12 @@ UI（聚合 → AstrBot 市场）：
      MutationObserver 已加但部分场景未生效，待下一轮定位）
    · 插件页高度修正未截图确认
 ```
+
+### V-2026-12-07-007 UI 版本确认（2.2.241，真机）
+```
+logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
+→ WebView 确实加载当前版本 console（排除旧页面/缓存假设）
+遗留：NoneBot2/Yunzai 卡片在真机上仍显示「打开面板」，
+      尽管 console 源码与 DOM 兜底脚本均判定 panelNo=true，
+      需下一轮抓取实际 DOM/渲染路径定位（该问题仅影响按钮文案，不影响功能）
+```

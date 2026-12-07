@@ -7845,5 +7845,16 @@ show("chat");
   </div>
 </div>
 
+<script>window.__ARK_UI="2.2.241";
+(function(){function fix(){try{var ids={nonebot2:1,yunzai:1};
+var bs=document.querySelectorAll('button[data-fw="open"]');
+for(var i=0;i<bs.length;i++){var b=bs[i];
+var id=String(b.getAttribute('data-id')||'').toLowerCase();
+if(ids[id]){var n=document.createElement('button');
+n.className='fwgray';n.disabled=true;n.textContent='无面板';
+b.parentNode.replaceChild(n,b);}}}catch(e){}}
+try{fix();var mo=new MutationObserver(function(){fix();});
+mo.observe(document.body,{childList:true,subtree:true});window.__ARK_FIX=mo;}catch(e){}})();
+</script>
 </body>
 </html>

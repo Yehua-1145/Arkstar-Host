@@ -1,5 +1,14 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.241（2026-12-07）
+
+- console 页面载入调试：`window.__ARK_UI` 版本标记 + logcat `ARKUI=` 探针，
+  确认 WebView 加载的是当前版本页面（2.2.241 已验证）
+- console 末尾内联脚本再次兜底：把 NoneBot2/Yunzai 的「打开面板」替换为「无面板」
+  （MutationObserver 持续生效）
+- 去除触发 d8 内部错误的 ValueCallback 泛型类（改为 console.log 输出）
+
+
 ## 2.2.237 ~ 2.2.240（2026-12-07）
 
 - 端口发现加固（插件自带控制台）：

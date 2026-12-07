@@ -1380,6 +1380,7 @@ class PageClient extends WebViewClient {
                     + "return {fps:0,frames:0,error:String(e)};}};})();", null);
             // 控制台兜底：已知无 Web 面板的框架，强制把按钮改成「无面板」（防止旧页面/缓存）
             if (!act.frameworkOpen && url != null && url.contains("console.html")) {
+                view.evaluateJavascript("console.log('ARKUI='+(window.__ARK_UI||'none'))", null);
                 PanelButtonFix fix = new PanelButtonFix(view);
                 act.runOnUiThread(fix);
                 view.postDelayed(fix, 1800L);
