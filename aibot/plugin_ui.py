@@ -253,13 +253,10 @@ def _plugin_page_content_path(plugin, name):
 
 
 def _page_entry(plugin, title, name, real_view=False):
-    path = ""
-    if real_view and name:
-        path = _plugin_page_content_path(plugin, name)
-    if not path:
-        path = "/#/plugin-page/%s" % plugin
-        if name:
-            path += "/" + name
+    # 官方 dashboard 内嵌路由：插件页在 dashboard 上下文里加载，数据接口/资源正常
+    path = "/#/plugin-page/%s" % plugin
+    if name:
+        path += "/" + name
     return {"plugin": plugin, "title": title, "name": name, "path": path}
 
 

@@ -54,6 +54,7 @@ public class MainActivity extends Activity {
 
     /** AstrBot 面板免登录：待注入到目标页 localStorage 的 token（仅一次）。 */
     volatile String pendingAuthToken = "";
+    String panelAuthToken = "";
     volatile String pendingAuthUser = "";
     volatile int pendingAuthPort = 0;
 
@@ -1372,14 +1373,16 @@ class PageClient extends WebViewClient {
                         || url.contains("localhost:" + pport))) {
                 String user = act.pendingAuthUser.length() > 0
                         ? act.pendingAuthUser : "astrbot";
-                // 先清 pending，reload 后不会再次注入（防死循环）
+                // 记录 token 供数据接口使用；先清 pending，reload 后不会再次注入（防死循环）
+                act.panelAuthToken = tok;
                 act.clearPendingAuth();
                 String js = "(function(){try{"
                         + "localStorage.setItem('token',"
                         + org.json.JSONObject.quote(tok) + ");"
                         + "localStorage.setItem('user',"
                         + org.json.JSONObject.quote(user) + ");"
-                        + "location.reload();}catch(e){}})();";
+                        + "var b=location.origin+'/';if(location.hash&&location.hash.indexOf('/plugin-page/')>=0)b+=location.hash;"
+                        + "location.replace(b);}catch(e){}})();";
                 view.evaluateJavascript(js, null);
                 android.util.Log.i("botagent", "面板 token 注入 localStorage 并 reload");
                 return;
@@ -1419,11 +1422,29 @@ class PageClient extends WebViewClient {
                 view.evaluateJavascript(js, null);
             }
             if (act.frameworkOpen && url != null && url.contains("/plugin-page/")) {
-                // 插件页：只补白色底色（避免宿主深色背景露出黑边），布局交给页面自身响应式
+                // 插件页（dashboard 内嵌 iframe）：撑满视口 + 白底
                 String js = "(function(){try{"
                         + "document.documentElement.style.background='#fff';"
                         + "document.body.style.background='#fff';"
-                        + "console.log('PLUGPAGE vw='+window.innerWidth+' vh='+window.innerHeight);"
+                        + "function fix(){try{"
+                        + "var ih=window.innerHeight||0;var fs=document.querySelectorAll('iframe');"
+                        + "var info=[];"
+                        + "for(var i=0;i<fs.length;i++){var f=fs[i];var r=f.getBoundingClientRect();"
+                        + "var top=Math.max(0,Math.round(r.top));var h=Math.max(320,ih-top);"
+                        + "info.push((f.getAttribute('src')||'').slice(0,40)+'|top='+top+'|h='+f.clientHeight);"
+                        + "try{f.style.setProperty('height',h+'px','important');"
+                        + "f.style.setProperty('min-height','0px','important');}catch(e2){}"
+                        + "f.style.display='block';f.style.border='0';"
+                        + "var pa=f.parentElement;var k=0;"
+                        + "while(pa&&k<6){try{"
+                        + "pa.style.setProperty('height',h+'px','important');"
+                        + "pa.style.setProperty('min-height',h+'px','important');"
+                        + "pa.style.setProperty('overflow','auto','important');"
+                        + "}catch(e3){}pa=pa.parentElement;k++;}"
+                        + "}console.log('IFRAMEFIX ih='+ih+' n='+fs.length+' '+info.join(' , '));"
+                        + "}catch(e){}}"
+                        + "fix();setTimeout(fix,800);setTimeout(fix,1800);setTimeout(fix,3200);"
+                        + "var n=0;var iv=setInterval(function(){fix();if(++n>6){clearInterval(iv);}},2000);"
                         + "}catch(e){}})();";
                 view.evaluateJavascript(js, null);
                 android.util.Log.i("botagent", "插件页白底注入");
