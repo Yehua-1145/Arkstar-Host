@@ -315,6 +315,8 @@
   color:var(--cyan);border-radius:9px;padding:7px 12px;font-size:11.5px;
   -webkit-appearance:none;appearance:none}
 .skrefresh:disabled{opacity:.45}
+.skrefresh.on{color:var(--green);border-color:rgba(61,220,151,.45);
+  background:rgba(61,220,151,.14)}
 .mpresets{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
 .mpresets button{flex:1;min-width:70px;border:1px solid rgba(42,212,198,.3);
   background:rgba(42,212,198,.08);color:var(--cyan);border-radius:9px;
@@ -406,6 +408,14 @@
 .pmsrc.market{color:var(--cyan);border-color:rgba(42,212,198,.4);background:rgba(42,212,198,.1)}
 .pmsrc.local{color:var(--amber);border-color:rgba(245,196,81,.4);background:rgba(245,196,81,.1)}
 .pmsrc.fw{color:#9fb7ff;border-color:rgba(130,160,255,.4);background:rgba(130,160,255,.1)}
+/* 能力共享标识：绿=可共享（带命令数），灰=无命令 / 装后检测 */
+.pmtag{font-size:10.5px;line-height:1;padding:5px 8px;border-radius:999px;
+  border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+.pmtag.share{color:var(--green);border-color:rgba(61,220,151,.45);
+  background:rgba(61,220,151,.1)}
+.pmtag.none{color:var(--dim);border-color:var(--line);background:rgba(255,255,255,.03)}
+.pmsharedbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.pmsharedbar .skrefresh{margin:0}
 .pmbtns{display:flex;gap:8px;margin-top:8px}
 .pmbtns button{flex:1;border:1px solid rgba(42,212,198,.35);background:rgba(42,212,198,.12);
   color:var(--cyan);border-radius:9px;padding:7px 0;font-size:12px;
@@ -935,6 +945,10 @@ button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
           <div class="pmsearch">
             <input id="pm-q" type="search" placeholder="搜索插件：名称 / 作者 / 关键词" autocomplete="off" spellcheck="false">
             <button type="button" id="pm-search">搜索</button>
+          </div>
+          <div class="pmsharedbar">
+            <button type="button" class="skrefresh" id="pm-share-only" aria-pressed="false">只看可共享：关</button>
+            <span class="hint" id="pm-share-note" style="margin:0;flex:1;min-width:0"></span>
           </div>
           <div id="pm-market-msg" class="hint" style="margin-top:6px"></div>
           <div id="pm-version-note" class="hint" style="margin-top:2px"></div>
@@ -4529,6 +4543,9 @@ function fwOpenStore(id){
      GET  /api/market/astrbot/installed
      POST /api/market/astrbot/install {market_id, ignore_version_check}
      POST /api/market/astrbot/uninstall {plugin_id}
+     GET  /api/plugin_share?framework=astrbot[&refresh=1]
+          → {ok, framework, plugins:{<plugin_dir>:{shareable,commands}}, scanned_at}
+          能力共享只覆盖插件注册的消息命令；接口失败静默降级（不显示 tag）
    市场服务未就绪（404/连不上/ok:false）只降级市场区，不影响已装插件区。 */
 var PM_INST = null;        // null = 没拿到/未就绪；[] = 没装
 var PM_INST_ERR = false;   // true = 已装接口不可用（不阻塞框架入口）
@@ -4543,6 +4560,10 @@ var PM_MARKET = {
   items: null, total: 0, page: 1, pageSize: 20, q: "",
   cached: false, err: "", loading: false
 };
+/* 可共享能力检测（/api/plugin_share）：plugin dir -> {shareable, commands}。
+   PM_SHARE=null = 没拿到/失败，此时所有共享 tag 静默不显示，不影响原功能。 */
+var PM_SHARE = null, PM_SHARE_ERR = false, PM_SHARE_BUSY = false;
+var PM_SHARE_QUEUE = false, PM_SHARE_AT = 0, PM_SHARE_ONLY = false;
 
 /* 市场请求：比 api() 的 6 秒宽裕（拉市场/装插件可能要下载），失败不算进服务健康 */
 function pmReq(path, opt, timeoutMs){
@@ -4591,6 +4612,91 @@ function pmInstalledStat(it){
   if (st === "running" || st === "active" || st === "enabled" || (it && it.enabled === true)) return ["运行中", "running"];
   if (st === "stopped" || st === "disabled" || st === "inactive") return ["已停止", "stopped"];
   return ["已安装", "running"];
+}
+/* ---- 可共享能力（插件注册的消息命令；LLM 工具/图片返回不算） ---- */
+/* 拉检测结果：失败静默（不 toast、不改现有提示），只让 tag 不出现 */
+function pmShareLoad(force){
+  if (PM_SHARE_BUSY){
+    if (force) PM_SHARE_QUEUE = true;   // 请求中又要求强刷：完成后补一次
+    return Promise.resolve(PM_SHARE);
+  }
+  if (!force && PM_SHARE && (Date.now() - PM_SHARE_AT) < 60000){
+    return Promise.resolve(PM_SHARE);
+  }
+  if (!force && PM_SHARE_ERR && (Date.now() - PM_SHARE_AT) < 30000){
+    return Promise.resolve(PM_SHARE);      // 刚失败过，30 秒内不重复打扰后端
+  }
+  PM_SHARE_BUSY = true;
+  PM_SHARE_AT = Date.now();
+  return pmReq("/api/plugin_share?framework=astrbot" + (force ? "&refresh=1" : ""),
+               null, 15000).then(function(d){
+    if (!d || d.ok === false || !d.plugins || typeof d.plugins !== "object"){
+      throw new Error("share not ready");
+    }
+    PM_SHARE = d.plugins;
+    PM_SHARE_ERR = false;
+  }).catch(function(){
+    PM_SHARE_ERR = true;      // 静默降级：保持 PM_SHARE 现状，不显示 tag
+  }).then(function(){
+    PM_SHARE_AT = Date.now();
+    PM_SHARE_BUSY = false;
+    try { pmPaintInstalled(); } catch (e) {}
+    if (MK_TAB === "astrbot"){ try { pmPaintMarket(); } catch (e) {} }
+    try { pmShareOnlyPaint(); } catch (e) {}
+    if (PM_SHARE_QUEUE){
+      PM_SHARE_QUEUE = false;
+      try { pmShareLoad(true); } catch (e) {}
+    }
+    return PM_SHARE;
+  });
+}
+function pmShareRec(dir){
+  if (!PM_SHARE || !dir) return null;
+  var rec = PM_SHARE[String(dir)];
+  return (rec && typeof rec === "object") ? rec : null;
+}
+/* 已装条目：优先后端随 installed/list 一起给的字段，其次按插件目录名查检测表 */
+function pmShareInfo(it, installed){
+  if (it && typeof it.shareable === "boolean"){
+    return {shareable: !!it.shareable, commands: Number(it.commands) || 0};
+  }
+  if (!installed) return null;
+  var rec = pmShareRec(it && (it.dir || it.installed_dir));
+  if (!rec) return null;
+  return {shareable: !!rec.shareable, commands: Number(rec.commands) || 0};
+}
+function pmShareTag(info){
+  if (!info) return "";
+  if (info.shareable){
+    return '<span class="pmtag share" title="插件注册的消息命令可被宿主/其它框架共享调用">' +
+      '可共享 · ' + (Number(info.commands) || 0) + ' 命令</span>';
+  }
+  return '<span class="pmtag none" title="未检测到消息命令注册（LLM 工具/图片返回不在共享协议内）">无命令</span>';
+}
+function pmPendingShareTag(){
+  return '<span class="pmtag none" title="安装后自动检测命令，可共享消息命令">装后检测</span>';
+}
+function pmShareFilterReady(){
+  if (PM_SHARE) return true;
+  var items = (PM_MARKET && PM_MARKET.items) || [];
+  for (var i = 0; i < items.length; i++){
+    if (items[i] && typeof items[i].shareable === "boolean") return true;
+  }
+  return false;
+}
+function pmShareOnlyPaint(){
+  var btn = $("pm-share-only");
+  if (btn){
+    btn.textContent = "只看可共享：" + (PM_SHARE_ONLY ? "开" : "关");
+    if (PM_SHARE_ONLY) btn.classList.add("on");
+    else btn.classList.remove("on");
+    btn.setAttribute("aria-pressed", PM_SHARE_ONLY ? "true" : "false");
+  }
+  var note = $("pm-share-note");
+  if (!note) return;
+  if (!PM_SHARE_ONLY) note.textContent = "";
+  else if (!pmShareFilterReady()) note.textContent = "共享检测未就绪，暂不能筛选";
+  else note.textContent = "只显示已安装且可共享消息命令的插件";
 }
 /* AstrBot 插件「打开面板」落到 AstrBot 框架的 webui */
 function pmAstrbotFw(){
@@ -4816,6 +4922,7 @@ function pmInstalledRows(){
         ver: String(it.version || ""),
         src: src,
         stat: st,
+        share: pmShareInfo(it, true),
         pending: !!(it.pending_restart || it.pendingRestart ||
           PM_HOST_PENDING[pid] || PM_HOST_PENDING[it.name]),
         pages: pages,
@@ -4889,7 +4996,8 @@ function pmPaintInstalled(){
          '</div>' +
          '<div class="pmmeta2"><span class="pmsrc ' + r.src.cls + '">' + r.src.label + '</span>' +
          (r.pending ? '<span class="pmver pmwait">待重启</span>' : '') +
-         '<span class="fwst ' + r.stat[1] + '">' + fwEsc(r.stat[0]) + '</span></div>' +
+         '<span class="fwst ' + r.stat[1] + '">' + fwEsc(r.stat[0]) + '</span>' +
+         pmShareTag(r.share) + '</div>' +
          btns + '</div>';
   }
   if (totalRows > rows.length){
@@ -4918,6 +5026,7 @@ function pmLoadInstalled(quiet){
     PM_INST_BUSY = false;
     if (btn){ btn.disabled = false; btn.textContent = "刷新"; }
     try { pmPaintInstalled(); } catch (e) {}
+    try { pmShareLoad(); } catch (e) {}   // 共享检测：失败静默，只是不显示 tag
     return PM_INST;
   });
 }
@@ -4938,6 +5047,7 @@ function pmUninstall(pid, name){
       toast("已卸载");
       try { pluginUiLoad(); } catch (e) {}
       try { fwPanelsLoad(true); } catch (e) {}
+      try { pmShareLoad(true); } catch (e) {}
       return pmLoadInstalled("quiet");
     }).catch(function(e){
       toast("卸载失败：" + (e && e.message ? e.message : "服务未就绪"));
@@ -5121,6 +5231,7 @@ function pmPaintMarket(){
   if (vnote) vnote.textContent = "本机 AstrBot " + curVer + " · 已过滤不兼容插件的安装按钮";
   var pager = $("pm-pager"), info = $("pm-pageinfo"), prev = $("pm-prev"), next = $("pm-next");
   if (note) note.textContent = "AstrBot 官方市场" + (M.cached && M.items ? "（缓存）" : "");
+  try { pmShareOnlyPaint(); } catch (e) {}
   if (M.err){
     pmMarketMsg("");
     list.innerHTML = '<div class="fwempty">' + fwEsc(M.err) + '</div>';
@@ -5138,12 +5249,29 @@ function pmPaintMarket(){
     if (pager) pager.style.display = "none";
     return;
   }
-  pmMarketMsg("共 " + M.total + " 个" + (M.q ? "（搜索：" + M.q + "）" : ""));
+  /* 只看可共享：只保留「已安装 + shareable」的条目；未装的不参与（装后检测）。
+     检测数据没拿到时不筛选（静默降级，不影响原列表）。 */
+  var items = M.items, shareFiltered = false, shareReady = pmShareFilterReady();
+  if (PM_SHARE_ONLY && shareReady){
+    items = M.items.filter(function(x){
+      var inf = pmShareInfo(x, true);
+      return !!(x && x.installed === true && inf && inf.shareable);
+    });
+    shareFiltered = true;
+  }
+  if (PM_SHARE_ONLY && !shareReady){
+    pmMarketMsg("共 " + M.total + " 个 · 共享检测未就绪，暂不能筛选" +
+                (M.q ? "（搜索：" + M.q + "）" : ""));
+  } else {
+    pmMarketMsg("共 " + M.total + " 个" +
+                (shareFiltered ? " · 本页可共享 " + items.length + " 个" : "") +
+                (M.q ? "（搜索：" + M.q + "）" : ""));
+  }
   var astrun = pmAstrbotRunning();
   var hostAvail = fwHasBridge("marketHostInstall");
   var h = "", i, it, mid, disp, author, ver, stars, p, btnTxt, disabled;
-  for (i = 0; i < M.items.length; i++){
-    it = M.items[i] || {};
+  for (i = 0; i < items.length; i++){
+    it = items[i] || {};
     mid = String(it.market_id == null ? "" : it.market_id);
     if (!mid) mid = String(it.name == null ? "" : it.name);
     disp = String(it.display_name || it.name || mid || "未命名插件");
@@ -5187,9 +5315,11 @@ function pmPaintMarket(){
         '" data-name="' + fwEsc(disp) + '" data-author="' + fwEsc(author) +
         '" data-ver="' + fwEsc(ver) + '"' + (disabled ? " disabled" : "") + '>' + btnTxt + '</button>';
     }
+    var shareInfo = pmShareInfo(it, installed);
     h += '<div class="pmmrow">' +
          '<div class="pmmhead"><span class="pmmname">' + fwEsc(disp) + '</span>' +
          (installed ? '<span class="pmbadge ok">已安装</span>' : '') +
+         (installed ? pmShareTag(shareInfo) : pmPendingShareTag()) +
          (compat ? '' : '<span class="pmbadge">不兼容</span>') +
          (isFinite(stars) && stars > 0
            ? '<span class="pmmstars">★ ' + (stars >= 1000 ? (Math.round(stars / 100) / 10) + "k" : String(Math.round(stars))) + '</span>'
@@ -5204,7 +5334,9 @@ function pmPaintMarket(){
          pmPendHtml(mid) +
          '</div>';
   }
-  list.innerHTML = h;
+  list.innerHTML = h || '<div class="fwempty">' +
+    (shareFiltered ? "本页没有已安装且可共享的插件；可翻页或关闭筛选"
+                   : "没有找到插件") + '</div>';
   animateNewRows(list);
   if (pager && info && prev && next){
     pager.style.display = "flex";
@@ -5269,6 +5401,7 @@ function pmInstall(mid, name, author, ver, ignoreCheck){
       pmMarkInstalled(mid, ver || "");
       toast("已安装");
       pmLoadInstalled("quiet");
+      try { pmShareLoad(true); } catch (e) {}
       try { pluginUiLoad(); } catch (e) {}
       try { fwPanelsLoad(true); } catch (e) {}
     } else if (status === "warning"){
@@ -5303,6 +5436,7 @@ function pmDoSearch(){
 function pmRefreshAll(){
   try { fwLoad(); } catch (e) {}
   pmLoadInstalled();
+  try { pmShareLoad(true); } catch (e) {}
   PM_MARKET.err = "";
   pmMarketLoad(PM_MARKET.page || 1);
 }
@@ -5312,6 +5446,7 @@ function pluginEnter(){
   if (document.hidden) return;
   if (!FW_LIST){ try { fwLoad(); } catch (e) {} }
   pmLoadInstalled();
+  try { pmShareLoad(); } catch (e) {}
   try { pluginUiLoad(); } catch (e) {}
 }
 
@@ -5327,6 +5462,7 @@ function marketTab(name){
     if (p) p.classList.toggle("on", k === name);
   });
   if (name === "astrbot"){
+    try { pmShareLoad(); } catch (e) {}
     if (PM_MARKET.items === null && !PM_MARKET.loading && !PM_MARKET.err){
       pmMarketLoad(PM_MARKET.page || 1);
     } else {
@@ -5344,6 +5480,7 @@ function marketEnter(){
   if (!FW_LIST){ try { fwLoad(); } catch (e) {} }
   if (FW_IMP.files === null){ try { fwScanImport(); } catch (e) {} }
   if (MK_TAB === "astrbot"){
+    try { pmShareLoad(); } catch (e) {}
     if (PM_MARKET.items === null && !PM_MARKET.loading && !PM_MARKET.err){
       pmMarketLoad(PM_MARKET.page || 1);
     } else {
@@ -5440,7 +5577,16 @@ document.querySelectorAll(".mkseg").forEach(function(b){
 })();
 
 bindIf("pm-import", "click", fwPickFile);
-bindIf("pm-refresh", "click", function(){ pmLoadInstalled(); });
+bindIf("pm-refresh", "click", function(){
+  pmLoadInstalled();
+  try { pmShareLoad(true); } catch (e) {}
+});
+bindIf("pm-share-only", "click", function(){
+  PM_SHARE_ONLY = !PM_SHARE_ONLY;
+  try { pmShareOnlyPaint(); } catch (e) {}
+  try { pmShareLoad(); } catch (e) {}
+  if (MK_TAB === "astrbot"){ try { pmPaintMarket(); } catch (e) {} }
+});
 bindIf("fw-refresh", "click", function(){ fwRefreshStatus(); });
 bindIf("st-refresh", "click", function(){ refreshStatusNow(); });
 bindIf("pm-search", "click", pmDoSearch);

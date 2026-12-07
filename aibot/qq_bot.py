@@ -769,7 +769,56 @@ def _caps_runtime():
         return _CAPS_RT["rt"]
 
 
-def _caps_reply(text, mtype, uid, group_id, at_me, source="builtin"):
+# ==================== 能力共享上下文（协议 v1）====================
+# 协议里 sender 的合法子字段只有 name/role（QQ 号走顶层 user_id），
+# group 只有 name/member_count，bot 只有 self_id/nickname；其余字段宿主会丢弃。
+def _sender_role(uid):
+    """主人 -> owner，其余 -> member；群管理员不自动升级，避免把 AstrBot 管理权放开。"""
+    try:
+        return "owner" if int(uid or 0) and int(uid) == int(OWNER_UID or 0) else "member"
+    except Exception:
+        return "member"
+
+
+def _sender_ctx(uid, nickname=""):
+    """构造协议 v1 的 sender 上下文：{name?, role}。"""
+    sender = {"role": _sender_role(uid)}
+    name = str(nickname or "").strip()
+    if name:
+        sender["name"] = name[:64]
+    return sender
+
+
+def _bot_ctx(self_id=0):
+    """构造协议 v1 的 bot 上下文：{self_id?}（当前机器人 uin，不是主人号）。"""
+    bot = {}
+    try:
+        sid = int(self_id or _ctx().get("self_id") or BOT_UIN or 0)
+    except Exception:
+        sid = 0
+    if sid > 0:
+        bot["self_id"] = sid
+    return bot
+
+
+def _v1_dispatch_ctx(sender=None, group=None, quote=None, attachments=None,
+                     bot=None):
+    """把非空的 v1 上下文组装成 dispatch 关键字参数（空的整段不传）。"""
+    ctx = {}
+    for key, value in (("sender", sender), ("group", group), ("quote", quote),
+                       ("attachments", attachments), ("bot", bot)):
+        if isinstance(value, dict):
+            if value:
+                ctx[key] = value
+        elif isinstance(value, (list, tuple)):
+            if value:
+                ctx[key] = list(value)
+    return ctx
+
+
+def _caps_reply(text, mtype, uid, group_id, at_me, source="builtin",
+                sender=None, group=None, quote=None, attachments=None,
+                bot=None):
     """能力路由（只算回复，不发消息）。命中返回 dict，否则 None。"""
     rt = _caps_runtime()
     if rt is None or not text:
@@ -777,7 +826,10 @@ def _caps_reply(text, mtype, uid, group_id, at_me, source="builtin"):
     try:
         res = rt.dispatch(text, user_id=uid, group_id=group_id or 0,
                           is_group=(mtype == "group"), at_me=bool(at_me),
-                          source=source)
+                          source=source,
+                          **_v1_dispatch_ctx(sender=sender, group=group,
+                                             quote=quote,
+                                             attachments=attachments, bot=bot))
     except Exception as e:
         log("caps dispatch error: %s" % e)
         return None
@@ -795,9 +847,13 @@ def _caps_reply(text, mtype, uid, group_id, at_me, source="builtin"):
             "via": res.get("via") or ""}
 
 
-def _caps_dispatch(ws, mtype, uid, group_id, text, at_me, source="builtin"):
+def _caps_dispatch(ws, mtype, uid, group_id, text, at_me, source="builtin",
+                   sender=None, group=None, quote=None, attachments=None,
+                   bot=None):
     """能力路由分发（排在技能之后、模型之前）。返回 True 表示已回复。"""
-    res = _caps_reply(text, mtype, uid, group_id, at_me, source=source)
+    res = _caps_reply(text, mtype, uid, group_id, at_me, source=source,
+                      sender=sender, group=group, quote=quote,
+                      attachments=attachments, bot=bot)
     if not res:
         return False
     try:
@@ -844,14 +900,19 @@ def _broker_enabled():
         return False
 
 
-def _broker_reply(text, mtype, uid, group_id, at_me):
+def _broker_reply(text, mtype, uid, group_id, at_me,
+                  sender=None, group=None, quote=None, attachments=None,
+                  bot=None):
     """插件中间人（只算回复，不发消息）。命中返回 dict，否则 None。"""
     rt = _broker_runtime()
     if rt is None or not text:
         return None
     try:
         res = rt.dispatch(text, user_id=uid, group_id=group_id or 0,
-                          is_group=(mtype == "group"), at_me=bool(at_me))
+                          is_group=(mtype == "group"), at_me=bool(at_me),
+                          **_v1_dispatch_ctx(sender=sender, group=group,
+                                             quote=quote,
+                                             attachments=attachments, bot=bot))
     except Exception as e:
         log("broker dispatch error: %s" % e)
         return None
@@ -870,9 +931,13 @@ def _broker_reply(text, mtype, uid, group_id, at_me):
             "via": res.get("via") or ""}
 
 
-def _broker_dispatch(ws, mtype, uid, group_id, text, at_me):
+def _broker_dispatch(ws, mtype, uid, group_id, text, at_me,
+                     sender=None, group=None, quote=None, attachments=None,
+                     bot=None):
     """插件中间人分发（排在技能之后、模型之前）。返回 True 表示已回复。"""
-    res = _broker_reply(text, mtype, uid, group_id, at_me)
+    res = _broker_reply(text, mtype, uid, group_id, at_me,
+                        sender=sender, group=group, quote=quote,
+                        attachments=attachments, bot=bot)
     if not res:
         return False
     try:
@@ -912,18 +977,26 @@ def _agent_result(ok, reply="", handled_by="none", via="", error="", **extra):
 def _agent_ctx(ctx=None):
     if not isinstance(ctx, dict):
         ctx = {}
-    sender = ctx.get("sender") if isinstance(ctx.get("sender"), dict) else {}
+    raw_sender = ctx.get("sender") if isinstance(ctx.get("sender"), dict) else {}
     uid = _as_int(ctx.get("user_id", ctx.get("uid")), 0)
     group_id = _as_int(ctx.get("group_id"), 0)
     is_group = bool(ctx.get("is_group")) or group_id > 0
-    role = str(ctx.get("role") or sender.get("role") or "").strip().lower()
+    role = str(ctx.get("role") or raw_sender.get("role") or "").strip().lower()
     if role not in ("owner", "admin", "member"):
         role = "owner" if uid and uid == OWNER_UID else "member"
+    # 协议 v1：sender 只带 name/role；user_id 走顶层，nickname 归到 sender.name
+    sender = _sender_ctx(uid, raw_sender.get("name") or ctx.get("sender_name")
+                         or ctx.get("nickname") or "")
+    sender["role"] = role
+    group = ctx.get("group") if isinstance(ctx.get("group"), dict) else {}
+    bot = ctx.get("bot") if isinstance(ctx.get("bot"), dict) else {}
     return {
         "user_id": uid, "group_id": group_id, "is_group": is_group,
         "at_me": bool(ctx.get("at_me")),
         "role": role,
         "sender": sender,
+        "group": group,
+        "bot": bot,
         "platform": str(ctx.get("platform") or "")[:32],
         "mtype": "group" if is_group else "private",
     }
@@ -1008,10 +1081,12 @@ def agent_reply(text, ctx=None, timeout=_AGENT_TIMEOUT_DEFAULT, deferred=False):
     if res:
         return _agent_result(True, res["reply"], "skills",
                              res.get("skill_id") or "")
-    # 2) 插件中间人
+    # 2) 插件中间人（带 v1 上下文：sender 角色/昵称，桥据此识别主人）
     try:
         res = _broker_reply(text, info["mtype"], info["user_id"],
-                            info["group_id"], info["at_me"])
+                            info["group_id"], info["at_me"],
+                            sender=info["sender"], group=info["group"],
+                            bot=info["bot"])
     except Exception as e:
         log("agent_reply broker error: %s" % str(e)[:120])
         res = None
@@ -1023,7 +1098,9 @@ def agent_reply(text, ctx=None, timeout=_AGENT_TIMEOUT_DEFAULT, deferred=False):
         if not _broker_enabled():
             res = _caps_reply(text, info["mtype"], info["user_id"],
                               info["group_id"], info["at_me"],
-                              source="agent_api")
+                              source="agent_api",
+                              sender=info["sender"], group=info["group"],
+                              bot=info["bot"])
         else:
             res = None
     except Exception as e:
@@ -2394,8 +2471,13 @@ def _on_message_inner(ws, message):
     log("P3 enqueue: uid=%s mtype=%s" % (uid, mtype))
     # at_me 给能力桥用：私聊视为直接对话；群聊看有没有 @ 机器人
     _at_me = bool(_mention) if mtype == "group" else True
+    # v1 上下文：昵称/机器人 uin 随队列入队，供能力桥识别 sender 身份
+    _sender_obj = data.get("sender") if isinstance(data.get("sender"), dict) else {}
+    _nickname = str(_sender_obj.get("card") or _sender_obj.get("nickname") or "")
     _Q.put({"uid": uid, "mtype": mtype, "raw": raw, "group_id": gid, "ws": ws,
-            "watched": _watched_flag, "at_me": _at_me})
+            "watched": _watched_flag, "at_me": _at_me,
+            "sender_name": _nickname,
+            "self_id": data.get("self_id") or BOT_UIN or 0})
     log("queued from %s %s (queue=%d)" % (uid, ("in group %s" % gid) if gid else "", _Q.qsize()))
 
 
@@ -2425,7 +2507,8 @@ def _process_one(item):
             "at_me": bool(item.get("at_me", True)),
             "role": "owner" if uid == OWNER_UID else "member",
             "platform": "qq",
-            "sender": {"role": "owner" if uid == OWNER_UID else "member"},
+            "sender": _sender_ctx(uid, item.get("sender_name") or ""),
+            "bot": _bot_ctx(item.get("self_id") or 0),
         }, deferred=True)
         if _chain.get("handled_by") in ("skills", "broker", "capability"):
             _chain_text = (_chain.get("reply") or "").strip()

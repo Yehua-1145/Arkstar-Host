@@ -1,3 +1,22 @@
+## 2.2.272 ~ 2.2.273（2026-12-07 ~ 12-08）
+
+- 能力共享协议 v1「主人身份共享」（qq_bot.py）：
+  - 能力桥 / 插件中间人 dispatch 携带 sender 上下文 `{role: owner|member, name?}` 与 `bot.self_id`
+  - 主人按 config.json 的 owner_uid（OWNER_UID）判定：仅主人映射 owner，群管理员不自动升级，
+    避免把 AstrBot 管理权放开
+  - 入队消息携带发送者昵称与机器人 uin，QQ 消息里 sender 的 card/nickname 归入 `sender.name`
+- 插件市场「可共享」标签（market_astrbot.py / webui.py / console.html）：
+  - 新增 `GET /api/plugin_share?framework=astrbot[&refresh=1]`：扫描 AstrBot 已装插件目录，
+    统计插件注册的消息命令（@filter.command / filter.command_group / CommandFilter / register_command），
+    返回 `{ok, framework, plugins:{<插件目录>:{shareable, commands}}, scanned_at}`
+  - 结果内存 + 磁盘双缓存（files/aibot/plugin_share.json，TTL 60s），扫描上限 2000 文件、单文件 256KB；
+    只统计文本消息命令，LLM 工具与图片返回不在共享协议内
+  - 已装列表与市场条目补 shareable/commands/installed_dir；console 显示「可共享 · N 命令」/「无命令」标签，
+    并新增「只看可共享」筛选；接口失败静默降级（不显示 tag，不误报「无命令」）
+  - 未安装插件本地无代码可预判，市场条目显示「装后检测」：安装后自动扫描出标签，不是「无命令」
+- 真机 2.2.273：versionName=2.2.273 / versionCode=440；`/api/plugin_share` 实扫 4 个已装插件
+  （livingmemory 1 命令、proactive_chat 9 命令、meme_manager 1 命令、arkstar_bridge 无命令）
+
 ## 2.2.261 ~ 2.2.262（2026-12-07）
 
 - 修复「点插件打开面板跳对话页」：打开前校验框架运行状态；面板加载失败时提示并回到「控制→扩展」而不是跳回对话页

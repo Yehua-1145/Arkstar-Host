@@ -2954,6 +2954,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": str(e)[:200]})
             return
 
+        if path == "/api/plugin_share":         # 可共享能力预检：扫描 AstrBot 已装插件的命令注册
+            #   ?framework=astrbot（暂只支持 AstrBot）&refresh=1 强制重扫
+            #   返回 {"ok":true,"framework":"astrbot",
+            #         "plugins":{"<plugin_dir_name>":{"shareable":bool,"commands":N}},
+            #         "scanned_at":ts}
+            #   扫描结果由 market_astrbot.share_scan 缓存（files/aibot/plugin_share.json，TTL 60s）
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                import urllib.parse as _up
+                _qq = _up.parse_qs(_up.urlparse(self.path).query,
+                                   keep_blank_values=True)
+                import market_astrbot as _mk
+                _refresh = str((_qq.get("refresh") or [""])[0] or "").lower()
+                self._json(_mk.share_scan(
+                    str((_qq.get("framework") or ["astrbot"])[0] or "astrbot"),
+                    force=_refresh in ("1", "true", "yes")))
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
         if path in ("/api/market/astrbot/list", "/api/market/astrbot/detail",
                     "/api/market/astrbot/installed"):            # AstrBot 插件市场（宿主端代理，逻辑见 market_astrbot.py）：
             #   list      ?q=&page=&page_size=  搜索/分页（索引 30 分钟缓存）

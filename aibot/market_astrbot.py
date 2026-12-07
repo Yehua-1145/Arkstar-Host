@@ -610,6 +610,14 @@ def _installed_uncached():
         out["available"] = False
         out["warning"] = "读取 AstrBot 插件目录失败：%s" % exc
         return out
+    # 可共享能力预检（命令注册扫描，60 秒缓存）：只在拿到结果时补字段，
+    # 扫描失败/目录不可用时静默缺省，前端据此不显示 tag（不误报「无命令」）。
+    try:
+        share = share_scan().get("plugins") or {}
+    except Exception:
+        share = {}
+    if not isinstance(share, dict):
+        share = {}
     items = []
     for name in names:
         if name.startswith(".") or name == "__pycache__":
@@ -619,7 +627,7 @@ def _installed_uncached():
             continue
         meta = _read_plugin_metadata(path)
         plugin_name = _s(meta.get("name")) or name
-        items.append({
+        entry = {
             "plugin_id": plugin_name,
             "dir": name,
             "name": plugin_name,
@@ -631,7 +639,12 @@ def _installed_uncached():
             "astrbot_version": _s(meta.get("astrbot_version")),
             "path": path,
             "has_metadata": bool(meta),
-        })
+        }
+        rec = share.get(name)
+        if isinstance(rec, dict):
+            entry["shareable"] = bool(rec.get("shareable"))
+            entry["commands"] = _to_int(rec.get("commands"), 0)
+        items.append(entry)
     out["items"] = items
     return out
 
@@ -696,7 +709,11 @@ def installed_map():
 
 
 def _with_installed(item, imap=None):
-    """给市场条目补 installed/installed_version（按 name → 目录名 → repo）。"""
+    """给市场条目补 installed/installed_version（按 name → 目录名 → repo）。
+
+    已装时顺带补可共享能力（shareable/commands/installed_dir），数据来自
+    installed() 的命令注册扫描；未装不补，前端显示「装后检测」。
+    """
     out = dict(item)
     if imap is None:
         imap = installed_map()
@@ -707,7 +724,183 @@ def _with_installed(item, imap=None):
         rec = imap["by_repo"].get(repo)
     out["installed"] = bool(rec)
     out["installed_version"] = _s(rec.get("version")) if rec else ""
+    if rec:
+        out["installed_dir"] = _s(rec.get("dir"))
+        if isinstance(rec.get("shareable"), bool):
+            out["shareable"] = rec["shareable"]
+            out["commands"] = _to_int(rec.get("commands"), 0)
     return out
+
+
+# ---------------------------------------------------------------- 可共享能力检测
+# 能力共享只覆盖「插件注册的消息命令」：@filter.command / filter.command_group /
+# CommandFilter(...) / register_command 等文本命令，宿主才能通过 dispatch 调用。
+# LLM 工具（search_memes/send_meme 等）和图片返回不在能力协议内，不计入。
+# 未安装的插件本地没有代码，无法预判 → 市场里由前端标「装后检测」。
+SHARE_CACHE_PATH = ((os.environ.get("BOTAGENT_PLUGIN_SHARE_CACHE") or "").strip()
+                    or os.path.join(APP_DIR, "plugin_share.json"))
+SHARE_TTL = 60.0                 # 结果缓存 60 秒
+SHARE_MAX_FILES = 2000           # 扫描上限：防止大目录卡死
+SHARE_MAX_BYTES = 256 * 1024     # 单文件最多读 256KB（大文件截断）
+SHARE_SKIP_DIRS = {"__pycache__", ".venv", "venv", "env", ".git",
+                   "node_modules", ".idea", ".vscode", ".mypy_cache"}
+SHARE_CMD_RE = re.compile(
+    r"@filter\.command|filter\.command(?:_group)?\s*\(|CommandFilter\s*\("
+    r"|register_command")
+_SHARE_LOCK = threading.Lock()
+_SHARE_MEM = {"at": 0.0, "mtime": 0.0, "data": None}
+
+
+def _plugins_dir():
+    """AstrBot 已装插件目录（data/plugins），与 installed() 用同一个根。"""
+    return os.path.join(ASTRBOT_DATA_DIR, "plugins")
+
+
+def _plugins_dir_mtime(plugins_dir):
+    try:
+        return os.path.getmtime(plugins_dir) if os.path.isdir(plugins_dir) else 0.0
+    except OSError:
+        return 0.0
+
+
+def _count_commands_in_file(path):
+    """统计单个 .py 里的命令注册次数（按行去重；截断/二进制/读失败一律 0）。"""
+    try:
+        size = os.path.getsize(path)
+        if size <= 0:
+            return 0
+        with open(path, "rb") as f:
+            raw = f.read(min(size, SHARE_MAX_BYTES))
+    except OSError:
+        return 0
+    if not raw or b"\x00" in raw[:4096]:      # 二进制/编码异常直接跳过
+        return 0
+    text = raw.decode("utf-8", "ignore")
+    lines = set()
+    for m in SHARE_CMD_RE.finditer(text):
+        lines.add(text.count("\n", 0, m.start()))
+    return len(lines)
+
+
+def _scan_plugin_commands(plugins_dir):
+    """扫描 plugins/*/ 下所有 .py，返回 {目录名: {shareable, commands}}。
+
+    · 跳过 __pycache__/.venv/node_modules 等目录
+    · 全局限 2000 个文件、单文件只读前 256KB（超限静默截断，不报错）
+    """
+    out = {}
+    try:
+        names = sorted(os.listdir(plugins_dir), key=lambda n: n.lower())
+    except OSError:
+        return out
+    total_files = 0
+    for name in names:
+        if name.startswith(".") or name in SHARE_SKIP_DIRS:
+            continue
+        path = os.path.join(plugins_dir, name)
+        if not os.path.isdir(path):
+            continue
+        if total_files >= SHARE_MAX_FILES:
+            break          # 到上限：剩余插件不判断（前端不显示 tag，避免误报「无命令」）
+        commands = 0
+        truncated = False
+        for root, dirs, files in os.walk(path):
+            dirs[:] = sorted(d for d in dirs
+                             if d not in SHARE_SKIP_DIRS
+                             and not d.startswith("."))
+            for fname in sorted(files):
+                if not fname.lower().endswith(".py"):
+                    continue
+                if total_files >= SHARE_MAX_FILES:
+                    truncated = True
+                    break
+                total_files += 1
+                commands += _count_commands_in_file(os.path.join(root, fname))
+            if truncated:
+                break
+        if truncated and commands == 0:
+            continue       # 扫描被截断且没统计到命令：不给「无命令」的错结论
+        out[name] = {"shareable": commands > 0, "commands": commands}
+    return out
+
+
+def _read_share_cache():
+    try:
+        with open(SHARE_CACHE_PATH, "r", encoding="utf-8-sig") as f:
+            obj = json.load(f)
+    except Exception:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    plugins = obj.get("plugins")
+    if not isinstance(plugins, dict):
+        return None
+    scanned_at = obj.get("scanned_at")
+    try:
+        at = float(scanned_at or 0.0)
+    except (TypeError, ValueError):
+        at = 0.0
+    if time.time() - at >= SHARE_TTL:         # 过期就重扫，不返回旧结果
+        return None
+    return {"ok": True, "framework": "astrbot", "plugins": plugins,
+            "scanned_at": int(at)}
+
+
+def _write_share_cache(result):
+    """落盘 files/aibot/plugin_share.json（临时文件 + 原子替换，失败静默）。"""
+    try:
+        parent = os.path.dirname(SHARE_CACHE_PATH)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        tmp = SHARE_CACHE_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, SHARE_CACHE_PATH)
+    except Exception:
+        pass
+
+
+def share_scan(framework="astrbot", force=False):
+    """GET /api/plugin_share 的数据源：扫描已装插件的命令注册。
+
+    成功: {"ok": True, "framework": "astrbot",
+           "plugins": {"<plugin_dir_name>": {"shareable": bool, "commands": N}},
+           "scanned_at": <ts>, ["available": False, "warning": "..."]}
+    暂不支持其它框架: {"ok": False, "code": "unsupported_framework", ...}
+    结果内存 + 磁盘双缓存（TTL 60 秒，force=True 跳过缓存）。
+    """
+    fw = _s(framework).strip().lower() or "astrbot"
+    if fw != "astrbot":
+        return {"ok": False, "code": "unsupported_framework",
+                "error": "暂只支持 AstrBot 插件命令检测", "framework": fw,
+                "plugins": {}, "scanned_at": int(time.time())}
+    plugins_dir = _plugins_dir()
+    mtime = _plugins_dir_mtime(plugins_dir)
+    now = time.time()
+    with _SHARE_LOCK:
+        cached = _SHARE_MEM.get("data")
+    if (not force and cached is not None
+            and now - _SHARE_MEM.get("at", 0.0) < SHARE_TTL
+            and _SHARE_MEM.get("mtime") == mtime):
+        return cached
+    if not force:
+        disk = _read_share_cache()
+        if disk is not None:
+            with _SHARE_LOCK:
+                _SHARE_MEM.update({"at": now, "mtime": mtime, "data": disk})
+            return disk
+    available = os.path.isdir(plugins_dir)
+    result = {"ok": True, "framework": "astrbot", "plugins": {},
+              "scanned_at": int(now)}
+    if available:
+        result["plugins"] = _scan_plugin_commands(plugins_dir)
+    else:
+        result["available"] = False
+        result["warning"] = "未找到 AstrBot 插件目录：%s" % plugins_dir
+    with _SHARE_LOCK:
+        _SHARE_MEM.update({"at": now, "mtime": mtime, "data": result})
+    _write_share_cache(result)
+    return result
 
 
 # ---------------------------------------------------------------- JWT

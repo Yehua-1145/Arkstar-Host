@@ -438,3 +438,35 @@ logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
    SCROLLAFTER 正常，真机滑动可浏览 活跃会话/系统状态/快速引导 等下方内容
 3) 设备状态：QQ 在线、四框架 running
 `
+
+### V-2026-12-07-015 主人身份共享 + 市场可共享标签（2.2.272~273，真机通过）
+```
+改动：
+1) qq_bot.py 能力共享协议 v1：能力桥/插件中间人 dispatch 携带 sender {role,name?} 与 bot.self_id；
+   主人按 OWNER_UID 映射 owner（群管理员不升级），入队消息带昵称/机器人 uin
+2) market_astrbot.py / webui.py / console.html：新增 GET /api/plugin_share?framework=astrbot[&refresh=1]，
+   扫描已装插件注册的消息命令（shareable/commands，60s 内存+磁盘缓存）；
+   已装/市场条目补 shareable/commands/installed_dir，console 显示「可共享·N 命令」/「无命令」/未装「装后检测」
+
+构建：preflight 全过（1 项 console 体积告警，正常）→ bump 2.2.273(440) → full 版 → zipalign+debug 签名
+产物：D:\buildtest\Arkstar-Host-2.2.273-full-debug.apk 571,527,233 B，sha256 f16a920e9775…
+      包内改动文件与源码 md5 一致（qq_bot.py 747f786c… / market_astrbot.py c7ab1ce5… /
+      webui.py 0d0cd2bb… / console.html a3625c01…）
+安装：adb install -r 成功；设备原 2.2.271(438)，新旧包同为 debug 证书（A8:86:67…D1:62:16）
+
+设备验证（6e91d153，MI6）：
+1) dumpsys package com.botagent：versionName=2.2.273 versionCode=440；设备部署的 aibot 文件 md5 与源码一致
+2) 冷启动 am start -S 成功；GET /api/version → {"local":"1.1.1","app":"2.2.273"}
+3) GET /api/plugin_share?framework=astrbot → ok:true，4 个插件：livingmemory{true,1}、
+   proactive_chat{true,9}、meme_manager{true,1}、arkstar_bridge{false,0}；
+   refresh=1 重扫正常；framework=koishi → ok:false code=unsupported_framework（优雅降级）；
+   GET /api/market/astrbot/installed 对应项含 shareable/commands/installed_dir
+4) /api/qq：online=true，nap_state=online，nap_phase=ready，port3001=true，uin=3997864440，
+   ports=[3001,6099,8080]；启动初期短暂 waiting_qrcode（nap_state=logged_out），
+   00:08:50 NapCat 日志「二维码已被扫描，等待确认…」后登录成功（非本代理操作，未主动扫码）
+5) 四框架 .state.json 均 stopped、无进程/无框架端口：astrbot(lastError=进程已退出,phase=failed)，
+   koishi/nonebot2/yunzai(status=stopped，phase 残留 running)；UI 顶栏「框架接管中（无框架运行）」、
+   运行状态「服务 未运行」；当前无框架运行，属正常（未手动启动）
+结论：市场可共享标签（API + 已装列表字段 + 降级）真机通过；主人身份共享代码已进包并部署到设备，
+因未主动发 QQ 消息，消息路径的 sender.role=owner 端到端待有消息流时复测。
+```
