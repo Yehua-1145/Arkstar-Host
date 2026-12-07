@@ -655,7 +655,10 @@ button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
       <div class="jumpbar" id="jumpbar" aria-label="快捷跳转"></div>
 
       <div class="card" data-jump="status"><h3>运行状态</h3>
-        <div class="hint" style="margin-top:0">机器人、QQ、协议端与掉线</div>
+        <div class="skbar">
+          <div class="skhint">机器人、QQ、协议端与掉线</div>
+          <button type="button" class="skrefresh" id="st-refresh">刷新状态</button>
+        </div>
         <div id="st-run">读取中…</div>
       </div>
 
@@ -770,7 +773,10 @@ button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
 
       <div class="card" data-jump="fw">
         <h3>框架</h3>
-        <div class="hint" style="margin-top:0">安装、启动框架并修改框架配置</div>
+        <div class="skbar">
+          <div class="skhint">安装、启动框架并修改框架配置</div>
+          <button type="button" class="skrefresh" id="fw-refresh">刷新状态</button>
+        </div>
         <div id="fw-device-tip" class="fwdevtip" style="display:none"></div>
         <div id="fw-prov" style="display:none;margin-top:10px;padding:10px;border-radius:10px;border:1px solid rgba(42,212,198,.28);background:rgba(42,212,198,.06)">
           <div class="hint" id="fw-prov-text" style="margin:0;color:var(--cyan)">正在准备内置框架…</div>
@@ -2166,6 +2172,14 @@ function perfStop(){
 }
 
 var STATUS_TIMER = null, STATUS_BUSY = false;
+function refreshStatusNow(){
+  try { loadStatus(false); } catch (e) {}
+  try { fwLoad(); } catch (e) {}
+  try { fwPanelsLoad(true); } catch (e) {}
+  try { pluginUiLoad(); } catch (e) {}
+  try { pmLoadInstalled(); } catch (e) {}
+  toast("运行状态已刷新");
+}
 async function loadStatus(fast){
   // 保活是桥同步返回，不等网络
   renderKeepAlive();
@@ -5427,6 +5441,8 @@ document.querySelectorAll(".mkseg").forEach(function(b){
 
 bindIf("pm-import", "click", fwPickFile);
 bindIf("pm-refresh", "click", function(){ pmLoadInstalled(); });
+bindIf("fw-refresh", "click", function(){ fwRefreshStatus(); });
+bindIf("st-refresh", "click", function(){ refreshStatusNow(); });
 bindIf("pm-search", "click", pmDoSearch);
 bindIf("pm-prev", "click", function(){ if (PM_MARKET.page > 1) pmMarketLoad(PM_MARKET.page - 1); });
 bindIf("pm-next", "click", function(){ pmMarketLoad(PM_MARKET.page + 1); });
@@ -7233,6 +7249,13 @@ function fwPaint(){
 }
 
 /* 列表 + 运行中/已展开的框架的状态（frameworksList 后对它们调 frameworkStatus） */
+function fwRefreshStatus(){
+  try { fwLoad(); } catch (e) {}
+  try { fwPanelsLoad(true); } catch (e) {}
+  try { pluginUiLoad(); } catch (e) {}
+  try { pmLoadInstalled(); } catch (e) {}
+  toast("运行状态已刷新");
+}
 function fwLoad(){
   if (MOTION_LOCK) return;
   /* 配置表单展开时不重绘，避免把用户正在输入的内容刷掉；
