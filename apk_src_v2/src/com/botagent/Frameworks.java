@@ -259,6 +259,41 @@ public final class Frameworks {
         return fixed;
     }
 
+    /** 清理过期安装/启动错误：已安装且无存活进程时 error/failed → stopped/installed。 */
+    public static boolean clearStaleError(Context ctx, String id) {
+        try {
+            if (!safeId(id)) {
+                return false;
+            }
+            JSONObject st = readState(ctx, id);
+            String cur = normalizeStatus(st);
+            if (!"error".equals(cur) && !"failed".equals(cur)) {
+                return false;
+            }
+            if (livePid(ctx, id, st) > 0) {
+                return false;
+            }
+            if (!rootDir(ctx, id).isDirectory() || !manifestFile(ctx, id).isFile()) {
+                return false;
+            }
+            st.put("status", "stopped");
+            st.put("phase", "installed");
+            st.put("phaseText", "已安装");
+            st.put("progress", 0);
+            st.put("pid", 0);
+            st.put("startedAt", 0);
+            st.put("lastError", "");
+            writeState(ctx, id, st);
+            synchronized (PROGRESS) {
+                PROGRESS.remove(id);
+            }
+            android.util.Log.i("botagent", "FW clear stale error " + id);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     // ---------------------------------------------------------------- 列表
 
     /** 扫 files/frameworks/&lt;id&gt;/manifest.json。 */
@@ -314,6 +349,7 @@ public final class Frameworks {
                     o.put("version", mf.optString("version", ""));
                     o.put("status", status);
                     o.put("sleeping", "sleeping".equals(status));
+                    o.put("lastError", st.optString("lastError", ""));
                     o.put("port", st.optInt("port", 0));
                     o.put("installed", true);
                     o.put("hasConfig", hasConfig(ctx, id, mf));
@@ -780,6 +816,9 @@ public final class Frameworks {
         if ("running".equals(phase)) {
             return "运行中";
         }
+        if ("installed".equals(phase)) {
+            return "已安装";
+        }
         if ("sleeping".equals(phase)) {
             return "已休眠（调用自动唤醒）";
         }
@@ -857,8 +896,13 @@ public final class Frameworks {
             }
             // 无内存进度：按 state 给保守值
             String status = normalizeStatus(state);
+            String statePhase = state.optString("phase", "");
             JSONObject o = new JSONObject();
-            if ("running".equals(status)) {
+            if ("installed".equals(statePhase) && "stopped".equals(status)) {
+                o.put("phase", "installed");
+                o.put("progress", 0);
+                o.put("status", "stopped");
+            } else if ("running".equals(status)) {
                 o.put("phase", "running");
                 o.put("progress", 100);
                 o.put("status", "running");
@@ -2157,6 +2201,148 @@ public final class Frameworks {
         }
     }
 
+    /** AstrBot Dashboard 免首次改密：清 password_change_required，必要时生成 PBKDF2 密码。 */
+    static JSONObject ensureAstrBotDashboard(Context ctx) {
+        JSONObject res = new JSONObject();
+        try {
+            res.put("ok", false);
+            res.put("changed", false);
+            JSONObject st = readState(ctx, "astrbot");
+            if ("running".equals(normalizeStatus(st)) && livePid(ctx, "astrbot", st) > 0) {
+                res.put("error", "AstrBot 正在运行");
+                return res;
+            }
+            File f = new File(dataDir(ctx, "astrbot"), "cmd_config.json");
+            if (!f.isFile()) {
+                res.put("error", "cmd_config.json 不存在");
+                return res;
+            }
+            String raw = readText(f);
+            boolean bom = raw.length() > 0 && raw.charAt(0) == '\uFEFF';
+            if (bom) {
+                raw = raw.substring(1);
+            }
+            JSONObject cfg;
+            try {
+                cfg = new JSONObject(raw);
+            } catch (Throwable t) {
+                res.put("error", "cmd_config.json 解析失败");
+                return res;
+            }
+            JSONObject dash = cfg.optJSONObject("dashboard");
+            if (dash == null) {
+                dash = new JSONObject();
+                cfg.put("dashboard", dash);
+            }
+            boolean changed = false;
+            if (dash.optBoolean("password_change_required", false)) {
+                dash.put("password_change_required", false);
+                changed = true;
+            }
+            if (!dash.optBoolean("password_storage_upgraded", false)) {
+                dash.put("password_storage_upgraded", true);
+                changed = true;
+            }
+            String pb = dash.optString("pbkdf2_password", "").trim();
+            if (pb.length() == 0) {
+                String pwd = randomPassword(16);
+                dash.put("pbkdf2_password", pbkdf2(pwd, 600000));
+                dash.put("password", md5(pwd));
+                dash.put("password_change_required", false);
+                changed = true;
+                saveDashboardPassword(ctx, dash.optString("username", "astrbot"), pwd);
+            }
+            res.put("changed", changed);
+            res.put("ok", true);
+            if (!changed) {
+                return res;
+            }
+            File bak = new File(f.getParentFile(), f.getName() + ".bak");
+            java.nio.file.Files.copy(f.toPath(), bak.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            String json = cfg.toString(2);
+            byte[] body = json.getBytes(StandardCharsets.UTF_8);
+            byte[] all;
+            if (bom) {
+                all = new byte[body.length + 3];
+                all[0] = (byte) 0xEF;
+                all[1] = (byte) 0xBB;
+                all[2] = (byte) 0xBF;
+                System.arraycopy(body, 0, all, 3, body.length);
+            } else {
+                all = body;
+            }
+            writeBytes(f, all);
+            android.util.Log.i("botagent", "FW astrbot dashboard 免改密配置已写入");
+            return res;
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "FW astrbot dashboard 配置失败 " + t);
+            try {
+                res.put("ok", false);
+                res.put("error", String.valueOf(t));
+            } catch (Throwable ignored) {
+            }
+            return res;
+        }
+    }
+
+    private static void saveDashboardPassword(Context ctx, String user, String pwd) {
+        try {
+            File f = new File(new File(ctx.getFilesDir(), "aibot"), "astrbot_dash.json");
+            JSONObject o = new JSONObject();
+            o.put("username", user == null || user.length() == 0 ? "astrbot" : user);
+            o.put("password", pwd);
+            writeText(f, o.toString(2));
+            f.setReadable(true, true);
+            f.setWritable(true, true);
+            f.setExecutable(false, false);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String randomPassword(int n) {
+        String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        java.security.SecureRandom r = new java.security.SecureRandom();
+        StringBuilder sb = new StringBuilder();
+        sb.append((char) ('A' + r.nextInt(26)));
+        sb.append((char) ('a' + r.nextInt(26)));
+        sb.append((char) ('0' + r.nextInt(10)));
+        for (int i = 3; i < n; i++) {
+            sb.append(alphabet.charAt(r.nextInt(alphabet.length())));
+        }
+        for (int i = sb.length() - 1; i > 0; i--) {
+            int j = r.nextInt(i + 1);
+            char c = sb.charAt(i);
+            sb.setCharAt(i, sb.charAt(j));
+            sb.setCharAt(j, c);
+        }
+        return sb.toString();
+    }
+
+    private static String pbkdf2(String pwd, int iterations) throws Exception {
+        byte[] salt = new byte[16];
+        new java.security.SecureRandom().nextBytes(salt);
+        javax.crypto.spec.PBEKeySpec spec = new javax.crypto.spec.PBEKeySpec(
+                pwd.toCharArray(), salt, iterations, 256);
+        byte[] dk = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                .generateSecret(spec).getEncoded();
+        return "pbkdf2_sha256$" + iterations + "$" + hex(salt) + "$" + hex(dk);
+    }
+
+    private static String hex(byte[] b) {
+        StringBuilder sb = new StringBuilder();
+        for (byte x : b) {
+            sb.append(String.format("%02x", x & 0xff));
+        }
+        return sb.toString();
+    }
+
+    private static String md5(String s) throws Exception {
+        byte[] d = java.security.MessageDigest.getInstance("MD5")
+                .digest(s.getBytes(StandardCharsets.UTF_8));
+        return hex(d);
+    }
+
     /**
      * 把宿主模型写入 AstrBot 的 data/cmd_config.json：
      * provider_sources[arkstar_host] + provider[arkstar_host_model] + provider_settings。
@@ -3015,6 +3201,9 @@ public final class Frameworks {
                 return "启动失败：还没安装";
             }
             applyHostModel(ctx, id, mf);
+            if ("astrbot".equals(id)) {
+                ensureAstrBotDashboard(ctx);
+            }
             File root = rootDir(ctx, id);
             if (!root.isDirectory()) {
                 return "启动失败：还没安装（缺 root/）";
@@ -3089,7 +3278,7 @@ public final class Frameworks {
                 return "启动失败：manifest 的 run.cmd 为空";
             }
 
-            PortPlan plan = allocPorts(mf, st);
+            PortPlan plan = allocPorts(ctx, id, mf, st);
             JSONArray declared = mf.optJSONArray("ports");
             if (declared != null && plan.map.length() < declared.length()) {
                 return "启动失败：端口分配失败（默认端口起 " + PORT_SPAN + " 个都被占用）";
@@ -3439,9 +3628,11 @@ public final class Frameworks {
     }
 
     /** 先复用 .state.json 里的旧端口，再从 default 起 +1 递推（最多 +50）。 */
-    static PortPlan allocPorts(JSONObject mf, JSONObject st) throws Exception {
+    static PortPlan allocPorts(Context ctx, String id, JSONObject mf, JSONObject st)
+            throws Exception {
         PortPlan plan = new PortPlan();
         Set<Integer> used = new HashSet<Integer>();
+        addOtherFrameworkPorts(ctx, id, used);
         JSONObject oldMap = st.optJSONObject("ports");
         JSONArray arr = mf.optJSONArray("ports");
         if (arr != null) {
@@ -3483,6 +3674,49 @@ public final class Frameworks {
             }
         }
         return plan;
+    }
+
+    /** 其它框架 state.port/ports 与 manifest 默认端口全部加入排除集。 */
+    static void addOtherFrameworkPorts(Context ctx, String selfId, Set<Integer> used) {
+        try {
+            File b = base(ctx);
+            String[] names = b.list();
+            if (names == null) {
+                return;
+            }
+            for (String id : names) {
+                if (!safeId(id) || id.equals(selfId)) {
+                    continue;
+                }
+                JSONObject st = readState(ctx, id);
+                int p = st.optInt("port", 0);
+                if (validPort(p)) {
+                    used.add(p);
+                }
+                JSONObject pm = st.optJSONObject("ports");
+                if (pm != null) {
+                    Iterator<String> it = pm.keys();
+                    while (it.hasNext()) {
+                        int x = pm.optInt(it.next(), 0);
+                        if (validPort(x)) {
+                            used.add(x);
+                        }
+                    }
+                }
+                JSONObject mf = readJson(manifestFile(ctx, id));
+                JSONArray arr = mf == null ? null : mf.optJSONArray("ports");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject q = arr.optJSONObject(i);
+                        int d = q == null ? 0 : q.optInt("default", 0);
+                        if (validPort(d)) {
+                            used.add(d);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     static boolean validPort(int p) {
@@ -3958,9 +4192,22 @@ public final class Frameworks {
             JSONObject mf = readJson(manifestFile(ctx, id));
             while (System.currentTimeMillis() < deadline) {
                 try {
+                    long elapsed = System.currentTimeMillis() - startedAtMs;
                     JSONObject st = readState(ctx, id);
                     if (!"running".equals(normalizeStatus(st))
                             && !"starting".equals(st.optString("status", ""))) {
+                        return;
+                    }
+                    if (port > 0 && elapsed > 25000L
+                            && !ProcessJanitor.portAlive(port)) {
+                        String err = "端口 " + port + " 未监听（可能被占用）";
+                        setPhase(ctx, id, "failed", "failed", 70, err);
+                        try {
+                            JSONObject s2 = readState(ctx, id);
+                            s2.put("lastError", err);
+                            writeState(ctx, id, s2);
+                        } catch (Throwable ignored) {
+                        }
                         return;
                     }
                     if (port > 0 && ProcessJanitor.portAlive(port)) {

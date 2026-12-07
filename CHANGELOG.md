@@ -1,5 +1,27 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.229 ~ 2.2.236（2026-12-07）
+
+- 新增「插件自带控制台适配」（完全动态，无插件白名单）：
+  - AstrBot 插件页面：优先调 `/api/plugin/get`（Bearer JWT）拿真实 pages，
+    回退扫描 pages/views（任意深度 index.html、顶层 html），全部插件全部页面
+  - 支持任意数量插件 × 任意数量页面：多页选择层、全局「插件控制台」列表
+  - 页面直达：`/#/plugin-page/<插件>/<页面>`，WebView 内打开
+- AstrBot / Koishi 面板「免登录打开」：
+  - 宿主自签 dashboard JWT（cmd_config.dashboard.jwt_secret），注入 WebView localStorage['token']
+  - AstrBot 启动前关闭强制改密（password_change_required=false）并写入宿主管理的 pbkdf2 密码
+  - 实测：AstrBot Dashboard 直接进入；插件页（LivingMemory 知识图谱、meme_manager 表情包）正常渲染
+- 框架面板能力探测 `/api/framework_panel`：
+  - AstrBot/Koishi 有面板；NoneBot2（健康 JSON）/Yunzai（GitHub 占位页）显示「无面板」灰色按钮
+- 端口发现（插件独立控制台）：
+  - Java PortScanner：root 优先 /proc 精确扫描，无 root 时 socket 探测候选段；结果写 ports_scan.json
+  - plugin_ui 优先读该文件；排除宿主/桥/redis 噪声；HTTP title 作为提示
+  - 已知限制：root 归因与 socket 扫描在真机上偶发为空，待下一轮加固
+- 修复：多框架同时启动端口冲突（Koishi 撞 AstrBot 6186）→ 全局唯一端口分配 + 启动后 LISTEN 校验
+- 修复：框架自动安装完成后误报「安装出错」→ 预装 done 只提示完成，过期 error/failed 状态自动清理
+- 节流：插件列表 30 条上限、插件控制台 20 条起步 + 展开全部
+
+
 ## 2.2.228（2026-12-07）
 
 - 新增「低配设备框架休眠」（门控开启）：

@@ -375,6 +375,10 @@ public final class PrebuiltProvision {
                 logText = deferred ? "预装 deferred，下次启动继续"
                         : (rootFail >= ids.size() ? "预装失败"
                         : (depsReadyAll ? "预装与依赖全部完成" : "预装完成，依赖待重试"));
+                // 预装/依赖结束后清掉上次遗留的安装错误，避免一直显示「出错」
+                for (String id : ids) {
+                    Frameworks.clearStaleError(ctx, id);
+                }
             } catch (Throwable t) {
                 phase = "error";
                 logText = "预装异常：" + t;

@@ -295,3 +295,36 @@ UI（聚合 → AstrBot 市场）：
    「本机等级 S · 内存 5724MB · 高性能设备默认关闭 · 空闲 1 分钟后休眠」
 6) 门控：S/A 默认关（本机 S 实测默认关）；B/C 或 ram<=4200MB 默认开
 ```
+
+### V-2026-12-07-004 3GB 极限压测（2.2.228，真机模拟）
+```
+环境：MI6 LineageOS root；tmpfs 占 2.5GB -> MemAvailable 1.22~1.35GB；swap 关闭；cpuset 限 4 核
+      四框架全部「仅能力」模式（QQ 未登录，未走接管路径）
+1) 协议 + NoneBot2：容器 RSS 492MB；200 请求/8 并发 100%，QPS 31.45，p50 207ms p99 1442ms
+2) + Koishi：容器 RSS 552MB；200/8 100%，QPS 78.84，p50 89ms p99 306ms
+3) + AstrBot：容器 RSS 772MB，可用 988MB；200/8 100%，QPS 14.65，p50 75ms p99 3064ms
+   5 分钟浸泡 93 次 0 失败，最低可用 921MB
+4) + Yunzai：容器 RSS 829MB，可用 826MB；四框架 60 秒内全部 running
+   200/8 100%，QPS 19.19，p50 97ms p99 2214ms；5 分钟浸泡 128 次 0 失败，最低可用 764MB
+5) 空闲休眠：60s 自动休眠（释放约 78MB），dispatch 10.5s 自动唤醒成功
+6) OOM：全程无 Killed process / lowmemorykiller；MemFree 最低 220MB（页缓存可回收）
+结论：3GB 无 swap 设备可稳定跑内置机器人 + 1~4 个仅能力框架
+注：本轮 QQ 未登录，接管（takeover）路径未在 3GB 下复测；6GB 下接管 + 四框架已于 V-018 验证
+```
+
+### V-2026-12-07-005 插件自带控制台适配 + 面板免登录（2.2.232~236，真机）
+```
+设备：MI6 LineageOS 18.1 root，四框架（仅能力）
+1) 插件页面发现（动态）：4 插件 → 8 页面
+   livingmemory dashboard / meme_manager app（AstrBot API 校正后）
+2) 真机打开：
+   LivingMemory → 插件页 → 显示「知识图谱」界面 ✅
+   表情包管理器 → 插件页 → 显示「第一次使用/前往广场」界面 ✅
+3) AstrBot 面板免登录：直接进 Dashboard（下午好/运行正常），无登录页/无改密弹窗 ✅
+4) framework_panel：astrbot panel=true auth=jwt；koishi panel=true auth=none；
+   nonebot2 panel=false（JSON）；yunzai panel=false（GitHub 占位页/无面板）
+5) 端口冲突修复：四框架同时启动 port 分配唯一（astrbot 6185 / koishi 6189 /
+   nonebot2 6187 / yunzai 6231），Koishi 不再指向 AstrBot 页面
+6) 遗留：插件独立端口(4100)发现偶发为空（root 归因/socket 扫描需加固）；
+   面板「无面板」置灰在部分刷新时机下需重进页面生效
+```

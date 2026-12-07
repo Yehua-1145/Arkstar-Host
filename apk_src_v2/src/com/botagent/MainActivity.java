@@ -52,6 +52,17 @@ public class MainActivity extends Activity {
     android.widget.TextView nextBtn;
     boolean onConsole = false;
 
+    /** AstrBot 面板免登录：待注入到目标页 localStorage 的 token（仅一次）。 */
+    volatile String pendingAuthToken = "";
+    volatile String pendingAuthUser = "";
+    volatile int pendingAuthPort = 0;
+
+    void clearPendingAuth() {
+        pendingAuthToken = "";
+        pendingAuthUser = "";
+        pendingAuthPort = 0;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -113,6 +124,10 @@ public class MainActivity extends Activity {
         }
         try {
             IdleManager.start(this);
+        } catch (Throwable ignored) {
+        }
+        try {
+            PortScanner.start(this);
         } catch (Throwable ignored) {
         }
         // 全新安装兜底：没人点「创建容器」时 3.5 秒后自动建（只一次）
@@ -1334,6 +1349,25 @@ class PageClient extends WebViewClient {
     @Override
     public void onPageFinished(WebView view, String url) {
         try {
+            String tok = act.pendingAuthToken;
+            int pport = act.pendingAuthPort;
+            if (tok.length() > 0 && pport > 0 && url != null
+                    && (url.contains("127.0.0.1:" + pport)
+                        || url.contains("localhost:" + pport))) {
+                String user = act.pendingAuthUser.length() > 0
+                        ? act.pendingAuthUser : "astrbot";
+                // 先清 pending，reload 后不会再次注入（防死循环）
+                act.clearPendingAuth();
+                String js = "(function(){try{"
+                        + "localStorage.setItem('token',"
+                        + org.json.JSONObject.quote(tok) + ");"
+                        + "localStorage.setItem('user',"
+                        + org.json.JSONObject.quote(user) + ");"
+                        + "location.reload();}catch(e){}})();";
+                view.evaluateJavascript(js, null);
+                android.util.Log.i("botagent", "面板 token 注入 localStorage 并 reload");
+                return;
+            }
             view.evaluateJavascript(
                     "(function(){window.__perfFps=function(){try{"
                     + "return JSON.parse(Android.perfFps());}catch(e){"
@@ -1405,6 +1439,11 @@ class Bridge {
     @JavascriptInterface
     public String idleSettingsSet(boolean enabled) {
         return IdleManager.setEnabled(act, enabled).toString();
+    }
+
+    @JavascriptInterface
+    public String scanPortsNow() {
+        return PortScanner.scanNow(act).toString();
     }
 
     @JavascriptInterface
@@ -1594,6 +1633,19 @@ class Bridge {
     @JavascriptInterface
     public void openFramework(final int port) {
         act.runOnUiThread(new FrameworkOpenTask(act, port));
+    }
+
+    @JavascriptInterface
+    public void openFrameworkPage(int port, String path) {
+        act.runOnUiThread(new FrameworkOpenTask(act, port, path));
+    }
+
+    @JavascriptInterface
+    public String openFrameworkPageAuth(int port, String path,
+                                        String cookieName, String token) {
+        act.runOnUiThread(new FrameworkAuthOpenTask(act, port, path,
+                cookieName, token));
+        return "ok";
     }
 
     @JavascriptInterface
@@ -3504,10 +3556,23 @@ class FrameworkOpenTask implements Runnable {
 
     private final MainActivity act;
     private final int port;
+    private final String path;
 
     FrameworkOpenTask(MainActivity a, int p) {
+        this(a, p, "/");
+    }
+
+    FrameworkOpenTask(MainActivity a, int p, String path) {
         this.act = a;
         this.port = p;
+        String s = path == null ? "" : path.trim();
+        if (s.length() == 0) {
+            s = "/";
+        }
+        if (!s.startsWith("/")) {
+            s = "/" + s;
+        }
+        this.path = s;
     }
 
     @Override
@@ -3516,12 +3581,59 @@ class FrameworkOpenTask implements Runnable {
             if (port <= 0 || port > 65535) {
                 return;
             }
+            act.clearPendingAuth();
             act.frameworkOpen = true;
-            act.web.loadUrl("http://127.0.0.1:" + port + "/");
-            android.util.Log.i("botagent", "打开框架 WebUI :" + port);
+            act.web.loadUrl("http://127.0.0.1:" + port + path);
+            android.util.Log.i("botagent", "打开框架 WebUI :" + port + path);
         } catch (Throwable t) {
             android.util.Log.i("botagent", "打开框架失败 " + t);
         }
+    }
+}
+
+/** 带面板鉴权 cookie 打开框架页面（AstrBot dashboard JWT）。 */
+class FrameworkAuthOpenTask implements Runnable {
+
+    private final MainActivity act;
+    private final int port;
+    private final String path;
+    private final String cookieName;
+    private final String token;
+
+    FrameworkAuthOpenTask(MainActivity a, int port, String path,
+                          String cookieName, String token) {
+        this.act = a;
+        this.port = port;
+        this.path = path;
+        this.cookieName = cookieName == null ? "" : cookieName.trim();
+        this.token = token == null ? "" : token.trim();
+    }
+
+    @Override
+    public void run() {
+        try {
+            if (port > 0 && port <= 65535 && cookieName.length() > 0
+                    && token.length() > 0) {
+                String url = "http://127.0.0.1:" + port;
+                android.webkit.CookieManager cm =
+                        android.webkit.CookieManager.getInstance();
+                cm.setCookie(url, cookieName + "=" + token + "; path=/");
+                cm.flush();
+                act.pendingAuthToken = token;
+                act.pendingAuthUser = "astrbot";
+                act.pendingAuthPort = port;
+                act.frameworkOpen = true;
+                act.web.loadUrl(url + this.path);
+                android.util.Log.i("botagent", "框架面板 token 待注入 @"
+                        + url + this.path);
+                return;
+            }
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "准备面板 token 失败 " + t);
+        }
+        // 无 token：走普通打开，并清掉可能残留的 pending
+        act.clearPendingAuth();
+        new FrameworkOpenTask(act, port, path).run();
     }
 }
 

@@ -2904,9 +2904,55 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": str(e)[:200], "skills": []})
             return
 
+        if path == "/api/framework_panel":
+            # 框架面板探测：state.port LISTEN + 根路径 HTML
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                import urllib.parse as _up
+                _pq = _up.parse_qs(_up.urlparse(self.path).query,
+                                   keep_blank_values=True)
+                import plugin_ui as _pui
+                self._json(_pui.panel(str((_pq.get("framework") or [""])[0] or "")))
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
+        if path == "/api/framework_auth":
+            # 面板免登录：AstrBot 签 7 天 dashboard JWT
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                import urllib.parse as _up
+                _aq = _up.parse_qs(_up.urlparse(self.path).query,
+                                   keep_blank_values=True)
+                import framework_auth as _fa
+                self._json(_fa.get(str((_aq.get("framework") or [""])[0] or "")))
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
+        if path == "/api/plugin_ui":            # 插件自带控制台发现：AstrBot pages/views + 额外监听端口
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                import urllib.parse as _up
+                _pq = _up.parse_qs(_up.urlparse(self.path).query,
+                                   keep_blank_values=True)
+                import plugin_ui as _pui
+                self._json(_pui.get(str((_pq.get("framework") or [""])[0] or "")))
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
         if path in ("/api/market/astrbot/list", "/api/market/astrbot/detail",
-                    "/api/market/astrbot/installed"):
-            # AstrBot 插件市场（宿主端代理，逻辑见 market_astrbot.py）：
+                    "/api/market/astrbot/installed"):            # AstrBot 插件市场（宿主端代理，逻辑见 market_astrbot.py）：
             #   list      ?q=&page=&page_size=  搜索/分页（索引 30 分钟缓存）
             #   detail    ?market_id=...        单个插件详情
             #   installed                       已装插件（读 AstrBot data/plugins）
