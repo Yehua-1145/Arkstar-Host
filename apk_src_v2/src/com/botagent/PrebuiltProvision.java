@@ -248,6 +248,15 @@ public final class PrebuiltProvision {
                 aibot.mkdirs();
                 File doneMark = new File(aibot, "prebuilt.done");
 
+                // 低内存/二次启动快路径：预装与依赖都已完成时立刻结束，
+                // 不再做任何解包/依赖检查（2GB 压力下避免卡在准备阶段）
+                File depsMark = depsMarker(ctx);
+                if (!force && doneMark.isFile() && depsMark.isFile()) {
+                    phase = "done";
+                    logText = "预装已就绪";
+                    return;
+                }
+
                 ArrayList<String> ids = new ArrayList<String>();
                 for (String id : IDS) {
                     if (hasPrebuilt(ctx, id)) {

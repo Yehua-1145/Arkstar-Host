@@ -389,3 +389,21 @@ logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
 7) 端到端：4100 插件控制台可发现、可打开
 8) 存储：清理后 /data 可用 3.8GB（录屏前建议保持 >3GB）
 ```
+
+### V-2026-12-07-011 2GB 实验性压测（2.2.257，真机通过）
+```
+方法：MI6 内核未启用 memory cgroup（/proc/cgroups 无 memory），无法硬限制 2GB；
+     改用 tmpfs 占位把 MemAvailable 压到 ≈1.9~2.1GB，模拟 2GB 设备。
+步骤与结果：
+1) 压力注入：tmpfs 2.0GB，MemAvailable 2385MB（MemFree 91MB，Shmem 1.57GB）
+2) App 冷启动：UI 正常，webui /api/version 返回 local=1.1.1 app=2.2.257
+3) 冷启动 + 四框架（能力模式）：
+   AstrBot(6185) / Koishi(6186) / NoneBot2(6187) / Yunzai(6230) 全部 running
+   进程实测：main.py、koishi、bot.py、yunzai 均存活，无 OOM kill
+4) 功能：AstrBot Dashboard 正常打开（运行正常/统计卡正常）；
+   LivingMemory 插件页独立直载满屏渲染正常；Koishi/NoneBot2/Yunzai 端口 HTTP 200
+5) 90 秒稳定性采样（每 15s）：MemAvailable 1.93~1.96GB 稳定，
+   四框架 4/4 持续 running，App 进程存活，无低内存杀进程日志
+6) 恢复：卸载 tmpfs 后 MemAvailable 回 3.29GB，设备正常
+结论：模拟 2GB 可用内存下，四框架能力模式可启动、可打开面板/插件页、短时稳定运行。
+```
