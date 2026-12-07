@@ -7129,7 +7129,10 @@ function fwPaint(){
     b = FW_BADGE[stt] || FW_BADGE.stopped;
     if (installErr) b = ["安装出错", "error", "bad"];
     var pinfo = FW_PANEL[id];
-    var panelNo = pinfo ? (pinfo.panel === false)
+    /* 产品规则：AstrBot/Koishi 一定有面板（停止时隐藏按钮，不显示「无面板」）；
+       其它框架才按探测结果/名称判定无面板 */
+    var hasKnownPanel = (id === "astrbot" || id === "koishi");
+    var panelNo = hasKnownPanel ? false
       : (it.panel === false ? true
         : (/nonebot2|yunzai/i.test(String(id) + " " + String(it.name || ""))));
     port = Number(st.port || it.port || 0);
@@ -7185,10 +7188,10 @@ function fwPaint(){
          (meta ? '<div class="fwmeta">' + fwEsc(meta) + '</div>' : "") +
          modeCtl +
          extra +
+         (openBtn ? '<div class="fwbtns" style="margin-bottom:6px">' + openBtn + '</div>' : "") +
          '<div class="fwbtns">' +
          startBtn +
          '<button data-fw="stop" data-id="' + fwEsc(id) + '">停止</button>' +
-         openBtn +
          '<button data-fw="detail" data-id="' + fwEsc(id) + '">详情</button>' +
          '<button data-fwcfg="' + (it.hasConfig === false ? 'none' : 'open') + '" data-id="' + fwEsc(id) + '"' +
          (it.hasConfig === false ? ' class="fwgray" title="该框架没有可配置项"' : '') + '>设置</button>' +

@@ -261,6 +261,30 @@ public final class PrebuiltProvision {
                     return;
                 }
 
+                // 已全部就绪（root 有效 + 依赖标记齐全）→ 静默完成，不打扰用户
+                boolean allProvisioned = true;
+                for (String id : ids) {
+                    if (!depsMarkerHas(ctx, id)) {
+                        allProvisioned = false;
+                        break;
+                    }
+                    try {
+                        if (!validateRoot(Frameworks.rootDir(ctx, id),
+                                Frameworks.readJson(Frameworks.manifestFile(ctx, id)))) {
+                            allProvisioned = false;
+                            break;
+                        }
+                    } catch (Throwable t) {
+                        allProvisioned = false;
+                        break;
+                    }
+                }
+                if (allProvisioned && doneMark.isFile()) {
+                    phase = "done";
+                    logText = "预装已就绪";
+                    return;
+                }
+
                 int rootFail = 0;
                 boolean deferred = false;
                 Container c = new Container(ctx);

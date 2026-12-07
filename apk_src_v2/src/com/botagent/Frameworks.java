@@ -2242,8 +2242,31 @@ public final class Frameworks {
         }
     }
 
+    /** proot 下 /proc/stat 不可读 → psutil.cpu_percent 抛错 → Dashboard 统计警告；
+     *  补丁 stat_service：CPU 百分比直接给 0，其它统计照常。 */
+    static void patchAstrBotStat(Context ctx) {
+        try {
+            File f = new File(new File(rootDir(ctx, "astrbot"),
+                    "astrbot/dashboard/services"), "stat_service.py");
+            if (!f.isFile()) {
+                return;
+            }
+            String s = readText(f);
+            if (s == null || s.indexOf("psutil.cpu_percent, 0.1") < 0) {
+                return;
+            }
+            s = s.replace(
+                    "\"cpu_percent\": await asyncio.to_thread(psutil.cpu_percent, 0.1),",
+                    "\"cpu_percent\": 0.0,  # patched: proot 下 /proc/stat 不可读");
+            writeText(f, s);
+            android.util.Log.i("botagent", "AstrBot stat_service 已打 CPU 补丁");
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** AstrBot Dashboard 免首次改密：清 password_change_required，必要时生成 PBKDF2 密码。 */
     static JSONObject ensureAstrBotDashboard(Context ctx) {
+        patchAstrBotStat(ctx);
         JSONObject res = new JSONObject();
         try {
             res.put("ok", false);
@@ -3489,6 +3512,14 @@ public final class Frameworks {
                     st.put("pid", live);
                     writeState(ctx, id, st);
                 }
+            }
+
+            if (!"running".equals(status) && !IdleManager.isAsleep(ctx, id)
+                    && port > 0 && portAlive(port)) {
+                status = "running";
+                st.put("status", "running");
+                st.put("lastError", "");
+                writeState(ctx, id, st);
             }
 
             if (!"running".equals(status) && IdleManager.isAsleep(ctx, id)) {
