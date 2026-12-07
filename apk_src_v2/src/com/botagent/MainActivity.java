@@ -553,6 +553,16 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 插件页（桌面布局）用宽视口渲染：980px 布局 + 缩放适配屏幕。 */
+    void setPluginWideMode(boolean wide) {
+        try {
+            android.webkit.WebSettings ws = web.getSettings();
+            ws.setUseWideViewPort(wide);
+            ws.setLoadWithOverviewMode(wide);
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** 热更新：files/web 仅在版本标记与当前 APK 一致时使用，否则回退 assets。 */
     String pageUrl(String name) {
         try {
@@ -1384,20 +1394,19 @@ class PageClient extends WebViewClient {
                 PanelButtonFix fix = new PanelButtonFix(view);
                 act.runOnUiThread(fix);
                 view.postDelayed(fix, 1800L);
+                view.postDelayed(fix, 8000L);
+                view.postDelayed(fix, 20000L);
+                view.postDelayed(fix, 45000L);
             }
             if (act.frameworkOpen && url != null && url.contains("/plugin-page/")) {
-                String js = "(function(){function fix(){try{"
-                        + "document.documentElement.style.height='100%';"
-                        + "document.body.style.height='100%';"
-                        + "Array.prototype.forEach.call(document.querySelectorAll('iframe'),"
-                        + "function(f){f.style.height='100%';f.style.minHeight='85vh';"
-                        + "f.style.width='100%';});"
-                        + "Array.prototype.forEach.call(document.querySelectorAll("
-                        + "'.plugin-page-iframe,iframe[src*=\"/plugins/extensions/\"]'),"
-                        + "function(f){f.style.minHeight='85vh';});"
-                        + "}catch(e){}}fix();setTimeout(fix,1500);})();";
+                // 插件页：只补白色底色（避免宿主深色背景露出黑边），布局交给页面自身响应式
+                String js = "(function(){try{"
+                        + "document.documentElement.style.background='#fff';"
+                        + "document.body.style.background='#fff';"
+                        + "console.log('PLUGPAGE vw='+window.innerWidth+' vh='+window.innerHeight);"
+                        + "}catch(e){}})();";
                 view.evaluateJavascript(js, null);
-                android.util.Log.i("botagent", "插件页 iframe 高度修正已注入");
+                android.util.Log.i("botagent", "插件页白底注入");
             }
         } catch (Throwable ignored) {
         }
@@ -3614,6 +3623,7 @@ class FrameworkOpenTask implements Runnable {
             }
             act.clearPendingAuth();
             act.frameworkOpen = true;
+            act.setPluginWideMode(false);
             act.web.loadUrl("http://127.0.0.1:" + port + path);
             android.util.Log.i("botagent", "打开框架 WebUI :" + port + path);
         } catch (Throwable t) {
@@ -3654,6 +3664,7 @@ class FrameworkAuthOpenTask implements Runnable {
                 act.pendingAuthUser = "astrbot";
                 act.pendingAuthPort = port;
                 act.frameworkOpen = true;
+                act.setPluginWideMode(false);
                 act.web.loadUrl(url + this.path);
                 android.util.Log.i("botagent", "框架面板 token 待注入 @"
                         + url + this.path);
@@ -6139,6 +6150,7 @@ class RunnerKit {
 
 /** 控制台兜底：已知无 Web 面板的框架按钮替换为「无面板」。 */
 /** 控制台兜底：已知无 Web 面板的框架按钮替换为「无面板」（MutationObserver 持久生效）。 */
+/** 控制台兜底：无面板按钮替换 + DOM 诊断日志。 */
 class PanelButtonFix implements Runnable {
 
     private final WebView web;
@@ -6151,21 +6163,28 @@ class PanelButtonFix implements Runnable {
     public void run() {
         try {
             String js = "(function(){try{"
-                    + "if(window.__arkPanelFix){try{window.__arkPanelFix.disconnect();}catch(e){}}"
-                    + "function fix(){try{var ids={nonebot2:1,yunzai:1};"
+                    + "console.log('DOMDUMP '+JSON.stringify({"
+                    + "open:Array.prototype.map.call(document.querySelectorAll('button[data-fw=\"open\"]'),"
+                    + "function(b){return b.getAttribute('data-id')+'@'+(b.parentNode&&b.parentNode.className||'');}),"
+                    + "list:(window.FW_LIST||[]).map(function(x){return {id:x.id,status:x.status,port:x.port,panel:x.panel};}),"
+                    + "panel:(window.FW_PANEL||{})"
+                    + "}));"
+                    + "var z=null;var all=document.querySelectorAll('*');"
+                    + "for(var i=0;i<all.length;i++){var el=all[i];"
+                    + "if(el.children.length===0&&/Trss-Yunzai/.test(el.textContent||'')){z=el;break;}}"
+                    + "if(z){var c=z;for(var k=0;k<4&&c.parentNode;k++){c=c.parentNode;}"
+                    + "console.log('CARDHTML '+(c?String(c.innerHTML).slice(0,600):''));}"
+                    + "}catch(e){console.log('DOMDUMPERR '+e);}})();";
+            web.evaluateJavascript(js, null);
+            String js2 = "(function(){try{var ids={nonebot2:1,yunzai:1};"
                     + "var bs=document.querySelectorAll('button[data-fw=\"open\"]');"
                     + "for(var i=0;i<bs.length;i++){var b=bs[i];"
                     + "var id=String(b.getAttribute('data-id')||'').toLowerCase();"
                     + "if(ids[id]){var n=document.createElement('button');"
                     + "n.className='fwgray';n.disabled=true;n.textContent='无面板';"
                     + "b.parentNode.replaceChild(n,b);}"
-                    + "}}catch(e){}}"
-                    + "fix();"
-                    + "try{var mo=new MutationObserver(function(){fix();});"
-                    + "mo.observe(document.body,{childList:true,subtree:true});"
-                    + "window.__arkPanelFix=mo;}catch(e){}"
-                    + "}catch(e){}})();";
-            web.evaluateJavascript(js, null);
+                    + "}}catch(e){}})();";
+            web.evaluateJavascript(js2, null);
         } catch (Throwable ignored) {
         }
     }
