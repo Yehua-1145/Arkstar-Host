@@ -129,6 +129,28 @@ public final class Frameworks {
         return 0;
     }
 
+    /** 端口是否可连（127.0.0.1:port）；用于校正 pid 记录失真的情况。 */
+    static boolean portAlive(int port) {
+        if (port <= 0 || port > 65535) {
+            return false;
+        }
+        java.net.Socket s = null;
+        try {
+            s = new java.net.Socket();
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", port), 250);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            try {
+                if (s != null) {
+                    s.close();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     /** /proc/<pid>/cmdline 或 cwd 是否带 /opt/<id>、启动脚本、run.cmd 脚本名。 */
     static boolean processMatches(Context ctx, long pid, String id) {
         try {
@@ -343,6 +365,16 @@ public final class Frameworks {
                     if (!"running".equals(status) && IdleManager.isAsleep(ctx, id)) {
                         status = "sleeping";
                     }
+                    // 容错：pid 记录失真但端口在监听（proot 子进程存活）→ 视为运行并清掉过期错误
+                    if (!"running".equals(status) && !"sleeping".equals(status)) {
+                        int p0 = st.optInt("port", 0);
+                        if (p0 > 0 && portAlive(p0)) {
+                            status = "running";
+                            st.put("status", "running");
+                            st.put("lastError", "");
+                            writeState(ctx, id, st);
+                        }
+                    }
                     JSONObject o = new JSONObject();
                     o.put("id", id);
                     o.put("name", mf.optString("name", id));
@@ -351,6 +383,15 @@ public final class Frameworks {
                     o.put("sleeping", "sleeping".equals(status));
                     o.put("lastError", st.optString("lastError", ""));
                     o.put("port", st.optInt("port", 0));
+                    // 面板能力（产品规则）：AstrBot/Koishi 有 Web 面板，NoneBot2/Yunzai 没有
+                    boolean panelOk = ("astrbot".equals(id) || "koishi".equals(id))
+                            && "running".equals(status) && st.optInt("port", 0) > 0;
+                    o.put("panel", panelOk);
+                    if ("nonebot2".equals(id)) {
+                        o.put("panelNote", "无面板（仅能力桥入口）");
+                    } else if ("yunzai".equals(id)) {
+                        o.put("panelNote", "无管理面板（仅 OneBot v11 连接）");
+                    }
                     o.put("installed", true);
                     o.put("hasConfig", hasConfig(ctx, id, mf));
                     out.put(o);
@@ -4146,6 +4187,7 @@ public final class Frameworks {
                                 }
                             } catch (Throwable ignored) {
                             }
+                            PortScanner.scanAsync(ctx);
                             return;
                         }
                     }
@@ -4155,6 +4197,7 @@ public final class Frameworks {
                                 "fw-bridge-" + id);
                         bp.setDaemon(true);
                         bp.start();
+                        PortScanner.scanAsync(ctx);
                         return;
                     }
                     long now = System.currentTimeMillis();
@@ -4218,6 +4261,7 @@ public final class Frameworks {
                                     "fw-bridge-" + id);
                             bp.setDaemon(true);
                             bp.start();
+                            PortScanner.scanAsync(ctx);
                             return;
                         }
                     }

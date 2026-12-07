@@ -431,14 +431,15 @@ def _probe_root(port):
 _PANEL_CACHE = {"key": "", "at": 0.0, "data": None}
 
 
-def panel(framework):
-    """面板探测：state.port 是否 LISTEN + 根路径 HTML；结果缓存 30s。"""
+def panel(framework, refresh=False):
+    """面板探测：state.port 是否 LISTEN + 根路径 HTML；缓存 10s，refresh=1 跳过。"""
     fw = str(framework or "").strip().lower()
     if not fw or not fw.replace("-", "").replace("_", "").replace(".", "").isalnum():
         return {"ok": False, "error": "非法 framework"}
     now = time.time()
-    if (_PANEL_CACHE.get("data") is not None and _PANEL_CACHE.get("key") == fw
-            and now - _PANEL_CACHE.get("at", 0.0) < 30.0):
+    if (not refresh and _PANEL_CACHE.get("data") is not None
+            and _PANEL_CACHE.get("key") == fw
+            and now - _PANEL_CACHE.get("at", 0.0) < 10.0):
         return _PANEL_CACHE["data"]
     st = _state(fw)
     running = (str(st.get("status") or "") == "running"

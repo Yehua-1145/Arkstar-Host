@@ -1,5 +1,23 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.237 ~ 2.2.240（2026-12-07）
+
+- 端口发现加固（插件自带控制台）：
+  - root 扫描拆两步：先拿 LISTEN 端口（必须成功），再单独做 inode→pid 归因（失败不影响端口）
+  - 真机结果：ports_scan.json = method:root，成功发现 4100；plugin_ui 再按 HTTP title 补提示
+    → UI 显示「127.0.0.1:4100 · 主动消息管理端」，可直接打开
+  - socket 扫描保留兜底；框架进入 running 后自动触发一次扫描
+  - 新增调试动作 `--es fw 'scanports'`
+- 面板能力与刷新：
+  - /api/framework_panel 支持 refresh=1 跳过缓存，TTL 10s
+  - 前端切到扩展分组/面板缺失时强制刷新并重试
+  - 框架列表直接下发 panel/panelNote（AstrBot/Koishi 有面板，NoneBot2/Yunzai 无）
+  - Java 侧 DOM 兜底（MutationObserver）把无面板框架的按钮替换为「无面板」
+- 插件页高度：AstrBot Dashboard 插件页 iframe 注入 height/minHeight 修正（打开后 1.5s 再修一次）
+- 修复：pid 记录失真但端口在监听时（Yunzai），列表按端口可达判定为 running 并清掉过期错误
+- 修复：console 页面 URL 增加 `?v=<版本>`，避免 WebView 跨版本缓存旧界面
+
+
 ## 2.2.229 ~ 2.2.236（2026-12-07）
 
 - 新增「插件自带控制台适配」（完全动态，无插件白名单）：

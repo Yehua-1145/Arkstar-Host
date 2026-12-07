@@ -570,7 +570,7 @@ public class MainActivity extends Activity {
             if (webDir.isDirectory() && apkVer.length() > 0 && apkVer.equals(cachedVer)) {
                 java.io.File f = new java.io.File(webDir, name);
                 if (f.exists() && f.length() > 512) {
-                    return "file://" + f.getAbsolutePath();
+                    return "file://" + f.getAbsolutePath() + "?v=" + apkVer;
                 }
             } else if (webDir.isDirectory()) {
                 // 旧版热更新目录：改名 .stale，避免继续加载旧界面
@@ -582,7 +582,13 @@ public class MainActivity extends Activity {
             }
         } catch (Throwable ignored) {
         }
-        return "file:///android_asset/" + name;
+        String v = "";
+        try {
+            v = apkVersionName();
+        } catch (Throwable ignored) {
+        }
+        return "file:///android_asset/" + name
+                + (v.length() > 0 ? ("?v=" + v) : "");
     }
 
     String apkVersionName() {
@@ -1372,6 +1378,26 @@ class PageClient extends WebViewClient {
                     "(function(){window.__perfFps=function(){try{"
                     + "return JSON.parse(Android.perfFps());}catch(e){"
                     + "return {fps:0,frames:0,error:String(e)};}};})();", null);
+            // 控制台兜底：已知无 Web 面板的框架，强制把按钮改成「无面板」（防止旧页面/缓存）
+            if (!act.frameworkOpen && url != null && url.contains("console.html")) {
+                PanelButtonFix fix = new PanelButtonFix(view);
+                act.runOnUiThread(fix);
+                view.postDelayed(fix, 1800L);
+            }
+            if (act.frameworkOpen && url != null && url.contains("/plugin-page/")) {
+                String js = "(function(){function fix(){try{"
+                        + "document.documentElement.style.height='100%';"
+                        + "document.body.style.height='100%';"
+                        + "Array.prototype.forEach.call(document.querySelectorAll('iframe'),"
+                        + "function(f){f.style.height='100%';f.style.minHeight='85vh';"
+                        + "f.style.width='100%';});"
+                        + "Array.prototype.forEach.call(document.querySelectorAll("
+                        + "'.plugin-page-iframe,iframe[src*=\"/plugins/extensions/\"]'),"
+                        + "function(f){f.style.minHeight='85vh';});"
+                        + "}catch(e){}}fix();setTimeout(fix,1500);})();";
+                view.evaluateJavascript(js, null);
+                android.util.Log.i("botagent", "插件页 iframe 高度修正已注入");
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -3468,6 +3494,10 @@ class FwJob implements Runnable {
             } else if ("provisionreset".equals(action)) {
                 out = PrebuiltProvision.reset(act).toString();
                 act.uiLog("FW[provisionreset] " + out);
+            } else if ("scanports".equals(action)) {
+                out = PortScanner.scanNow(act).toString();
+                android.util.Log.i("botagent", "FW[scanports] " + out);
+                act.uiLog("FW[scanports] " + out);
             } else if ("perf".equals(action)) {
                 out = Bridge.perfGfxSummary(act.getPackageName());
                 act.uiLog("FW[perf] " + out);
@@ -6102,6 +6132,40 @@ class RunnerKit {
                 }
             } catch (Throwable ignored) {
             }
+        }
+    }
+}
+
+/** 控制台兜底：已知无 Web 面板的框架按钮替换为「无面板」。 */
+/** 控制台兜底：已知无 Web 面板的框架按钮替换为「无面板」（MutationObserver 持久生效）。 */
+class PanelButtonFix implements Runnable {
+
+    private final WebView web;
+
+    PanelButtonFix(WebView w) {
+        this.web = w;
+    }
+
+    @Override
+    public void run() {
+        try {
+            String js = "(function(){try{"
+                    + "if(window.__arkPanelFix){try{window.__arkPanelFix.disconnect();}catch(e){}}"
+                    + "function fix(){try{var ids={nonebot2:1,yunzai:1};"
+                    + "var bs=document.querySelectorAll('button[data-fw=\"open\"]');"
+                    + "for(var i=0;i<bs.length;i++){var b=bs[i];"
+                    + "var id=String(b.getAttribute('data-id')||'').toLowerCase();"
+                    + "if(ids[id]){var n=document.createElement('button');"
+                    + "n.className='fwgray';n.disabled=true;n.textContent='无面板';"
+                    + "b.parentNode.replaceChild(n,b);}"
+                    + "}}catch(e){}}"
+                    + "fix();"
+                    + "try{var mo=new MutationObserver(function(){fix();});"
+                    + "mo.observe(document.body,{childList:true,subtree:true});"
+                    + "window.__arkPanelFix=mo;}catch(e){}"
+                    + "}catch(e){}})();";
+            web.evaluateJavascript(js, null);
+        } catch (Throwable ignored) {
         }
     }
 }

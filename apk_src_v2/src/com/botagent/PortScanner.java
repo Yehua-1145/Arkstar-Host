@@ -138,58 +138,34 @@ final class PortScanner {
         return m;
     }
 
+    static void scanAsync(final Context ctx) {
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    scan(ctx);
+                } catch (Throwable t) {
+                    android.util.Log.i("botagent", "PORT scanAsync 失败 " + t);
+                }
+            }
+        }, "port-scan-now");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private static JSONArray rootScan(Context ctx, HashMap<Integer, String> known) {
         String su = MainActivity.findSu();
         if (su == null || su.length() == 0) {
             return null;
         }
-        String cmd = "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null; echo __FDS__; "
-                + "for p in /proc/[0-9]*; do for f in $p/fd/*; do "
-                + "l=$(readlink \"$f\" 2>/dev/null); "
-                + "case \"$l\" in socket:*) echo \"$p $l\";; esac; "
-                + "done; done";
-        String out = MainActivity.execSu(su, cmd, 15000);
-        if (out == null || out.indexOf("__FDS__") < 0) {
+        // 第一步：只取监听端口，必须快
+        String tcp = MainActivity.execSu(su,
+                "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null", 10000);
+        if (tcp == null || tcp.length() == 0) {
+            android.util.Log.i("botagent", "PORT root 第一步失败（tcp 为空）");
             return null;
         }
-        String tcp = out.substring(0, out.indexOf("__FDS__"));
-        String fds = out.substring(out.indexOf("__FDS__") + 7);
-        HashMap<String, Integer> owners = new HashMap<String, Integer>();
-        for (String line : fds.split("\n")) {
-            try {
-                line = line.trim();
-                if (line.startsWith("/proc/")) {
-                    int sp = line.indexOf(' ');
-                    if (sp > 0) {
-                        String pid = line.substring("/proc/".length(), sp).trim();
-                        int si = line.indexOf("socket:[");
-                        int close = line.indexOf(']', si);
-                        if (si > 0 && close > si) {
-                            owners.put(line.substring(si + 8, close),
-                                    Integer.parseInt(pid));
-                        }
-                    }
-                    continue;
-                }
-                int pi = line.indexOf("/proc/");
-                int fi = line.indexOf("/fd/");
-                int si = line.indexOf("socket:[");
-                if (pi < 0 || fi < 0 || si < 0) {
-                    continue;
-                }
-                int slash = line.indexOf('/', pi + 6);
-                if (slash < 0) {
-                    continue;
-                }
-                String pid = line.substring(pi + 6, slash);
-                int close = line.indexOf(']', si);
-                String ino = line.substring(si + 8, close);
-                owners.put(ino, Integer.parseInt(pid));
-            } catch (Throwable ignored) {
-            }
-        }
-        JSONArray arr = new JSONArray();
-        HashSet<Integer> seen = new HashSet<Integer>();
+        ArrayList<int[]> found = new ArrayList<int[]>();  // port, inode
         for (String line : tcp.split("\n")) {
             try {
                 String[] p = line.trim().split("\\s+");
@@ -198,11 +174,56 @@ final class PortScanner {
                 }
                 int port = Integer.parseInt(p[1].substring(
                         p[1].lastIndexOf(':') + 1), 16);
-                if (port <= 0 || known.containsKey(port) || !seen.add(port)) {
+                int ino = Integer.parseInt(p[9]);
+                if (port > 0 && !known.containsKey(port)) {
+                    found.add(new int[]{port, ino});
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        android.util.Log.i("botagent", "PORT root 第一步 LISTEN=" + found.size());
+        if (found.isEmpty()) {
+            return new JSONArray();
+        }
+        // 第二步：可选归因；失败/超时不影响端口返回
+        HashMap<String, Integer> owners = new HashMap<String, Integer>();
+        try {
+            String fds = MainActivity.execSu(su,
+                    "ls -l /proc/*/fd 2>/dev/null", 10000);
+            if (fds != null) {
+                for (String line : fds.split("\n")) {
+                    try {
+                        int pi = line.indexOf("/proc/");
+                        int fi = line.indexOf("/fd/");
+                        int si = line.indexOf("socket:[");
+                        if (pi < 0 || fi < 0 || si < 0) {
+                            continue;
+                        }
+                        int slash = line.indexOf('/', pi + 6);
+                        if (slash < 0) {
+                            continue;
+                        }
+                        String pid = line.substring(pi + 6, slash);
+                        int close = line.indexOf(']', si);
+                        String ino = line.substring(si + 8, close);
+                        owners.put(ino, Integer.parseInt(pid));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "PORT root 第二步失败 " + t);
+        }
+        android.util.Log.i("botagent", "PORT root 第二步 owners=" + owners.size());
+        JSONArray arr = new JSONArray();
+        HashSet<Integer> seen = new HashSet<Integer>();
+        for (int[] item : found) {
+            try {
+                int port = item[0];
+                if (!seen.add(port)) {
                     continue;
                 }
-                String ino = p[9];
-                Integer pid = owners.get(ino);
+                Integer pid = owners.get(String.valueOf(item[1]));
                 String fw = pid == null ? "unknown" : frameworkOf(ctx, pid);
                 if (port == 6379) {
                     if (!"yunzai".equals(fw)) {
@@ -247,6 +268,7 @@ final class PortScanner {
         }
         ExecutorService pool = Executors.newFixedThreadPool(16);
         final ArrayList<Integer> hits = new ArrayList<Integer>();
+        android.util.Log.i("botagent", "PORT socket 候选=" + candidates.size());
         for (final Integer p : candidates) {
             pool.execute(new Runnable() {
                 @Override
@@ -278,6 +300,8 @@ final class PortScanner {
         }
         ArrayList<Integer> sorted = new ArrayList<Integer>(hits);
         java.util.Collections.sort(sorted);
+        android.util.Log.i("botagent", "PORT socket 命中=" + sorted.size()
+                + " " + sorted);
         for (Integer p : sorted) {
             try {
                 JSONObject o = new JSONObject();

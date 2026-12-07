@@ -4245,7 +4245,8 @@ var FW_OPEN = {};        // id -> 详情是否展开
 var FW_BUSY = {};        // "id:动作" -> 处理中
 var FW_CFG = {};         // id -> 配置表单状态 {open,loading,err,fields,values,file,exists}
 var FW_MODES = {}, FW_MODES_OK = false;   // id -> takeover|capability
-var FW_PANEL = {}, FW_PANEL_LOADING = false;   // id -> framework_panel
+var FW_PANEL = {}, FW_PANEL_LOADING = false, FW_PANEL_FORCE = false;
+var FW_PANEL_ASKED = 0;
 var FW_TIMER = null;
 var PROV = {busy:false, current:"", phase:"", elapsedMs:0, done:[], depsReady:[], error:""};
 var PROV_READY = false, PROV_TIMER = null, PROV_WAS_BUSY = false;
@@ -4695,7 +4696,10 @@ function pluginUiPaint(){
     var p = ports[j] || {};
     var port = Number(p.port);
     if (!(port > 0)) continue;
-    var pmeta = [p.framework, p.owner, p.hint].filter(function(x){ return !!x; }).join(" · ");
+    var hint = String(p.hint || "");
+    if (/疑似/.test(hint)) hint = "";
+    var title = String(p.title || p.name || "");
+    var pmeta = [p.framework, p.owner, title || hint].filter(function(x){ return !!x; }).join(" · ");
     h += '<div class="puirow"><div class="puiaddr"><b>127.0.0.1:' + port + '</b>' +
       (pmeta ? '<span class="puihint">' + fwEsc(pmeta) + '</span>' : '') +
       '</div><button type="button" class="puibtn" data-puiopen="' + port +
@@ -4919,7 +4923,7 @@ function pmUninstall(pid, name){
       if (!d || d.ok === false) throw new Error((d && (d.message || d.error)) || "卸载失败");
       toast("已卸载");
       try { pluginUiLoad(); } catch (e) {}
-      try { fwPanelsLoad(); } catch (e) {}
+      try { fwPanelsLoad(true); } catch (e) {}
       return pmLoadInstalled("quiet");
     }).catch(function(e){
       toast("卸载失败：" + (e && e.message ? e.message : "服务未就绪"));
@@ -5017,7 +5021,7 @@ function pmHostInstall(mid, name, downloadUrl, repo){
       toast("已安装，重启框架后生效");
       try { pmLoadInstalled("quiet"); } catch (e) {}
       try { pluginUiLoad(); } catch (e) {}
-      try { fwPanelsLoad(); } catch (e) {}
+      try { fwPanelsLoad(true); } catch (e) {}
     } else {
       var log = String(r.log || r.error || "安装失败");
       var lines = log.split("\n").slice(-8).join("\n");
@@ -5252,7 +5256,7 @@ function pmInstall(mid, name, author, ver, ignoreCheck){
       toast("已安装");
       pmLoadInstalled("quiet");
       try { pluginUiLoad(); } catch (e) {}
-      try { fwPanelsLoad(); } catch (e) {}
+      try { fwPanelsLoad(true); } catch (e) {}
     } else if (status === "warning"){
       PM_PENDING[mid] = Object.assign(base, {phase:"warning",
         message: msg || "版本检查未通过，确认后仍要安装"});
@@ -5295,7 +5299,6 @@ function pluginEnter(){
   if (!FW_LIST){ try { fwLoad(); } catch (e) {} }
   pmLoadInstalled();
   try { pluginUiLoad(); } catch (e) {}
-  try { fwPanelsLoad(); } catch (e) {}
 }
 
 /* 市场页：AstrBot 市场 + 本地导入 */
@@ -6928,8 +6931,11 @@ function fwPortOf(id){
   }
   return 0;
 }
-function fwPanelsLoad(){
-  if (!FW_LIST || FW_PANEL_LOADING) return;
+function fwPanelsLoad(force){
+  if (!FW_LIST || FW_PANEL_LOADING){
+    if (force && FW_PANEL_LOADING) FW_PANEL_FORCE = true;
+    return;
+  }
   var ids = [];
   for (var i = 0; i < FW_LIST.length; i++){
     var it = FW_LIST[i] || {};
@@ -6939,14 +6945,24 @@ function fwPanelsLoad(){
   }
   if (!ids.length) return;
   FW_PANEL_LOADING = true;
-  Promise.all(ids.map(function(id){
-    return api("/api/framework_panel?framework=" + encodeURIComponent(id))
-      .then(function(d){
-        if (d && d.ok !== false) FW_PANEL[id] = d;
-      }).catch(function(){});
-  })).then(function(){
+  FW_PANEL_FORCE = false;
+  var fetchOne = function(id, retries){
+    var url = "/api/framework_panel?framework=" + encodeURIComponent(id) +
+      (force ? "&refresh=1" : "");
+    return api(url).then(function(d){
+      if (d && d.ok !== false) FW_PANEL[id] = d;
+    }).catch(function(){
+      if (retries > 0){
+        return new Promise(function(resolve){
+          setTimeout(function(){ resolve(fetchOne(id, retries - 1)); }, 800);
+        });
+      }
+    });
+  };
+  Promise.all(ids.map(function(id){ return fetchOne(id, 2); })).then(function(){
     FW_PANEL_LOADING = false;
     try { fwPaint(); } catch (e) {}
+    if (FW_PANEL_FORCE){ FW_PANEL_FORCE = false; fwPanelsLoad(true); }
   });
 }
 function fwOpenPlain(port, path){
@@ -7085,6 +7101,17 @@ function fwPaint(){
     box.innerHTML = '<div class="fwempty">还没装框架。把 &lt;id&gt;.fwpkg 放进 App 的 assets/frameworks/ 后重新安装，或等待后续的"从链接安装"。</div>';
     return;
   }
+  var needPanel = false;
+  for (var pi = 0; pi < FW_LIST.length; pi++){
+    var pit = FW_LIST[pi] || {};
+    var pid = String(pit.id || "");
+    if (pid && pit.installed !== false && !FW_PANEL[pid]){ needPanel = true; break; }
+  }
+  if (needPanel && view === "status" && CTRL_GROUP === "ext" &&
+      !FW_PANEL_LOADING && Date.now() - FW_PANEL_ASKED > 3000){
+    FW_PANEL_ASKED = Date.now();
+    setTimeout(function(){ try { fwPanelsLoad(true); } catch (e) {} }, 0);
+  }
   var h = "", i, it, id, st, stt, b, port, meta, ver, dl, le;
   for (i = 0; i < FW_LIST.length; i++){
     it = FW_LIST[i] || {};
@@ -7102,7 +7129,9 @@ function fwPaint(){
     b = FW_BADGE[stt] || FW_BADGE.stopped;
     if (installErr) b = ["安装出错", "error", "bad"];
     var pinfo = FW_PANEL[id];
-    var panelNo = pinfo ? (pinfo.panel === false) : (id === "nonebot2" || id === "yunzai");
+    var panelNo = pinfo ? (pinfo.panel === false)
+      : (it.panel === false ? true
+        : (/nonebot2|yunzai/i.test(String(id) + " " + String(it.name || ""))));
     port = Number(st.port || it.port || 0);
     if (pinfo && Number(pinfo.port) > 0) port = Number(pinfo.port);
     meta = port > 0 ? ":" + port : "";
@@ -7563,7 +7592,6 @@ function fwEnter(id){
   if (document.hidden) return;
   fwPoll();
   fwLoad();
-  fwPanelsLoad();
   if (FW_IMP.files === null) fwScanImport();
 }
 
@@ -7711,6 +7739,7 @@ function ctrlEnter(key){
     pluginEnter();
     capEnter();
     provStart();
+    try { fwPanelsLoad(true); } catch (e) {}
   } else if (key === "media"){
     fileEnter();
     apiCached("/api/gallery", "gallery", renderStatusGallery).catch(function(){});

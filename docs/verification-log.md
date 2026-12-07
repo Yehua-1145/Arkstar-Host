@@ -1,6 +1,6 @@
 # 真机验证记录（Verification Log）
 
-> 每条 = 时间 + 版本 + 操作 + 预期 + 实际结果 + 证据（截图/日志摘录）。
+> 规则：每条 = 时间 + 版本 + 操作 + 预期 + 实际结果 + 证据（截图/日志摘录）。
 > 设备：小米 6（Android，原 versionCode 336 系列），adb 序列号见本地记录（不入库）。
 
 ## 2026-12-06
@@ -327,4 +327,18 @@ UI（聚合 → AstrBot 市场）：
    nonebot2 6187 / yunzai 6231），Koishi 不再指向 AstrBot 页面
 6) 遗留：插件独立端口(4100)发现偶发为空（root 归因/socket 扫描需加固）；
    面板「无面板」置灰在部分刷新时机下需重进页面生效
+```
+
+### V-2026-12-07-006 端口发现加固与面板刷新（2.2.237~240，真机）
+```
+1) PortScanner 真机：root 第一步 LISTEN=1，成功发现 4100（插件控制台）
+   ports_scan.json: method=root, ports=[4100]
+   plugin_ui 补 title 后：{"port":4100,"hint":"主动消息管理端"}
+2) 端口唯一性：四框架 astrbot 6185 / koishi 6186 / nonebot2 6187 / yunzai 6230(tcp6) 无冲突
+3) framework_panel 真机：astrbot true(jwt) / koishi true / nonebot2 false / yunzai false
+4) 插件页 iframe 高度注入已加入（onPageFinished + 1.5s 复修）
+5) 遗留：
+   · 「无面板」按钮置灰在部分旧页面/缓存下仍显示「打开面板」（Java DOM 兜底
+     MutationObserver 已加但部分场景未生效，待下一轮定位）
+   · 插件页高度修正未截图确认
 ```

@@ -2915,7 +2915,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 _pq = _up.parse_qs(_up.urlparse(self.path).query,
                                    keep_blank_values=True)
                 import plugin_ui as _pui
-                self._json(_pui.panel(str((_pq.get("framework") or [""])[0] or "")))
+                _refresh = str((_pq.get("refresh") or [""])[0] or "").lower()
+                self._json(_pui.panel(
+                    str((_pq.get("framework") or [""])[0] or ""),
+                    refresh=_refresh in ("1", "true", "yes")))
             except Exception as e:
                 self._json({"ok": False, "error": str(e)[:200]})
             return
