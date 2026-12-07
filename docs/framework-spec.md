@@ -1,6 +1,6 @@
 # 框架接入规范（Framework Manifest v1）
 
-> 目标：让 Arkstar 成为"宿主"，AstrBot 等框架以**包**的形式装进来，不改框架代码。
+> 让 Arkstar 成为"宿主"，AstrBot 等框架以**包**的形式装进来，不改框架代码。
 > 一个框架 = 一个 tar.gz + 一个 `manifest.json`。
 
 ## 目录约定
