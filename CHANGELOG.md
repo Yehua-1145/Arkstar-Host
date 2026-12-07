@@ -5,6 +5,17 @@
   加载后注入滚动修复（#app/.v-main 等 overflow:auto），真机验证 Dashboard 可正常上下滑动
 
 # 变更记录（CHANGELOG）
+## 2.2.269 ~ 2.2.271（2026-12-07）
+
+- 修复「抓图机制冲突」：旧版以 root 启动的 qq_bot 残留进程（ppid=1）不会随 App 升级退出，
+  两份 qq_bot 同时跑每小时抓图轮换/抢协议端连接（日志里几分钟就抓一次图）
+  - ProcessJanitor 新增 root 孤儿清理：有 root 时用 su 清掉 uid=0、启动时间早于当前 App 的
+    qq_bot.py / prefetch.py 残留（按启动时间比较，避免误杀当前进程）
+  - 用「伪造 root 残留进程」真机验证：冷启动后被清理（JANITOR root orphan killed），
+    补齐后仅保留 1 个 qq_bot 实例
+- 说明：表情包插件 auto_collect/semantic 默认关闭，与宿主抓图无直接冲突；
+  之前现象是宿主自身双实例导致
+
 ## 2.2.263 ~ 2.2.268（2026-12-07）
 
 - 修复插件页「无法加载数据/资源」：

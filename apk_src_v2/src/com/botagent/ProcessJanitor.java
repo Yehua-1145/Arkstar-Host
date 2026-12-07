@@ -265,7 +265,51 @@ final class ProcessJanitor {
             android.util.Log.i("botagent", "JANITOR 清理失败 " + t);
         }
         android.util.Log.i("botagent", "JANITOR 清理孤儿完成 killed=" + killed);
-        return killed;
+        int rootKilled = killRootOrphanBot();
+        if (rootKilled > 0) {
+            android.util.Log.i("botagent", "JANITOR root orphan killed=" + rootKilled);
+        }
+        return killed + rootKilled;
+    }
+
+    /** root 启动的旧版 qq_bot/prefetch 孤儿（uid=0、ppid=1）不会随 App 升级退出，
+     *  两份进程会同时跑图库轮换/抢协议端连接；有 root 时用 su 清掉。 */
+    static int killRootOrphanBot() {
+        try {
+            String su = MainActivity.findSu();
+            if (su == null || su.length() == 0) {
+                return 0;
+            }
+            long self = selfStartTime();
+            String cmd = "APP_ST=" + (self > 0 ? self : 0) + "; n=0; "
+                    + "for f in $(grep -l -a qq_bot.py /proc/[0-9]*/cmdline 2>/dev/null; "
+                    + "grep -l -a prefetch.py /proc/[0-9]*/cmdline 2>/dev/null); do "
+                    + "pid=${f#/proc/}; pid=${pid%/cmdline}; "
+                    + "[ \"$pid\" = \"$$\" ] && continue; "
+                    + "uid=$(awk '/^Uid:/{print $2}' /proc/$pid/status 2>/dev/null); "
+                    + "[ \"$uid\" = \"0\" ] || continue; "
+                    + "st=$(awk '{print $22}' /proc/$pid/stat 2>/dev/null); "
+                    + "if [ -n \"$st\" ] && [ \"$APP_ST\" -gt 0 ] "
+                    + "&& [ \"$st\" -lt \"$APP_ST\" ]; then "
+                    + "kill -9 $pid 2>/dev/null && n=$((n+1)); fi; done; echo N=$n";
+            String out = MainActivity.execSu(su, cmd, 12000);
+            if (out == null) {
+                return 0;
+            }
+            int i = out.lastIndexOf("N=");
+            if (i < 0) {
+                return 0;
+            }
+            String tail = out.substring(i + 2).trim();
+            int end = 0;
+            while (end < tail.length() && Character.isDigit(tail.charAt(end))) {
+                end++;
+            }
+            return end > 0 ? Integer.parseInt(tail.substring(0, end)) : 0;
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "JANITOR root 清理失败 " + t);
+            return 0;
+        }
     }
 
     /** qq_bot.pid 指向的进程若不属于当前 App 且不是孤儿，也算旧进程。 */
