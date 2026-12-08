@@ -1,10 +1,10 @@
 {
-  "version": "2.2.167",
-  "code": 334,
+  "version": "2.2.275",
+  "code": 442,
   "name": "Arkstar Host",
-  "notes": "v1.1 Beta：插件市场 / 四框架统一聊天 / 能力共享 / 接管模式 / 事件技能 / 共享文件夹 / 4GB 适配 / 正式签名",
+  "notes": "v1.1.2：修复若干问题；主人身份共享（多框架统一主人）；插件市场支持可共享标签；面板/插件页/滚动修复；设备修复（AstrBot 平台端口冲突、协议端重启彻底化、6 个自愈脚本内置自动补装、.state 相位回写、runner 路径校验、更新检查分支）。",
   "apk": "https://github.com/Yehua-1145/Arkstar-Host/releases",
   "hot": "",
   "page": "https://github.com/Yehua-1145/Arkstar-Host/releases",
-  "versionCode": 335
+  "versionCode": 442
 }

@@ -586,11 +586,11 @@ def _update_check(force=False):
 
     # ① 多源依次尝试（国内实测 ghproxy 可用，jsdelivr 常被墙）
     import json as _json
-    _raw = ("https://raw.githubusercontent.com/%s/v2-embedded-runtime/version.json"
+    _raw = ("https://raw.githubusercontent.com/%s/main/version.json"
             % REPO)
     _sources = [
         ("ghproxy", "https://ghproxy.net/" + _raw),
-        ("jsdelivr", "https://cdn.jsdelivr.net/gh/%s@v2-embedded-runtime/version.json" % REPO),
+        ("jsdelivr", "https://cdn.jsdelivr.net/gh/%s@main/version.json" % REPO),
     ]
     for _name, _cdn in _sources:
         try:
@@ -3377,7 +3377,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body = _j.loads(self.rfile.read(n).decode("utf-8") or "{}")
             except Exception:
                 body = {}
-            branch = str(body.get("branch") or "v2-embedded-runtime").strip()
+            branch = str(body.get("branch") or "main").strip()
             url = ("https://codeload.github.com/Yehua-1145/Arkstar-Host/"
                    "zip/refs/heads/%s" % branch)
             self._json(_hot_apply(url))

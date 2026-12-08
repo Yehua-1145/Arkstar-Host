@@ -470,3 +470,42 @@ logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
 结论：市场可共享标签（API + 已装列表字段 + 降级）真机通过；主人身份共享代码已进包并部署到设备，
 因未主动发 QQ 消息，消息路径的 sender.role=owner 端到端待有消息流时复测。
 ```
+
+### V-2026-12-08-016 v1.1.2 发布构建与发布资料同步（2.2.274 / versionCode 441）
+```
+构建：bump 2.2.274（versionCode 441）→ full 版 + single 版（both）+ 框架包（frameworks.zip），debug 签名
+产物（D:\buildtest\release\upload112\）：
+1) full.apk        571,527,233 B  sha256 fd515061d1b4…
+2) single.apk      376,675,581 B  sha256 e1a32d7f4c7f…
+3) frameworks.zip  194,847,315 B  sha256 ee357693dabd…
+签名：debug 证书 CN=Botagent（SHA-256 A8:86:67:4E:E7:1B:26:50:62:A5:31:75:F3:D3:3C:3F:A3:43:5C:65:B6:E1:22:57:77:6C:C4:57:51:D1:62:16），
+      与 v1.1.1 发布包同证书 → 可覆盖安装升级（441 > 上一版 440），不卸载、不清用户数据
+校验：AndroidManifest versionName=2.2.274 / versionCode=441；version.json version=2.2.274 / code=441 / versionCode=441；
+      SHA256SUMS-v1.1.2.txt 与三件产物一致；CHANGELOG / README / release-checklist / RELEASE-v1.1.2.md 版本口径统一
+补记：更新检测分支原指向不存在的 v2 内置运行时分支，已改为远端实际存在的 main
+      （aibot/webui.py:589 raw、:593 jsdelivr、:3380 hot_github 默认分支）；该改动在 APK 内，需 2.2.275 重新构建
+审计：v1.1.2 发布资料一致性审计 P0 = 0（无阻断项；补齐发布说明入仓 docs/releases/、验证记录、README/检查清单升版）
+```
+
+### V-2026-12-08-017 v1.1.2 发布构建与 2.2.275 设备修复验证（2.2.275 / versionCode 442）
+```
+构建：build-two-editions.ps1 -Edition both -PackFrameworkZip -Version 2.2.275
+      → full 版 + single 版 + 框架包（frameworks.zip）；两 APK 以 debug 签名（构建时临时移走正式签名配置，
+      确保回退 debug.keystore，与已装 2.2.275 同证书）
+产物（D:\buildtest\release\upload275\）：
+1) full.apk        571,552,161 B  sha256 f51511bf0f80c0ec9125528c81910e8c4b554648…
+2) single.apk      376,700,509 B  sha256 aeaadc6fd805a7050aace744ed0c18cd3c0bb7519…
+3) frameworks.zip  194,847,315 B  sha256 a5413af2b9fd00095a7b25123274c710a83e64fd4…
+校验：aapt2 dump badging → versionName=2.2.275 / versionCode=442（两 APK）；
+      apksigner verify --print-certs → CN=Botagent，SHA-256 A8:86:67:4E:E7:1B:26:50:62:A5:31:75:F3:D3:3C:3F:A3:43:5C:65:B6:E1:22:57:77:6C:C4:57:51:D1:62:16
+      → 与 2.2.274 / v1.1.1 发布包同证书，可覆盖升级（versionCode 442 > 441，不卸载、不清用户数据）；
+      frameworks.zip 14 条目、无反斜杠条目名；SHA256SUMS-v1.1.2.txt 与三件产物一致
+真机验证（设备监控中采集；本代理未执行 adb install/重启等写操作）：
+      四框架 running；QQ online；qq 单组（单进程/单组会话）；6199 单监听；自愈脚本 6/6 内置自动补装；
+      .state 相位回写实测（phase 与真实运行状态一致）
+本轮修复：AstrBot 平台端口冲突；协议端重启彻底化（单组 QQ、清孤儿 dbus）；6 个自愈脚本内置自动补装；
+          .state 相位回写；runner 路径校验；更新检查分支修复（v2-embedded-runtime → main）
+发布资料：docs/releases/RELEASE-v1.1.2.md（2.2.275）、README / release-checklist 版本口径同步；
+          version.json（2.2.275 / code=442 / versionCode=442）与 apk_src_v2/AndroidManifest.xml（442 / 2.2.275）一致
+结论：构建 / 签名 / 版本 / 产物校验全部通过，设备侧本轮修复项验证通过；P0 = 0，无阻塞项
+```

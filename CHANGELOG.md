@@ -1,3 +1,32 @@
+# 变更记录（CHANGELOG）
+
+## 2.2.275（2026-12-08）
+
+- 本轮设备修复：
+  - AstrBot 平台端口冲突：修正平台端口探测与占用处理，避免端口冲突导致平台无法启动
+  - 协议端重启彻底化：重启流程确保只保留单组 QQ 进程，并清理孤儿 dbus 会话，不再残留双实例
+  - 6 个自愈脚本内置：自愈脚本随 APK 内置，设备上缺失/被删时启动自动补装（真机 6/6）
+  - `.state` 相位回写：框架真实状态（running / stopped / failed）回写 `.state.json` 的 `phase`，
+    界面不再残留旧相位
+  - runner 路径校验：拉起框架前校验 runner 路径存在与可执行，路径失效时明确报错而非静默失败
+  - 更新检查分支修复：更新检测 / 热更新默认分支从不存在的 `v2-embedded-runtime` 改为实际存在的 `main`
+- 版本元数据：version.json（version=2.2.275 / code=442 / versionCode=442）；
+  apk_src_v2/AndroidManifest.xml（versionName=2.2.275 / versionCode=442）
+- v1.1.2 发布构建：full.apk / single.apk / frameworks.zip 三件套，debug 签名（CN=Botagent），
+  与 v1.1.1 发布包同证书，可覆盖升级（versionCode 442 > 441，不卸载、不清用户数据）
+- 发布资料：RELEASE-v1.1.2.md 升 2.2.275、verification-log 记 V-2026-12-08-017、
+  README / release-checklist 版本口径同步到 2.2.275（442）
+- 真机验证（2.2.275）：四框架 running、QQ online、qq 单组、6199 单监听、自愈脚本 6/6、.state 相位回写实测
+
+## 2.2.274（2026-12-08）
+
+- 版本元数据修正：version.json 的 `code` / `versionCode` 统一为 441（发布件 versionName=2.2.274 / versionCode=441），
+  仓库副本同步（apk_src_v2/AndroidManifest.xml versionName=2.2.274 / versionCode=441），保证可复现 v1.1.2 发布构建
+- v1.1.2 发布构建：full.apk / single.apk / frameworks.zip 三件套，debug 签名（CN=Botagent），
+  与 v1.1.1 发布包同证书，可覆盖升级（versionCode 441，不卸载、不清用户数据）
+- 发布资料补齐：RELEASE-v1.1.2.md 入仓 docs/releases/、verification-log 记 V-2026-12-08-016、
+  README / release-checklist 升版 v1.1.2（2.2.274）
+
 ## 2.2.272 ~ 2.2.273（2026-12-07 ~ 12-08）
 
 - 能力共享协议 v1「主人身份共享」（qq_bot.py）：
@@ -17,13 +46,6 @@
 - 真机 2.2.273：versionName=2.2.273 / versionCode=440；`/api/plugin_share` 实扫 4 个已装插件
   （livingmemory 1 命令、proactive_chat 9 命令、meme_manager 1 命令、arkstar_bridge 无命令）
 
-## 2.2.261 ~ 2.2.262（2026-12-07）
-
-- 修复「点插件打开面板跳对话页」：打开前校验框架运行状态；面板加载失败时提示并回到「控制→扩展」而不是跳回对话页
-- 修复「框架面板页面划不动」：AstrBot Dashboard 为固定视口布局（body 高度=视口高、无滚动容器），
-  加载后注入滚动修复（#app/.v-main 等 overflow:auto），真机验证 Dashboard 可正常上下滑动
-
-# 变更记录（CHANGELOG）
 ## 2.2.269 ~ 2.2.271（2026-12-07）
 
 - 修复「抓图机制冲突」：旧版以 root 启动的 qq_bot 残留进程（ppid=1）不会随 App 升级退出，
@@ -45,6 +67,11 @@
 - 修复 dashboard 自动登录回归：移除会干扰登录态的全局鉴权注入，token 注入后直接导航到目标页
 - 说明：表情包「资源广场」远程资源目录首次加载较慢（10~30s，插件自身远程源），非宿主问题
 
+## 2.2.261 ~ 2.2.262（2026-12-07）
+
+- 修复「点插件打开面板跳对话页」：打开前校验框架运行状态；面板加载失败时提示并回到「控制→扩展」而不是跳回对话页
+- 修复「框架面板页面划不动」：AstrBot Dashboard 为固定视口布局（body 高度=视口高、无滚动容器），
+  加载后注入滚动修复（#app/.v-main 等 overflow:auto），真机验证 Dashboard 可正常上下滑动
 
 ## 2.2.260（2026-12-07）
 
