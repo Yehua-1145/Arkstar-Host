@@ -310,6 +310,7 @@ App 会自动识别 SoC / 核心数 / 内存 / ABI，在 `设置 → 关于 → 
 - [插件通用化调研](docs/research-plugin-standard.md)
 - [验证记录](docs/verification-log.md)
 - [DSH 许愿插件设计](docs/dsh-wish-plugin.md)
+- [产品路线图](docs/roadmap.md)
 
 ## 许可
 
