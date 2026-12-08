@@ -332,7 +332,7 @@ public class MainActivity extends Activity {
                 new Thread(new NapCatInstaller(this)).start();
             }
             if (intent.getBooleanExtra("run", false)) {
-                new Thread(new ExtRunner2(this, "napcat-run", 86400)).start();
+                new Thread(new ExtRunner2(this, "napcat-run", 0)).start();
             }
             if (intent.getBooleanExtra("verify", false)) {
                 new VerifyTrigger(this).run();
@@ -3150,6 +3150,60 @@ class ProtocolRestarter implements Runnable {
         }
     }
 
+    /**
+     * P0 审计修复：只杀「本 App uid」且 cmdline 命中 needle 的进程。
+     * 旧版 restart 只杀 QQ/NapCat，dbus-run-session / dbus-daemon / Electron 子进程
+     * 会变成 ppid=1 的孤儿一直占着 6099，导致重启后协议端起不来。
+     * 这里按 uid 过滤，避免误杀其它应用（包括其它 uid）的 dbus 会话。
+     */
+    private void killOwnByCmdline(String needle) {
+        try {
+            java.io.File proc = new java.io.File("/proc");
+            String[] pids = proc.list();
+            if (pids == null) {
+                return;
+            }
+            int me = android.os.Process.myPid();
+            int myUid = android.os.Process.myUid();
+            int killed = 0;
+            for (String pid : pids) {
+                int p;
+                try {
+                    p = Integer.parseInt(pid);
+                } catch (Exception e) {
+                    continue;
+                }
+                if (p == me) {
+                    continue;
+                }
+                if (ProcessJanitor.uid(p) != myUid) {
+                    continue;
+                }
+                String cmd;
+                try {
+                    byte[] b = java.nio.file.Files.readAllBytes(
+                            new java.io.File(proc, pid + "/cmdline").toPath());
+                    cmd = new String(b).replace('\u0000', ' ');
+                } catch (Exception e) {
+                    continue;
+                }
+                if (cmd.indexOf(needle) < 0) {
+                    continue;
+                }
+                try {
+                    Runtime.getRuntime().exec(new String[]{"/system/bin/kill", "-9", pid});
+                    killed++;
+                } catch (Exception ignored) {
+                }
+            }
+            if (killed > 0) {
+                android.util.Log.i("botagent",
+                        "PROTO killOwnByCmdline(" + needle + ") killed=" + killed);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** 容器里某类进程还在不在（读 /proc/<pid>/cmdline，不依赖容器里的 ps）。 */
     private boolean hasProc(String needle) {
         try {
@@ -3246,6 +3300,14 @@ class ProtocolRestarter implements Runnable {
             killByCmdline("Xvfb");
             killByCmdline("napcat");
             killByCmdline("run-napcat-run.sh");
+            // P0 审计修复：QQ 子进程（qq/exe）与 dbus 会话不会随 proot 一起退，
+            // 必须按本 App uid 精确清掉，否则 6099 会被孤儿 dbus 占住。
+            act.uiLog("重启协议端：清理 dbus / Electron 残留");
+            killOwnByCmdline("qq --no-sandbox");
+            killOwnByCmdline("qq --type=");
+            killOwnByCmdline("exe --type=");
+            killOwnByCmdline("dbus-run-session");
+            killOwnByCmdline("dbus-daemon");
 
             // 等旧 Xvfb / QQ 真的退掉，避免刚杀完就被当成"已就绪"
             for (int i = 0; i < 20; i++) {
@@ -3281,7 +3343,7 @@ class ProtocolRestarter implements Runnable {
 
             // 告诉 napcat-run.sh：这次已经由 App 拉起 Xvfb，别再 pkill 掉它
             writeMarker(new File(root, "tmp/.arkstar_keep_xvfb"));
-            new Thread(new ExtRunner2(act, "napcat-run", 86400),
+            new Thread(new ExtRunner2(act, "napcat-run", 0),
                     "proto-napcat-run").start();
 
             boolean up = false;
@@ -3862,7 +3924,7 @@ class AutoProtocolStarter implements Runnable {
             }
             android.util.Log.i("botagent", "AUTO 自动启动协议端");
             act.uiLog("自动启动协议端…");
-            new ExtRunner2(act, "napcat-run", 86400).run();
+            new ExtRunner2(act, "napcat-run", 0).run();
         } catch (Throwable t) {
             android.util.Log.i("botagent", "AUTO 启动失败 " + t);
         }
@@ -5544,7 +5606,7 @@ class RootNapcatTask implements Runnable {
             String su = act.findSu();
             if (su == null) {
                 act.uiLog("没有 su，回退到普通方式");
-                new Thread(new ExtRunner2(act, "napcat-run", 86400)).start();
+                new Thread(new ExtRunner2(act, "napcat-run", 0)).start();
                 return;
             }
             Extension e = act.qqExt();
@@ -5988,7 +6050,7 @@ class RunnerKit {
             return why;
         }
         try {
-            new Thread(new ExtRunner2(ui, "napcat-run", 86400)).start();
+            new Thread(new ExtRunner2(ui, "napcat-run", 0)).start();
             return why;
         } catch (Throwable t) {
             android.util.Log.i(TAG, "回退 App 内启动失败 " + t);

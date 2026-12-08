@@ -509,3 +509,30 @@ logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
           version.json（2.2.275 / code=442 / versionCode=442）与 apk_src_v2/AndroidManifest.xml（442 / 2.2.275）一致
 结论：构建 / 签名 / 版本 / 产物校验全部通过，设备侧本轮修复项验证通过；P0 = 0，无阻塞项
 ```
+
+### V-2026-12-08-018 v1.1.2 最终发布构建与 2.2.276 协议端自愈死循环修复验证（2.2.276 / versionCode 443）
+```
+构建：build-two-editions.ps1 -Edition both -PackFrameworkZip -Version 2.2.276
+      → full 版 + single 版 + 框架包（frameworks.zip）；两 APK 以 debug 签名（构建时临时移走正式签名配置，
+      确保回退 debug.keystore，与已装 2.2.276 同证书）
+产物（D:\buildtest\release\upload276\）：
+1) full.apk        571,552,161 B  sha256 53fd42868fcec24d15ae3a00ff8439923258d23901b93718a32b83cbef0f472a
+2) single.apk      376,700,509 B  sha256 c369d8fb60a77d31958fe75a5d09eab2a4dfcc60e226e4d340284c7ef8627260
+3) frameworks.zip  194,847,316 B  sha256 75e8828e6f8ed94fc9e24a9b068c7e085e5b2afb6d552eaf5c1aa3f5969b001a
+校验：aapt2 dump badging → versionName=2.2.276 / versionCode=443（两 APK，package=com.botagent）；
+      apksigner verify → OK，--print-certs → CN=Botagent, O=Local, C=CN，
+      SHA-256 A8:86:67:4E:E7:1B:26:50:62:A5:31:75:F3:D3:3C:3F:A3:43:5C:65:B6:E1:22:57:77:6C:C4:57:51:D1:62:16
+      → 与 2.2.275 / v1.1.1 发布包同证书，可覆盖升级（versionCode 443 > 442，不卸载、不清用户数据）；
+      full.apk 含 4 框架包（astrbot/koishi/nonebot2/yunzai，另有 demo），single.apk 不含；
+      frameworks.zip 14 条目、0 条反斜杠条目名；SHA256SUMS-v1.1.2.txt 与三件产物一致
+真机长稳观察（设备监控中采集；本代理未执行 adb install / 重启等写操作）：
+      1000s+ 连续观察：19 次采样 3001 均在线（19/19）、0 次掉线、协议端进程未变（900s 超时点无 kill）、
+      四框架 running、QQ online 且无需再次扫码；与修复前「每 15 分钟掉线」对比，掉线现象消失
+本轮修复（2.2.276）：Container.run timeoutSec<=0 不装 RunWatchdog；ProtocolHeal / MainActivity 全部
+      napcat-run 启动入口传 0；ProtoWatchdog 改用 ProtocolHeal.runtimeReady 判据并删除重复 restartProto
+      （自愈单一路径）；扫码等待静默 30 分钟 + need_qr.flag；killProtocolResidue 改 TERM → 3s → KILL
+发布资料：docs/releases/RELEASE-v1.1.2.md（2.2.276）、README / release-checklist 版本口径同步；
+          version.json（2.2.276 / code=443 / versionCode=443）与 apk_src_v2/AndroidManifest.xml（443 / 2.2.276）一致；
+          仓库 apk_src_v2 Java 同步到 2.2.276（Container/ProtocolHeal/BotService/ProcessJanitor/MainActivity/Frameworks/RuntimeManager）
+结论：构建 / 签名 / 版本 / 产物校验全部通过；协议端 900s 自愈死循环修复经 1000s+ 长稳确认；P0 = 0，无阻塞项
+```

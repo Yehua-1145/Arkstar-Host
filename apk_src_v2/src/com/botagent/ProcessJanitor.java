@@ -50,18 +50,25 @@ final class ProcessJanitor {
         }
         // 6099 还没监听时，用 webui 的 nap_state 判断：扫码/登出/在线都算协议端在运行
         if (napcatProcessAlive()) {
-            try {
-                org.json.JSONObject q = new org.json.JSONObject(
-                        new NativeApi(ctx).get("/api/qq"));
-                String st = q.optString("nap_state", "");
-                if ("waiting_qrcode".equals(st) || "generating_qrcode".equals(st)
-                        || "logged_out".equals(st) || "online".equals(st)) {
-                    return true;
-                }
-            } catch (Throwable ignored) {
+            String st = napState(ctx);
+            if ("waiting_qrcode".equals(st) || "generating_qrcode".equals(st)
+                    || "logged_out".equals(st) || "online".equals(st)) {
+                return true;
             }
         }
         return false;
+    }
+
+    /** webui /api/qq 的 nap_state（online / waiting_qrcode / generating_qrcode / logged_out），
+     *  取不到返回空串。只在 6099 不可连时用来判断协议端是否在扫码等待。 */
+    static String napState(Context ctx) {
+        try {
+            org.json.JSONObject q = new org.json.JSONObject(
+                    new NativeApi(ctx).get("/api/qq"));
+            return q.optString("nap_state", "");
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     private static boolean napcatProcessAlive() {
@@ -247,13 +254,25 @@ final class ProcessJanitor {
                 boolean web = c.contains("webui.py");
                 boolean inst = c.contains("proot") && (c.contains("install-")
                         || c.contains("run-napcat-run") || c.contains("fw_"));
-                if (!bot && !web && !inst) {
+                // P0 审计修复：旧重启只杀 QQ，dbus-run-session/dbus-daemon/Electron 子进程
+                // 会残留成 ppid=1 的孤儿占着 6099。这里连同协议端残留一起清。
+                boolean protoResidue = c.contains("dbus-run-session")
+                        || c.contains("dbus-daemon")
+                        || c.contains("run-napcat-run.sh")
+                        || c.contains("qq --no-sandbox")
+                        || c.contains("qq --type=")
+                        || c.contains("exe --type=")
+                        || c.contains("Xvfb");
+                if (!bot && !web && !inst && !protoResidue) {
                     continue;
                 }
                 killTree(pid);
                 killed++;
                 android.util.Log.i("botagent", "JANITOR kill stale pid=" + pid
                         + " ppid=1 cmd=" + c);
+                if (protoResidue) {
+                    android.util.Log.i("botagent", "JANITOR 清理协议端残留 pid=" + pid);
+                }
                 if (bot) {
                     new File(ctx.getFilesDir(), "aibot/qq_bot.pid").delete();
                 }
@@ -310,6 +329,88 @@ final class ProcessJanitor {
             android.util.Log.i("botagent", "JANITOR root 清理失败 " + t);
             return 0;
         }
+    }
+
+    /** P0 审计修复：按本 App uid 精确清掉协议端残留（dbus-run-session/dbus-daemon/
+     *  qq/exe/run-napcat-run/Xvfb）。自愈拉起新实例前先调用，避免旧 proot 与 dbus
+     *  孤儿占着 6099，出现「重启后两个协议端实例」。返回清理个数。
+     *
+     *  P0 修复（2.2.276）：改成 TERM → 等 3s → 仍活着的再 KILL，对齐 aibot/proto_restart.py
+     *  的 kill_protocol()。旧的直接 SIGKILL 会跳过 QQ 退出时的登录态落盘，下次要重新扫码。 */
+    static int killProtocolResidue() {
+        java.util.ArrayList<Integer> victims = new java.util.ArrayList<Integer>();
+        java.util.ArrayList<String> cmds = new java.util.ArrayList<String>();
+        try {
+            int myUid = android.os.Process.myUid();
+            int myPid = android.os.Process.myPid();
+            File[] ps = new File("/proc").listFiles();
+            if (ps == null) {
+                return 0;
+            }
+            for (File d : ps) {
+                if (!d.getName().matches("\\d+")) {
+                    continue;
+                }
+                int pid = Integer.parseInt(d.getName());
+                if (pid == myPid || uid(pid) != myUid) {
+                    continue;
+                }
+                String c = cmdline(pid);
+                if (c.contains("qq_bot.py") || c.contains("webui.py")
+                        || c.contains("agent.py")) {
+                    continue;
+                }
+                boolean proto = c.contains("dbus-run-session")
+                        || c.contains("dbus-daemon")
+                        || c.contains("run-napcat-run.sh")
+                        || c.contains("/opt/QQ")
+                        || c.contains("qq --no-sandbox")
+                        || c.contains("qq --type=")
+                        || c.contains("exe --type=")
+                        || c.contains("Xvfb");
+                if (!proto) {
+                    continue;
+                }
+                victims.add(pid);
+                cmds.add(c);
+            }
+        } catch (Throwable ignored) {
+            return 0;
+        }
+        if (victims.isEmpty()) {
+            return 0;
+        }
+        // 1) 先 TERM，给 QQ/NapCat 时间把登录态写盘
+        for (int i = 0; i < victims.size(); i++) {
+            try {
+                Runtime.getRuntime().exec(new String[]{
+                        "kill", "-15", String.valueOf(victims.get(i))});
+                android.util.Log.i("botagent", "PROTO TERM 残留 pid=" + victims.get(i)
+                        + " cmd=" + cmds.get(i));
+            } catch (Throwable ignored) {
+            }
+        }
+        // 2) 等 3 秒（对齐 proto_restart.py）
+        try {
+            Thread.sleep(3000L);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
+        // 3) 还活着的再 KILL
+        int killed = 0;
+        for (int i = 0; i < victims.size(); i++) {
+            int pid = victims.get(i);
+            if (!isAlivePid(pid)) {
+                continue;
+            }
+            kill(pid);
+            killed++;
+            android.util.Log.i("botagent", "PROTO KILL 残留 pid=" + pid
+                    + " cmd=" + cmds.get(i));
+        }
+        android.util.Log.i("botagent", "PROTO 残留清理完成 matched=" + victims.size()
+                + " term=" + victims.size() + " kill=" + killed);
+        return victims.size();
     }
 
     /** qq_bot.pid 指向的进程若不属于当前 App 且不是孤儿，也算旧进程。 */

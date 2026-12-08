@@ -68,60 +68,29 @@ class BatterySampler implements Runnable {
 }
 
 
-/** 协议端看门狗：3001 长时间不通就自己把协议端拉起来（不依赖界面）。 */
+/** 协议端看门狗：只做「运行态」判定，自愈统一交给 ProtocolHeal（唯一路径）。
+ *
+ *  2.2.276 修复：
+ *   · 判据从「3001 是否监听」改成 ProtocolHeal.runtimeReady(ctx)——6099+进程在，
+ *     或扫码/生成二维码/登出等待态都算协议端在运行，3001 通不通不再算掉线；
+ *   · 删除与 ProtocolHeal 重复的 restartProto()（它用 Container.run(...,900) 起协议端，
+ *     900s 后被 RunWatchdog killTree，是每 15 分钟掉线的根因之一）；
+ *   · 真正需要自愈时只调用 ProtocolHeal.requestStart(ctx)，保证「自愈只有一条路径」。 */
 class ProtoWatchdog implements Runnable {
 
     private final android.content.Context ctx;
-    /** 连续失败次数；到 3 次才开始自愈 */
+    /** 连续「运行态不在」次数；到 4 次才触发统一自愈 */
     private int miss = 0;
-    /** 自愈次数（本次故障内），最多 3 轮 */
-    private int healed = 0;
-    private long lastHeal = 0L;
+    /** 上次触发统一自愈的时间；5 分钟节流（ProtocolHeal 内部另有 60s 节流） */
+    private long lastNudge = 0L;
 
     ProtoWatchdog(android.content.Context c) {
         this.ctx = c;
     }
 
-    private static boolean portAlive(int p) {
-        java.net.Socket s = null;
-        try {
-            s = new java.net.Socket();
-            s.connect(new java.net.InetSocketAddress("127.0.0.1", p), 400);
-            return true;
-        } catch (Throwable t) {
-            return false;
-        } finally {
-            try {
-                if (s != null) {
-                    s.close();
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
-    /** 和 ExtRunner2 同一条路径：写脚本 → 放进容器 tmp → 执行。 */
-    private void restartProto() {
-        try {
-            Log.i("botagent", "WD 开始自愈：启动协议端");
-            Extension e = new Extension(ctx, Extension.QQ_ID, "QQ 协议端", "用户自备安装包");
-            e.writeScripts();
-            Container c = new Container(ctx);
-            if (!c.ready()) {
-                Log.i("botagent", "WD 容器未就绪，跳过本次自愈");
-                return;
-            }
-            c.push(new java.io.File(e.dir(), "napcat-run.sh"), "run-napcat-run.sh", null);
-            c.run(new String[]{"/bin/sh", "/tmp/run-napcat-run.sh"}, 900, null);
-            Log.i("botagent", "WD 自愈脚本已执行");
-        } catch (Throwable t) {
-            Log.i("botagent", "WD 自愈失败 " + t);
-        }
-    }
-
     @Override
     public void run() {
-        Log.i("botagent", "WD 启动（每 60s 探测 3001）");
+        Log.i("botagent", "WD 启动（每 60s 检查运行态，自愈统一走 ProtocolHeal）");
         long t0 = System.currentTimeMillis();
         for (;;) {
             try {
@@ -134,39 +103,28 @@ class ProtoWatchdog implements Runnable {
                 if (System.currentTimeMillis() - t0 < 240000L) {
                     continue;
                 }
-                if (portAlive(3001)) {
+                // 扫码等待 / 生成二维码 / 登出等待都算运行中，不能据此重启
+                if (ProtocolHeal.runtimeReady(ctx)) {
                     if (miss > 0) {
-                        Log.i("botagent", "WD 3001 已恢复（此前连续 " + miss + " 次不通）");
+                        Log.i("botagent", "WD 协议端运行态恢复（此前连续 " + miss + " 次不在）");
                     }
                     miss = 0;
-                    healed = 0;
+                    lastNudge = 0L;
+                    ProtocolHeal.clearNeedQrIfOnline(ctx);
                     continue;
                 }
                 miss++;
-                Log.i("botagent", "WD 3001 不通，连续 " + miss + " 次");
+                Log.i("botagent", "WD 协议端运行态不在，连续 " + miss + " 次");
                 if (miss < 4) {
                     continue;
                 }
                 long now = System.currentTimeMillis();
-                if (healed >= 3) {
-                    Log.i("botagent", "WD 已自愈 3 次仍不通，停止重试（等待人工处理）");
+                if (lastNudge > 0 && now - lastNudge < 300000L) {
                     continue;
                 }
-                if (now - lastHeal < 300000L) {
-                    continue;
-                }
-                lastHeal = now;
-                healed++;
-                restartProto();
-                for (int i = 0; i < 9; i++) {
-                    Thread.sleep(10000L);
-                    if (portAlive(3001)) {
-                        Log.i("botagent", "WD 自愈成功：3001 已监听（第 " + healed + " 次尝试）");
-                        miss = 0;
-                        healed = 0;
-                        break;
-                    }
-                }
+                lastNudge = now;
+                boolean fired = ProtocolHeal.requestStart(ctx);
+                Log.i("botagent", "WD 触发统一自愈（requestStart=" + fired + "）");
             } catch (Throwable t) {
                 Log.i("botagent", "WD 循环异常 " + t);
             }

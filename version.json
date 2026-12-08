@@ -1,10 +1,10 @@
 {
-  "version": "2.2.275",
-  "code": 442,
+  "version": "2.2.276",
+  "code": 443,
   "name": "Arkstar Host",
   "notes": "v1.1.2：修复若干问题；主人身份共享（多框架统一主人）；插件市场支持可共享标签；面板/插件页/滚动修复；设备修复（AstrBot 平台端口冲突、协议端重启彻底化、6 个自愈脚本内置自动补装、.state 相位回写、runner 路径校验、更新检查分支）。",
   "apk": "https://github.com/Yehua-1145/Arkstar-Host/releases",
   "hot": "",
   "page": "https://github.com/Yehua-1145/Arkstar-Host/releases",
-  "versionCode": 442
+  "versionCode": 443
 }

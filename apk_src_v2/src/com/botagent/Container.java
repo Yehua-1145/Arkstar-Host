@@ -566,7 +566,7 @@ public class Container {
         }
     }
 
-    /** 在容器里跑一条命令，返回输出。 */
+    /** 在容器里跑一条命令，返回输出。timeoutSec &lt;= 0 表示不设超时（长驻进程用）。 */
     public String run(String[] argv, int timeoutSec, MainActivity ui) {
         return run(argv, timeoutSec, ui, null);
     }
@@ -634,13 +634,22 @@ public class Container {
                 Thread.sleep(20);
             }
             StringBuilder sb = new StringBuilder();
-            RunWatchdog wd = new RunWatchdog(p, pidFile, timeoutSec * 1000L);
-            Thread wt = new Thread(wd, "container-timeout");
-            wt.setDaemon(true);
-            wt.start();
+            // timeoutSec <= 0：长驻进程（协议端 run-napcat.sh）不装超时看门狗，生命周期由进程
+            // 自己决定；旧的 900s 看门狗到点 killTree 会把 proot+QQ+dbus 整棵树杀掉，
+            // 表现为每 15 分钟掉线一次。自愈/重启统一由 ProtocolHeal 负责。
+            RunWatchdog wd = null;
+            Thread wt = null;
+            if (timeoutSec > 0) {
+                wd = new RunWatchdog(p, pidFile, timeoutSec * 1000L);
+                wt = new Thread(wd, "container-timeout");
+                wt.setDaemon(true);
+                wt.start();
+            }
             InputStream in = p.getInputStream();
             byte[] b = new byte[8192];
-            long deadline = System.currentTimeMillis() + timeoutSec * 1000L;
+            long deadline = timeoutSec > 0
+                    ? System.currentTimeMillis() + timeoutSec * 1000L
+                    : Long.MAX_VALUE;
             int n;
             while ((n = in.read(b)) > 0) {
                 sb.append(new String(b, 0, n));
@@ -652,13 +661,15 @@ public class Container {
                         }
                     }
                 }
-                if (wd.fired || System.currentTimeMillis() > deadline) {
+                if ((wd != null && wd.fired) || System.currentTimeMillis() > deadline) {
                     sb.append("\n(超时)");
                     break;
                 }
             }
-            wd.done = true;
-            wt.interrupt();
+            if (wd != null) {
+                wd.done = true;
+                wt.interrupt();
+            }
             p.waitFor();
             pidFile.delete();
             return sb.toString();
@@ -672,7 +683,8 @@ public class Container {
     }
 }
 
-/** proot 命令超时看门狗：到点按 pid 杀整棵树，避免 silent read 永远阻塞。 */
+/** proot 命令超时看门狗：到点按 pid 杀整棵树，避免 silent read 永远阻塞。
+ *  仅当调用方传入 timeoutSec &gt; 0 时才启用；协议端长驻进程用 timeoutSec &lt;= 0 不启用。 */
 class RunWatchdog implements Runnable {
 
     private final Process p;

@@ -1,5 +1,27 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.276（2026-12-08）
+
+- 协议端 900s 看门狗误杀修复：`Container.run` 新增 `timeoutSec <= 0` = 不装 `RunWatchdog`
+  分支；`ProtocolHeal` 及 `MainActivity` 的 AUTO/手动/root 回退等全部 `napcat-run` 启动入口
+  统一传 0（不再每 900s/24h 被 `killTree` 掉 proot+QQ+dbus）
+- `ProtoWatchdog` 判据改为 `ProtocolHeal.runtimeReady`（6099/进程在、扫码/登出等待都算
+  运行中，不再只看 3001）；删除重复的 `restartProto` 自愈，自愈只保留 `ProtocolHeal` 一条路径
+- `killProtocolResidue` 改为 TERM → 等 3s → 仍活着再 KILL（对齐 `aibot/proto_restart.py`），
+  避免 SIGKILL 丢登录态
+- 扫码等待态：自愈静默 30 分钟，并写 `files/aibot/need_qr.flag` 供远程判断；online 后自动清除
+- 版本元数据：version.json（version=2.2.276 / code=443 / versionCode=443）；
+  apk_src_v2/AndroidManifest.xml（versionName=2.2.276 / versionCode=443）
+- v1.1.2 最终发布构建：full.apk / single.apk / frameworks.zip 三件套，debug 签名（CN=Botagent），
+  与 v1.1.1 发布包同证书，可覆盖升级（versionCode 443 > 442，不卸载、不清用户数据）；
+  产物在 `D:\buildtest\release\upload276\`（full 571,552,161 B / single 376,700,509 B / frameworks 194,847,316 B）
+- 仓库 apk_src_v2 Java 源码同步到 2.2.276：Container / ProtocolHeal / BotService / ProcessJanitor /
+  MainActivity / Frameworks / RuntimeManager（QqNotifyService 按 .gitignore 系统级通道不入库）
+- 真机长稳验证（2.2.276）：1000s+ 连续观察，19/19 次采样 3001 在线、0 掉线、协议端进程未变、
+  900s 点无 kill、四框架 running、扫码后无需再次扫码
+- 发布资料：RELEASE-v1.1.2.md 升 2.2.276、verification-log 记 V-2026-12-08-018、
+  README / release-checklist 版本口径同步到 2.2.276（443）
+
 ## 2.2.275（2026-12-08）
 
 - 本轮设备修复：

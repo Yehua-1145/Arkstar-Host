@@ -259,8 +259,28 @@ public final class Frameworks {
                     long oldPid = st.optLong("pid", 0);
                     long live = livePid(ctx, id, st);
                     if (live > 0) {
+                        boolean changed = false;
                         if (oldPid != live) {
                             st.put("pid", live);
+                            changed = true;
+                        }
+                        // P1 审计修复：进程其实活着，但启动时端口没及时监听被误判成
+                        // failed/crashed，导致 .state.json 永久卡失败。健康检查通过就回写 running。
+                        String ph = st.optString("phase", "");
+                        if (!"running".equals(ph) && !"installed".equals(ph)
+                                && !"sleeping".equals(ph) && !"stopped".equals(ph)) {
+                            JSONObject mf = readJson(manifestFile(ctx, id));
+                            if (mf == null || probeHealthy(mf, st)) {
+                                st.put("phase", "running");
+                                st.put("phaseText", phaseText("running"));
+                                st.put("progress", 100);
+                                st.put("lastError", "");
+                                changed = true;
+                                android.util.Log.i("botagent", "FW reconcile " + id
+                                        + " phase " + ph + " -> running");
+                            }
+                        }
+                        if (changed) {
                             writeState(ctx, id, st);
                             fixed++;
                         }
@@ -3583,6 +3603,34 @@ public final class Frameworks {
                         s2.put("capEndpoint", ep);
                         s2.put("capHealthAt", System.currentTimeMillis());
                         writeState(ctx, id, s2);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            // P1 审计修复：takeover 模式（如 AstrBot）启动时若端口迟迟没监听会被标成 failed，
+            // 但进程随后其实起来了。这里在「进程存活 + 健康检查通过」后把 phase 回写 running，
+            // 否则 .state.json 会永久卡在「启动失败」，四框架检查一直不过。
+            if (!MODE_CAPABILITY.equals(frameworkMode(ctx, id))
+                    && "running".equals(status)) {
+                String curPhase = out.optString("phase", "");
+                if (!"running".equals(curPhase) && !"installed".equals(curPhase)
+                        && !"sleeping".equals(curPhase) && !"stopped".equals(curPhase)) {
+                    try {
+                        long live = livePid(ctx, id, st);
+                        if (live > 0 && (mf == null || probeHealthy(mf, st))) {
+                            out.put("phase", "running");
+                            out.put("phaseText", phaseText("running"));
+                            out.put("progress", 100);
+                            out.put("healthy", true);
+                            out.put("lastError", "");
+                            setPhase(ctx, id, "running", "running", 100, "");
+                            JSONObject s2 = readState(ctx, id);
+                            s2.put("lastError", "");
+                            writeState(ctx, id, s2);
+                            android.util.Log.i("botagent",
+                                    "FW[health:" + id + "] phase " + curPhase
+                                            + " -> running（进程存活且健康检查通过）");
+                        }
                     } catch (Throwable ignored) {
                     }
                 }
