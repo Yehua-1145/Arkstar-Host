@@ -1,5 +1,30 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.277（2026-12-09）
+
+- P0 掉线通知（Java）：新增 `AlertNotifier`，独立 Channel `arkstar_alerts`（IMPORTANCE_HIGH）；
+  `ProtocolHeal.tick` 在 `nap_state=logged_out/waiting_qrcode/generating_qrcode` 时发
+  「Arkstar：QQ 掉线，需要扫码 / 点击打开 App 扫码恢复」，点击打开 MainActivity；
+  `files/aibot/qq_alert.flag` 去重（同一次掉线只提醒一次），恢复 online 后清状态并撤通知
+- 调试入口：`adb shell am start -n com.botagent/.MainActivity --es notify_test 1` 发测试通知；
+  MainActivity 加 `launchMode=singleTop`（保证 am start 走 onNewIntent），onCreate/onNewIntent/onResume 三处消费 extra
+- 远程二维码（Python+前端）：`GET /api/qq/qr` 返回当前二维码 PNG（`QR_CANDIDATES/_qr_path`，
+  mtime>150s 或缺失 → 404 `{"ok":false,"error":"no_fresh_qr"}`，鉴权同其它 API）；
+  `/api/qq` 新增 `need_qr`（读 `need_qr.flag`）/`need_qr_age`/`need_qr_ts`/`qr_fresh`/`qr_file_age`/`qr_url`
+- 控制台概览：need_qr 时显示醒目横幅「QQ 已掉线 · 需要扫码」+ 大图二维码（img 指向 `/api/qq/qr`）
+  +「刷新二维码」「打开扫码页」按钮；恢复在线后自动隐藏（真机截图验证）
+- 登录失败重试限制（Java）：`ProtocolHeal.tick` 统计 napcat-run.log 本次掉线后 Login 失败行数；
+  10 分钟内失败 ≥5 次 或 `need_qr` 持续 ≥15 分钟 → TERM→3s→KILL 协议端进程组
+  （napcat-run/qq/dbus/Xvfb，复用 `ProcessJanitor.killProtocolResidue`），写 `files/aibot/proto_guard.flag`，
+  保留 need_qr，之后不再自动重启；`requestStart` 见 guard 直接返回
+- 用户在「扫码」/restart_napcat/qr_restart/relogin 时先清 need_qr/guard/日志偏移再重启：
+  新增 `ProtocolHeal.clearNeedQrForRestart`（Java 扫码重启路径）+ `webui._clear_need_qr`（Python 动作/重登路径）
+- 版本元数据：version.json（version=2.2.277 / code=444 / versionCode=444）；
+  apk_src_v2/AndroidManifest.xml（versionName=2.2.277 / versionCode=444）
+- 真机验证（6e91d153 / Android 11 / MIUI）：安装 2.2.277(444) 后 QQ 恢复在线、四框架 running、
+  长稳监控未被中断；`notify_test` 实测 `arkstar_alerts` importance=4 通知已投递；
+  `/api/qq` 字段与 `/api/qq/qr` 404/200 分支、控制台横幅+二维码显示/自动隐藏均截图验证
+
 ## 2.2.276（2026-12-08）
 
 - 协议端 900s 看门狗误杀修复：`Container.run` 新增 `timeoutSec <= 0` = 不装 `RunWatchdog`

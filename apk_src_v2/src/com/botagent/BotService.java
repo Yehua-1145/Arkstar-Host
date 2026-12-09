@@ -99,6 +99,8 @@ class ProtoWatchdog implements Runnable {
                 return;
             }
             try {
+                // P0：掉线/需扫码巡检 + 登录失败重试限制（在线时清状态，掉线时发通知）
+                ProtocolHeal.tick(ctx);
                 // 冷启动前 4 分钟是"自动拉起协议端"的窗口，只观察不计数
                 if (System.currentTimeMillis() - t0 < 240000L) {
                     continue;

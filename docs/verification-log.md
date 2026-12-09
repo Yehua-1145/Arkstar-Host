@@ -536,3 +536,19 @@ logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
           仓库 apk_src_v2 Java 同步到 2.2.276（Container/ProtocolHeal/BotService/ProcessJanitor/MainActivity/Frameworks/RuntimeManager）
 结论：构建 / 签名 / 版本 / 产物校验全部通过；协议端 900s 自愈死循环修复经 1000s+ 长稳确认；P0 = 0，无阻塞项
 ```
+
+## V-2026-12-09-019 · 2.2.277 掉线通知/远程二维码/重试限制
+
+- 背景：12-08 夜间长稳（20:11~12-09 12:24，960 条无缺口）显示 QQ 登录态约每 2 小时被服务端作废；
+  01:44~12:24 无人扫码离线 10.7h，NapCat 每 2 分钟重试（drops 429 次）。
+  排除：本地 15 分钟定时杀（2.2.276 已修）、多端登录、安全提示。
+- 2.2.277（444）改动：
+  · AlertNotifier：掉线高优先级通知（Channel arkstar_alerts，IMPORTANCE_HIGH，qq_alert.flag 去重，online 自清）
+  · ProtocolHeal.tick：need_qr 通知；10min 失败≥5 或 need_qr≥15min → TERM→3s→KILL 协议端组 + proto_guard 禁自愈
+  · WebUI：GET /api/qq/qr（150s 新鲜度，404 兜底）；/api/qq 增加 need_qr/qr_url；restart 前清标记
+  · console.html：概览掉线横幅 + 大图二维码 + 刷新/扫码按钮
+- 构建：D:\buildtest\Arkstar-Host-2.2.277-full.apk（debug 签名，SHA256 ea171e3379cc…）已装机。
+- 验证：调试通知 id=2002 channel=arkstar_alerts importance=4 已投递（MIUI 通知横幅需人工放行）；
+  /api/qq/qr 新鲜→200 PNG、过期→404；在线时横幅隐藏；四框架/QQ 自愈后正常。
+- 待验证：真实掉线路径端到端（等下一次 QQ 掉线观察通知可见性与重试限制生效）。
+

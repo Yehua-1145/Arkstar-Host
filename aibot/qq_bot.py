@@ -36,6 +36,44 @@ import websocket
 import agent
 
 try:
+    # P0/P1 审计修复：协议端彻底重启助手（杀 dbus/qq/exe，等 6099 释放并等 App 自愈）
+    import proto_restart as _proto_restart
+except Exception:  # pragma: no cover
+    _proto_restart = None
+
+
+def _auto_restart_protocol(reason):
+    """后台彻底重启协议端，替代旧版 `os.system("sh /data/local/tmp/xxx.sh")` 空跑。
+
+    旧脚本在升级后经常丢失，os.system 依然返回 0，看起来执行了其实什么都没做。
+    这里直接精确杀进程 + 等 App 前台服务自愈，结果写进 qq_bot 日志。
+    """
+    if _proto_restart is None:
+        try:
+            log("proto_restart 模块缺失，无法自动重启协议端（%s）" % reason)
+        except Exception:
+            pass
+        return
+
+    def _run():
+        try:
+            ok, detail = _proto_restart.restart_protocol(log=lambda m: log(m))
+            log("auto restart protocol (%s): ok=%s %s" % (reason, ok, detail))
+        except Exception as e:
+            try:
+                log("auto restart protocol (%s) failed: %s" % (reason, e))
+            except Exception:
+                pass
+
+    try:
+        threading.Thread(target=_run, daemon=True).start()
+    except Exception as e:
+        try:
+            log("auto restart protocol thread failed: %s" % e)
+        except Exception:
+            pass
+
+try:
     # 技能运行时（P0）：文件缺失/加载失败也不能让机器人起不来
     import skills as _skills_lib
 except Exception:
@@ -1472,10 +1510,7 @@ def _send_text(ws, mtype, uid, group_id, text, timeout=15):
             _DEAD_FAILS[0] = 0
             log("QQ 假死确认 -> 自动重启 NapCat 重新登录")
             _notify_android("QQ 假死了", "消息能连不能发（1200），已自动重启 NapCat")
-            try:
-                os.system("sh /data/local/tmp/restart_nap.sh >/dev/null 2>&1 &")
-            except Exception:
-                pass
+            _auto_restart_protocol("QQ 假死 1200")
     else:
         _DEAD_FAILS[0] = 0
     if _SEND_FAILS[0] >= 2 and (time.time() - _LAST_ALERT[0]) > 600:
@@ -3067,10 +3102,7 @@ def _health_loop():
                         _offline_since["ts"] = time.time()
                     except Exception as _e:
                         log("alert mail failed: %s" % _e)
-                    try:
-                        os.system("sh /data/local/tmp/napcat_quick.sh >/dev/null 2>&1 &")
-                    except Exception:
-                        pass
+                    _auto_restart_protocol("QQ 账号离线")
                 offline = 0
         else:
             if offline >= 3:

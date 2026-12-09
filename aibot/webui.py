@@ -35,6 +35,57 @@ import urllib.parse
 import agent
 import shared_files as _sf
 
+# P0/P1 审计修复：协议端彻底重启 + /data/local/tmp 脚本补装（旧包缺模块时降级不影响主流程）
+try:
+    import proto_restart
+except Exception:  # pragma: no cover
+    proto_restart = None
+try:
+    import device_scripts
+except Exception:  # pragma: no cover
+    device_scripts = None
+
+
+def _proto_log(msg):
+    """协议端生命周期日志：走 stdout（App 会收进 logcat），失败不影响主流程。"""
+    try:
+        print("[proto] %s" % msg, flush=True)
+    except Exception:
+        pass
+
+
+def _restart_protocol():
+    """彻底重启协议端：杀 dbus/qq/exe → 等 6099 释放 → 等 App 自愈拉起。"""
+    if proto_restart is None:
+        _proto_log("ERROR proto_restart 模块缺失，无法重启协议端")
+        return False, "proto_restart 模块缺失，无法重启协议端"
+    # P0：用户主动重启前清 need_qr / proto_guard / 提醒标记，App 自愈才会重新拉起协议端
+    try:
+        _clear_need_qr("restart_protocol")
+    except Exception:
+        pass
+    try:
+        return proto_restart.restart_protocol(log=_proto_log)
+    except Exception as e:
+        _proto_log("ERROR 重启协议端异常: %s" % e)
+        return False, "重启协议端异常: %s" % e
+
+
+def _ensure_device_scripts():
+    """App 启动时补装 /data/local/tmp 下缺失的 6 个运维脚本（需要 su）。"""
+    if device_scripts is None:
+        _proto_log("WARN device_scripts 模块缺失，跳过补装")
+        return False
+    try:
+        res = device_scripts.install(log=_proto_log)
+        miss = device_scripts.missing()
+        if miss:
+            _proto_log("WARN 仍缺 /data/local/tmp 脚本: " + ",".join(miss))
+        return not miss
+    except Exception as e:
+        _proto_log("WARN 补装 device scripts 异常: %s" % e)
+        return False
+
 
 DEFAULT_PERSONA = """你叫「蓝色大肥鱼」，是主人的私人 AI 助手，说话像朋友。
 
@@ -760,6 +811,12 @@ def _relogin_clean():
     log = "/sdcard/launcher.log"
     steps = []
 
+    # P0：手动重登入口先清 need_qr / proto_guard，App 自愈才会重新拉起协议端
+    try:
+        _clear_need_qr("relogin")
+    except Exception:
+        pass
+
     def sh(cmd, t=25):
         try:
             r = _sp.run([_SU_BIN, "-c", cmd], capture_output=True, text=True, timeout=t)
@@ -767,20 +824,26 @@ def _relogin_clean():
         except Exception as e:
             return "ERR %s" % e
 
-    # 1) 杀干净（多轮，确保 0）
-    for _ in range(2):
-        sh("pkill -9 -f 'opt/QQ/qq'; pkill -9 -f 'xvfb-run'; pkill -9 -x Xvfb; "
-           "pkill -9 -x proot; pkill -9 -f 'launcher.sh'")
-        _t.sleep(2)
-    steps.append("instance=" + sh("ps -A -o ARGS | grep -c '[o]pt/QQ/qq'"))
+    # 1) 杀干净：本 App uid 下的 dbus-run-session/dbus-daemon/qq/exe/napcat-run/Xvfb
+    if proto_restart is not None:
+        _kst = proto_restart.kill_protocol(log=_proto_log)
+        steps.append("killed=%d" % _kst.get("killed", 0))
+    else:
+        sh("pkill -9 -f 'opt/QQ'; pkill -9 -x Xvfb; pkill -9 -f 'run-napcat-run.sh'")
+    _t.sleep(2)
+    steps.append("instance=" + sh("ps -A -o ARGS | grep -c '[o]pt/QQ'"))
 
     # 2) 清锁与旧码
     sh("rm -rf /data/local/tmp/.napcat.lock")
     sh("rm -f %s/ubuntu/opt/QQ/resources/app/napcat/cache/qrcode.png" % _HOME_ROOT)
     sh(": > %s" % log)
 
-    # 3) 启动（日志固定写 launcher.log）
-    sh("setsid sh /data/local/tmp/run_napcat_launcher.sh </dev/null >>%s 2>&1 &" % log, t=10)
+    # 3) 启动：脚本存在才执行；缺脚本时明确记日志并等 App 前台服务自愈（不空跑）
+    if os.path.exists("/data/local/tmp/run_napcat_launcher.sh"):
+        sh("setsid sh /data/local/tmp/run_napcat_launcher.sh </dev/null >>%s 2>&1 &" % log, t=10)
+    else:
+        steps.append("launcher_missing=wait_app_selfheal")
+        _proto_log("WARN run_napcat_launcher.sh 不存在，跳过脚本，等 App 自愈拉起协议端")
 
     # 4) 等二维码（最多 90 秒）
     qr = _HOME_ROOT + "/ubuntu/opt/QQ/resources/app/napcat/cache/qrcode.png"
@@ -1193,6 +1256,63 @@ def _qr_state():
         return {"mtime": 0}
 
 
+# ---------------- P0：掉线通知 / 远程二维码 / 重试限制 状态文件 ----------------
+# Java 侧（ProtocolHeal / AlertNotifier）写在 files/aibot/ 下：
+#   need_qr.flag      需扫码标记（内容 "秒级时间戳|waiting_qrcode"）
+#   proto_guard.flag  重试限制已触发（协议端被停掉，禁止自动重启）
+#   qq_alert.flag     掉线通知去重标记（同一次掉线只提醒一次）
+NEED_QR_FILE = _HOME_ROOT + "/aibot/need_qr.flag"
+PROTO_GUARD_FILE = _HOME_ROOT + "/aibot/proto_guard.flag"
+QQ_ALERT_FILE = _HOME_ROOT + "/aibot/qq_alert.flag"
+
+
+def _need_qr_info():
+    """读 Java 写的 need_qr.flag，返回 {"need_qr", "need_qr_age", "need_qr_ts"}。"""
+    out = {"need_qr": False, "need_qr_age": -1, "need_qr_ts": 0}
+    try:
+        import time as _t
+        with open(NEED_QR_FILE, "r", encoding="utf-8", errors="replace") as f:
+            raw = (f.read() or "").strip()
+        ts = int(float(raw.split("|")[0].strip()))
+        out["need_qr"] = True
+        out["need_qr_ts"] = ts
+        out["need_qr_age"] = max(0, int(_t.time() - ts))
+    except Exception:
+        pass
+    return out
+
+
+def _qr_fresh(ttl=150):
+    """当前二维码是否新鲜（TTL 默认 150 秒）。返回 (ok, path, age)。"""
+    import time as _t
+    try:
+        p = _qr_path()
+        age = int(_t.time() - os.path.getmtime(p))
+        if 0 <= age <= ttl and os.path.getsize(p) > 0:
+            return True, p, age
+    except Exception:
+        pass
+    return False, "", -1
+
+
+def _clear_need_qr(reason="用户扫码/重启"):
+    """用户点「扫码」/restart_napcat/qr_restart 前清掉 need_qr/guard/提醒标记。
+
+    Java 的 ProtoWatchdog 只在这些标记不存在时才会自动拉起协议端，
+    所以必须先清标记再重启，否则协议端停着不会自己回来、也出不了新码。
+    """
+    for p in (NEED_QR_FILE, PROTO_GUARD_FILE, QQ_ALERT_FILE,
+              _HOME_ROOT + "/aibot/need_qr.offset"):
+        try:
+            os.unlink(p)
+        except Exception:
+            pass
+    try:
+        _proto_log("清掉 need_qr/guard 标记（%s）" % reason)
+    except Exception:
+        pass
+
+
 def _qr_page():
     html = """<!doctype html><html lang=zh><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
@@ -1448,8 +1568,8 @@ def _act(action, value=""):
         tail = _sh("sleep 6; tail -3 /data/data/com.termux/files/home/aibot/qq_bot.log")
         return "Bot 重启中（root）\n" + tail
     if action == "restart_napcat":
-        _sh("sh /data/local/tmp/restart_napcat.sh")
-        return "NapCat 重启中（约 60-75 秒）"
+        _ok, _detail = _restart_protocol()
+        return _detail
     if action == "restart_webui":
         _sh("sh /data/local/tmp/start_webui.sh")
         return "WebUI 重启中"
@@ -2057,13 +2177,15 @@ def _console_action(action):
         return True, "ok", {"backups": _list_backups()}
 
     if action == "restart_napcat":
-        rc, o, e = run("sh /data/local/tmp/restart_nap.sh", 180)
-        return (rc == 0), "NapCat 重启中（约 60 秒）", {}
+        ok, detail = _restart_protocol()
+        return ok, detail, {}
 
     if action == "qr_restart":
         # 已经在线就别动：重启会掉线，用户等半天也看不到码
         if _qr_online():
             return False, "现在已经在线，不需要二维码。真要重新登录，请先点「重启 NapCat」", {}
+        # P0：清 need_qr / proto_guard，否则 App 不会自动拉起协议端（重试限制停掉的）
+        _clear_need_qr("qr_restart")
         # 快速登录/密码登录都失败时，强制走扫码：临时停用凭据文件再重启
         run("if [ -f /data/local/tmp/.napcat_secret ]; then "
             "mv -f /data/local/tmp/.napcat_secret /data/local/tmp/.napcat_secret.off; fi", 20)
@@ -2071,26 +2193,29 @@ def _console_action(action):
         run("rm -f /data/local/tmp/.napcat.lock /data/local/tmp/.qr_restart_ts", 20)
         run("date +%s > /data/local/tmp/.qr_restart_ts", 20)
         run("rm -f " + _qr_path() + " 2>/dev/null", 20)
-        # 后台重启，立刻返回；前端靠 /api/qr_url 的 waited 显示进度
-        run("setsid sh /data/local/tmp/restart_nap.sh "
-            ">/data/local/tmp/qr_restart.log 2>&1 < /dev/null &", 15)
-        # 等一会儿确认容器真的起来了，否则把原因带回去
+        # 后台彻底重启（杀 dbus-run-session/dbus-daemon/qq/exe → 等 6099 释放 → 等 App 自愈），立刻返回
+        import threading as _th
+        if proto_restart is not None:
+            _th.Thread(target=proto_restart.restart_protocol,
+                       kwargs={"log": _proto_log}, daemon=True).start()
+        elif os.path.exists("/data/local/tmp/restart_nap.sh"):
+            run("setsid sh /data/local/tmp/restart_nap.sh "
+                ">/data/local/tmp/qr_restart.log 2>&1 < /dev/null &", 15)
+        else:
+            _proto_log("ERROR qr_restart: proto_restart 缺失且 restart_nap.sh 不存在，拒绝空跑")
+            return False, "重启组件缺失（proto_restart / restart_nap.sh 都不存在）", {}
+        # 给 6 秒观察窗：能立刻起来最好，起不来交给 App 前台服务自愈，不再误报失败
         import time as _t
-        _t.sleep(12)
+        _t.sleep(6)
         alive = False
         try:
             rc2, ports, _ = run("netstat -tln 2>/dev/null | grep -c ':6099'", 10)
             alive = (ports or "").strip() not in ("", "0")
         except Exception:
             pass
-        if not alive:
-            tail = ""
-            try:
-                tail = run("tail -6 /data/local/tmp/qr_restart.log", 10)[1]
-            except Exception:
-                pass
-            return False, "协议端没能起来，可以再点一次；反复失败请把日志发给开发者", {"log": tail[-500:]}
-        return True, "正在重启协议端并生成二维码（约 40~70 秒，别离开这一页）", {}
+        if alive:
+            return True, "正在重启协议端并生成二维码（约 40~70 秒，别离开这一页）", {}
+        return True, "协议端重启中（App 自愈拉起，约 60~120 秒；二维码状态会自动刷新）", {}
 
     if action == "prefetch":
         rc, o, e = run("cd %s && ulimit -v 900000; PF_ANYTIME=1 PF_MAX_PAR=3 PF_FORCE_JM=1 setsid nice -n 15 %s prefetch.py --now "
@@ -2493,7 +2618,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "ports": [], "mode": "", "qr_mtime": 0, "qr_url": "",
                    "nap_state": "unknown", "nap_phase": "", "uin": "",
                    "port3001": False, "qr_age": -1,
-                   "drops": 0, "last_drop": None}
+                   "drops": 0, "last_drop": None,
+                   "need_qr": False, "need_qr_age": -1, "need_qr_ts": 0,
+                   "qr_fresh": False, "qr_file_age": -1}
             # 3001 端口：本次请求内探测（0.3 秒），让前端能立刻判断登录状态
             try:
                 import socket as _psk
@@ -2653,6 +2780,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     out["qr_mtime"] = 0
             except Exception:
                 pass
+            # P0：掉线/需扫码状态（读 Java 写的 need_qr.flag）+ 远程二维码地址。
+            # qr_url 只在二维码新鲜（mtime ≤150 秒）时给，前端据此显示大图。
+            try:
+                _nq = _need_qr_info()
+                out["need_qr"] = bool(_nq.get("need_qr"))
+                out["need_qr_age"] = int(_nq.get("need_qr_age") or -1)
+                out["need_qr_ts"] = int(_nq.get("need_qr_ts") or 0)
+                # flag 还没写进磁盘时用 nap_state 兜底（logged_out = 登录失效等扫码）
+                if not out["need_qr"] and out.get("nap_state") in (
+                        "logged_out", "waiting_qrcode", "generating_qrcode"):
+                    out["need_qr"] = True
+                if out["need_qr"]:
+                    out["qr_url"] = "/api/qq/qr?token=" + urllib.parse.quote(
+                        TOKEN or "", safe="")
+                _nfresh, _npath, _nage = _qr_fresh(150)
+                out["qr_fresh"] = bool(_nfresh)
+                out["qr_file_age"] = int(_nage)
+                if _nfresh and not out["need_qr"]:
+                    out["qr_url"] = "/api/qq/qr?token=" + urllib.parse.quote(
+                        TOKEN or "", safe="")
+            except Exception:
+                pass
             # 从 napcat 日志里捞最新的二维码解码 URL（PNG 没生成时也能用）
             try:
                 _log = ("/data/data/com.astrbot.astrbot_android/files/usr/var/lib/"
@@ -2672,6 +2821,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
+            return
+        if path == "/api/qq/qr":
+            # P0 远程二维码：返回当前二维码 PNG；文件不存在或 mtime 超过 150 秒 → 404 JSON。
+            # 鉴权与其它 API 一致（本机回环免 token，远程必须带 token）。
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            _ok, _p, _age = _qr_fresh(150)
+            _raw = b""
+            if _ok:
+                try:
+                    with open(_p, "rb") as _f:
+                        _raw = _f.read()
+                except Exception:
+                    _raw = b""
+            if not _raw:
+                self._json_status({"ok": False, "error": "no_fresh_qr"}, 404)
+                return
+            _big = _png_upscale(_raw, 4) or _raw
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(_big)))
+            self.end_headers()
+            try:
+                self.wfile.write(_big)
+            except Exception:
+                pass
             return
         if path == "/panel":
             self._html(PANEL.replace("__TOKEN__", self._token_for_page()))
@@ -6289,6 +6467,8 @@ if __name__ == "__main__":
         pass
     print("Arkstar WebUI on 127.0.0.1:%d  token=%s  (streaming)" % (PORT, TOKEN), flush=True)
     _start_stability_sampler()
+    # P0 审计修复：升级后 /data/local/tmp 里的 6 个运维脚本经常丢失，启动时补装一次
+    _ensure_device_scripts()
     print("panel: http://127.0.0.1:%d/panel" % PORT, flush=True)
     # 安全：只监听回环。控制台能下指令、能看屏幕，不能暴露到局域网。
     srv = ThreadedHTTPServer(("127.0.0.1", PORT), Handler)

@@ -70,6 +70,7 @@ public class MainActivity extends Activity {
         android.util.Log.i("botagent", "ONCREATE_INTENT " + getIntent());
         handleDebExtra(getIntent());
         handleFwExtra(getIntent());
+        handleNotifyTestExtra(getIntent());
 
         web = new WebView(this);
         WebSettings s = web.getSettings();
@@ -268,9 +269,40 @@ public class MainActivity extends Activity {
         new Thread(new FwJob(this, s)).start();
     }
 
+    /** P0 调试入口：am start -n com.botagent/.MainActivity --es notify_test 1
+     *  触发一条高优先级测试通知（验证 arkstar_alerts 通道可用）。 */
+    void handleNotifyTestExtra(android.content.Intent it) {
+        if (it == null) {
+            return;
+        }
+        boolean on = it.getBooleanExtra("notify_test", false);
+        String v = it.getStringExtra("notify_test");
+        if (v != null) {
+            v = v.trim();
+            on = on || "1".equals(v) || "true".equalsIgnoreCase(v)
+                    || "yes".equalsIgnoreCase(v);
+        }
+        if (!on) {
+            return;
+        }
+        try {
+            AlertNotifier.test(this);
+            android.util.Log.i("botagent", "NOTIFY 调试通知已触发");
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "NOTIFY 调试通知失败 " + t);
+        }
+        // 消费掉 extra：避免 onResume 兜底路径重复触发
+        try {
+            it.removeExtra("notify_test");
+        } catch (Throwable ignored) {
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        // 兜底：个别 ROM 重新投递 intent 时不一定走 onNewIntent，resume 时再消费一次
+        handleNotifyTestExtra(getIntent());
         // App 冷启动/恢复时校准框架状态：状态文件写 running 但进程已死的要标回 stopped
         try {
             long now = System.currentTimeMillis();
@@ -319,6 +351,7 @@ public class MainActivity extends Activity {
         try {
             handleDebExtra(intent);
             handleFwExtra(intent);
+            handleNotifyTestExtra(intent);
             if (intent.getBooleanExtra("prepare", false)) {
                 new Thread(new PrepareAllRunner(this)).start();
             }
@@ -3283,6 +3316,12 @@ class ProtocolRestarter implements Runnable {
         if (PrebuiltProvision.busy()) {
             fail("预装/依赖准备进行中，暂不重启协议端", "");
             return;
+        }
+        // P0：用户主动扫码/重启协议端前清 need_qr / guard / 通知状态，保证能重新出码
+        try {
+            ProtocolHeal.clearNeedQrForRestart(act);
+        } catch (Throwable t) {
+            android.util.Log.i("botagent", "PROTO 清 need_qr 失败 " + t);
         }
         busy = true;
         busySince = now;

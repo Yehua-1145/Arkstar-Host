@@ -154,11 +154,20 @@ def restart(what):
     if what in ("webui", "all"):
         sh("sh /data/local/tmp/start_webui.sh")
     if what in ("napcat", "all"):
-        if os.path.exists("/data/local/tmp/restart_napcat.sh"):
-            sh("sh /data/local/tmp/restart_napcat.sh")
-        else:
-            sh("pkill -9 -x proot; pkill -9 -x Xvfb; sleep 3; "
-               "setsid sh /data/local/tmp/napcat_noscreen.sh </dev/null >/dev/null 2>&1 &")
+        # P1 审计修复：优先用内置 proto_restart（杀 dbus/qq/exe + 等 6099 释放/恢复），
+        # 不再依赖 /data/local/tmp 脚本；脚本调用前也做存在性校验，避免空跑。
+        detail = ""
+        try:
+            import proto_restart as _pr
+            ok, detail = _pr.restart_protocol(log=lambda m: print("[proto] " + m, flush=True))
+            detail = ("成功" if ok else "失败") + "：" + detail
+        except Exception as e:
+            detail = "proto_restart 不可用: %s" % e
+            if os.path.exists("/data/local/tmp/restart_napcat.sh"):
+                sh("sh /data/local/tmp/restart_napcat.sh")
+            else:
+                print("[proto] restart_napcat.sh 不存在，跳过脚本（等 App 自愈）", flush=True)
+        return "已请求重启: %s（%s）" % (what, detail)
     return "已请求重启: %s" % what
 
 
