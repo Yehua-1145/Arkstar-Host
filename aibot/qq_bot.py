@@ -20,6 +20,7 @@ _HOME_ROOT = _detect_home_root()
 _PREFIX_ROOT = _os_paths.environ.get("BOTAGENT_PREFIX") or "/data/data/com.termux/files/usr"
 
 import base64
+import hashlib
 import html as _html
 import json
 import os
@@ -150,6 +151,151 @@ SAFE_GROUPS = set(int(x) for x in _cfg_safe_groups) if _cfg_safe_groups else set
 # the bot's own QQ number (used for merged-forward record cards)
 BOT_UIN = int(_BOT_CFG.get("bot_uin")
               or os.environ.get("PHONEAGENT_BOT_UIN") or 0)   # 机器人的 QQ 号（登录后自动拿 self_id）
+
+# ==================== 腾讯官方 QQ 机器人通道（C 线，默认关闭） ====================
+# 详见 docs/official-bot-channel.md。默认关闭时这里只是几个常量，NapCat 链路完全不受影响。
+# official_bot.enabled=true 且 AppID/Secret 都填了，内置机器人改走官方 WS，
+# 不再连 NapCat 3001（避免同一句话被回复两遍）；其它框架（AstrBot 等）仍走 NapCat。
+_OFFICIAL_CFG = _BOT_CFG.get("official_bot")
+_OFFICIAL_CFG = _OFFICIAL_CFG if isinstance(_OFFICIAL_CFG, dict) else {}
+_OFFICIAL_ENABLED = bool(_OFFICIAL_CFG.get("enabled"))
+_OFFICIAL_BACKEND = (str(_BOT_CFG.get("proto_backend") or "napcat").strip().lower()
+                     == "official")
+_OFFICIAL_APP_ID = str(_OFFICIAL_CFG.get("app_id") or "").strip()
+_OFFICIAL_SECRET = str(_OFFICIAL_CFG.get("client_secret") or "").strip()
+_OFFICIAL_OWNER_OPENIDS = set(
+    str(x).strip() for x in (_OFFICIAL_CFG.get("owner_openids") or []) if str(x).strip())
+_OFFICIAL_SELF_ID = int(_OFFICIAL_APP_ID) if _OFFICIAL_APP_ID.isdigit() else 0
+# 开了开关但 AppID/Secret 没填完整：不切通道，继续走 NapCat（避免把机器人弄哑）
+_OFFICIAL_ACTIVE = bool((_OFFICIAL_ENABLED or _OFFICIAL_BACKEND)
+                        and _OFFICIAL_APP_ID and _OFFICIAL_SECRET)
+_OFFICIAL_LIB = None
+_OFFICIAL_CHANNEL = None
+
+
+def _official_hash(text):
+    return int(hashlib.sha1(str(text).encode("utf-8")).hexdigest()[:12], 16)
+
+
+def _official_uid(openid):
+    """official openid -> 数字 uid；主人在 owner_openids 里就映射成 OWNER_UID。"""
+    openid = str(openid or "")
+    if openid and openid in _OFFICIAL_OWNER_OPENIDS:
+        return int(OWNER_UID or 0)
+    return 1_100_000_000 + (_official_hash("uid:" + openid) % 900_000_000)
+
+
+def _official_gid(group_openid):
+    """group_openid -> 稳定的数字 gid（官方通道拿不到群号，只能这样进现有管线）。"""
+    return 2_000_000_000 + (_official_hash("gid:" + str(group_openid or "")) % 900_000_000)
+
+
+def _official_new_shim(is_group, group_openid="", user_openid="", msg_id=""):
+    """造一个「长得像 OneBot ws」的垫片；回复仍走 qq_bot 现有 _send_text/_reply。"""
+    global _OFFICIAL_LIB
+    if _OFFICIAL_LIB is None:
+        import official_channel as _oc
+        _OFFICIAL_LIB = _oc
+    shim = _OFFICIAL_LIB.OneBotShim(
+        _OFFICIAL_CHANNEL, is_group=is_group,
+        group_openid=group_openid, user_openid=user_openid,
+        msg_id=msg_id, on_ack=None, log=log)
+
+    def _ack(echo, ok, err="", data=None):
+        frame = {"echo": echo, "status": "ok" if ok else "failed",
+                 "retcode": 0 if ok else 1400,
+                 "message": "" if ok else (err or "official send failed"),
+                 "data": data if isinstance(data, dict) else {}}
+        try:
+            _on_message_inner(shim, json.dumps(frame, ensure_ascii=False))
+        except Exception as e:
+            log("official ack error: %s" % e)
+
+    shim.on_ack = _ack
+    return shim
+
+
+def _official_on_event(ev):
+    """官方事件 -> 合成 OneBot v11 事件，塞进现有 _on_message_inner 管线。"""
+    try:
+        if not isinstance(ev, dict):
+            return
+        kind = str(ev.get("kind") or "")
+        text = str(ev.get("content") or "").strip()
+        if not text:
+            return
+        self_id = int(_OFFICIAL_SELF_ID or BOT_UIN or 0)
+        if kind == "group_at":
+            group_openid = str(ev.get("group_openid") or "")
+            gid = _official_gid(group_openid)
+            if gid not in ALLOWED_GROUPS:
+                # 官方群拿不到群号；能收到 @ 说明机器人已被加进群，先动态放行
+                ALLOWED_GROUPS.add(gid)
+                log("official: 群 @ 消息，动态放行 gid=%s" % gid)
+            uid = _official_uid(ev.get("member_openid"))
+            raw = "[CQ:at,qq=%d] %s" % (self_id, text) if self_id else text
+            data = {
+                "post_type": "message", "message_type": "group",
+                "group_id": gid, "user_id": uid, "self_id": self_id,
+                "raw_message": raw,
+                "message": [{"type": "at", "data": {"qq": str(self_id)}},
+                            {"type": "text", "data": {"text": text}}],
+                "sender": {"nickname": "官方用户"},
+            }
+            shim = _official_new_shim(True, group_openid=group_openid,
+                                      msg_id=str(ev.get("msg_id") or ""))
+        elif kind == "c2c":
+            openid = str(ev.get("user_openid") or "")
+            if openid not in _OFFICIAL_OWNER_OPENIDS:
+                # 官方单聊只给主人用：非 owner openid 直接丢弃（避免占错主人身份）
+                log("official: 私聊 openid 不在 owner_openids，忽略 %s"
+                    % openid[-6:])
+                return
+            uid = int(OWNER_UID or 0)
+            data = {
+                "post_type": "message", "message_type": "private",
+                "user_id": uid, "self_id": self_id,
+                "raw_message": text,
+                "message": [{"type": "text", "data": {"text": text}}],
+                "sender": {"nickname": "主人"},
+            }
+            shim = _official_new_shim(False, user_openid=openid,
+                                      msg_id=str(ev.get("msg_id") or ""))
+        else:
+            return
+        _on_message_inner(shim, json.dumps(data, ensure_ascii=False))
+    except Exception as e:
+        log("official event dispatch error: %s" % e)
+
+
+def _official_start():
+    """启动官方通道线程；失败返回 False（调用方回退 NapCat）。"""
+    global _OFFICIAL_LIB, _OFFICIAL_CHANNEL
+    try:
+        import official_channel as _oc
+    except Exception as e:
+        log("official channel import failed: %s" % e)
+        return False
+    _OFFICIAL_LIB = _oc
+    try:
+        ch = _oc.OfficialChannel(
+            _OFFICIAL_CFG, on_message=_official_on_event, log=log,
+            status_path=AIBOT_DIR + "/" + _oc.STATUS_FILE)
+    except Exception as e:
+        log("official channel init failed: %s" % e)
+        return False
+    _OFFICIAL_CHANNEL = ch
+    try:
+        threading.Thread(target=ch.run_forever, name="official-channel",
+                         daemon=True).start()
+    except Exception as e:
+        log("official channel thread failed: %s" % e)
+        return False
+    log("official channel started (app_id=%s, intents=%s)"
+        % (_OFFICIAL_APP_ID, ch.cfg.get("intents")))
+    return True
+
+
 DOWNLOAD_DIR = "/sdcard/Download"
 # 两条消息之间的最小间隔（防刷屏/防封号）。以前这里是 4.0s，
 # 而且每条回复前都先睡满这个间隔 —— 用户感受到的“慢”有一大截来自它。
@@ -1331,7 +1477,11 @@ def _send_images(ws, mtype, uid, group_id, text, images):
 
     R18 模式下**只走卡片**：卡片失败就重试一次，仍失败则放弃（并告知用户），
     绝不回落到"逐张单图"——那是最容易被风控抓的形态。
+    官方通道（C 线）本轮只做文本：图片直接跳过，不报错。
     """
+    if getattr(ws, "official_shim", False):
+        log("official channel: 图片转发暂不支持，跳过 %d 张" % len(images or []))
+        return 0, 0
     bot_uin = str(_ctx().get("self_id") or BOT_UIN)
     CHUNK = 8
     try:
@@ -1655,6 +1805,12 @@ class QQStream:
         text = rest or (final_text.strip() if (self.chunks == 0 and final_text) else "")
         c = _turn()
         imgs = c.get("pending_images") or []
+        if imgs and getattr(self.ws, "official_shim", False):
+            log("official channel: 本轮 %d 张图片无法发送，改发文本" % len(imgs))
+            c["pending_images"] = []
+            self.flush_text(text or "（图片通道暂未接入官方机器人，先文字聊～）")
+            self._guest_notice()
+            return
         if imgs:
             MAX_IMAGES = 40
             if len(imgs) > MAX_IMAGES:
@@ -1680,6 +1836,12 @@ def _reply(ws, mtype, uid, group_id, text):
     as merged-forward 'chat record' cards (harder to flag, nicer to read)."""
     images = _ctx().get("pending_images") or []
     _ctx()["pending_images"] = []
+    if images and getattr(ws, "official_shim", False):
+        # 官方通道本轮只做文本：图发不出去，但文字别丢
+        log("official channel: 丢弃 %d 张图片，只回文本" % len(images))
+        if not (text or "").strip():
+            text = "（图片通道暂未接入官方机器人，先文字聊～）"
+        images = []
     wait = REPLY_INTERVAL - (time.time() - _LAST_REPLY[0])
     if wait > 0:
         time.sleep(wait)
@@ -3519,6 +3681,11 @@ def main():
         log("another qq_bot already running (pid %d), exit" % other)
         return
     _backend = str(_BOT_CFG.get("proto_backend") or "napcat").strip().lower()
+    if _OFFICIAL_ACTIVE:
+        # 官方通道优先：不连 NapCat 3001，避免同一句话被回两遍
+        _backend = "official"
+    elif _OFFICIAL_ENABLED or _OFFICIAL_BACKEND:
+        log("official_bot 已开启但 app_id/client_secret 未配置完整，继续走 NapCat")
     if _backend == "a11y":
         # 兜底模式：只主动发（webui → a11y_backend），不连 ws 3001，
         # 也不跑健康检查/协议端自愈，免得一直掉线重连刷屏。
@@ -3529,17 +3696,22 @@ def main():
             time.sleep(3600)
     log("=== Arkstar QQ bot starting ===")
     log("proto backend: %s" % _backend)
-    log("napcat ws: %s%s" % (NAPCAT_WS, "  (token set)" if NAPCAT_TOKEN else ""))
+    if _backend != "official":
+        log("napcat ws: %s%s" % (NAPCAT_WS, "  (token set)" if NAPCAT_TOKEN else ""))
+    else:
+        log("official 通道已启用：跳过 NapCat ws %s（其它框架仍走 NapCat）"
+            % NAPCAT_WS)
     for i in range(max(1, WORKERS)):
         threading.Thread(target=_worker, daemon=True).start()
     log("worker threads started: %d (chunk interval %.1fs, max %d chunks)"
         % (max(1, WORKERS), REPLY_INTERVAL, MAX_CHUNKS))
-    threading.Thread(target=_health_loop, daemon=True).start()
+    if _backend != "official":
+        threading.Thread(target=_health_loop, daemon=True).start()
+        log("health loop started (night ping at %s)" % NIGHT_PING)
     threading.Thread(target=_task_loop, daemon=True).start()
     log("task loop started (每 20 秒检查一次自动任务)")
     threading.Thread(target=_skill_timer_loop, daemon=True).start()
     log("skill timer loop started (每 20 秒检查技能定时器)")
-    log("health loop started (night ping at %s)" % NIGHT_PING)
     # 每小时轮换 50 张图：抓图 → 轮换 → 同步到 App 私有图库
     # 校园网不稳，失败就等下一轮，不删旧图
     def _prefetch_hourly():
@@ -3612,6 +3784,11 @@ def main():
         threading.Thread(target=_sys_run, daemon=True).start()
         log("系统通道已开启（通知收 + 无障碍发）")
 
+    if _backend == "official":
+        if _official_start():
+            while True:
+                time.sleep(3600)
+        log("official channel 启动失败 -> 回退 NapCat WS")
     if _backend != "system":
         # NapCat 登录后自动补 ws:3001（没这条 3001 不会监听）
         threading.Thread(target=_onebot_watch, daemon=True).start()

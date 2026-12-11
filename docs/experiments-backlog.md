@@ -9,7 +9,7 @@
 | 2 | 协议端"启动就绪截止"：120s 未就绪 → 清理 + backoff | 💡 | 泡泡版借鉴 P0；解决脚本卡死 |
 | 3 | 自愈门禁统一 shouldHeal（userStopped/首次配置/冷启动 180s） | 💡 | 泡泡版借鉴 P1；治过度自愈 |
 | 4 | StatusTimeline + 一键诊断报告 | 💡 | 泡泡版借鉴 P2；排障用 |
-| 5 | 官方 QQ Bot 通道完整化（群管理动作、图片、Resume） | 🧪 | 2.2.278 已有最小版（默认关闭） |
+| 5 | 官方 QQ Bot 通道完整化（群管理动作、图片、Resume） | 🧪 | 2.2.278 最小版源码已从构建产物还原（official_channel.py + qq_bot/webui 接线，默认关闭、纯文本）；缺 docs/official-bot-channel.md 与 tools/test_official_channel.py，未真机验证 |
 | 6 | LLBot v9 并行验证（需 Auth Token + 测试小号） | ❌ | arm64 validateAuthToken 有 bug + 审批制，暂放弃 |
 | 7 | 手机 QQ 同号冲突检测（扫码后提醒退出） | 💡 | 降低互踢概率 |
 | 8 | 长稳看板自动生成（每日/每周报告） | 💡 | 给发布/客户看 |

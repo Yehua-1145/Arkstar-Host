@@ -1809,6 +1809,86 @@ def _cfg_write(d):
         raise RuntimeError("没有可写的配置文件")
 
 
+# ---------------- 腾讯官方 QQ 机器人（/api/official/*，C 线，默认关闭） ----------------
+OFFICIAL_INTENTS_DEFAULT = 1 << 25
+
+
+def _official_raw_cfg():
+    """读 config.json 的 official_bot 段（永远返回 dict）。"""
+    cfg = _cfg_read()
+    raw = cfg.get("official_bot") if isinstance(cfg, dict) else None
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _official_cfg_view():
+    """配置回显：client_secret 永远打码，只回 secret_set。"""
+    raw = _official_raw_cfg()
+    try:
+        intents = int(raw.get("intents") or OFFICIAL_INTENTS_DEFAULT)
+    except Exception:
+        intents = OFFICIAL_INTENTS_DEFAULT
+    owners = raw.get("owner_openids")
+    if isinstance(owners, str):
+        owners = [x for x in re.split(r"[,\s]+", owners) if x]
+    elif not isinstance(owners, (list, tuple)):
+        owners = []
+    secret = str(raw.get("client_secret") or "").strip()
+    return {
+        "enabled": bool(raw.get("enabled")),
+        "app_id": str(raw.get("app_id") or ""),
+        "client_secret": "******" if secret else "",
+        "secret_set": bool(secret),
+        "intents": intents,
+        "owner_openids": [str(x) for x in owners],
+    }
+
+
+def _official_status_paths():
+    """qq_bot 把连接状态写在本机 aibot 目录；这里找最新的一份。"""
+    paths = []
+    for p in _live_cfg_paths():
+        d = os.path.dirname(p)
+        sp = os.path.join(d, "official_status.json")
+        if sp not in paths:
+            paths.append(sp)
+    return paths
+
+
+def _official_status_view():
+    cfg = _official_raw_cfg()
+    enabled = bool(cfg.get("enabled"))
+    configured = bool(str(cfg.get("app_id") or "").strip()
+                      and str(cfg.get("client_secret") or "").strip())
+    status = {}
+    for sp in _official_status_paths():
+        try:
+            with open(sp, encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict) and int(d.get("ts") or 0) >= int(status.get("ts") or 0):
+                status = d
+        except Exception:
+            continue
+    now = int(time.time())
+    ts = int(status.get("ts") or 0)
+    age = (now - ts) if ts else None
+    connected = bool(status.get("connected")) and age is not None and age < 180
+    return {
+        "ok": True,
+        "enabled": enabled,
+        "configured": configured,
+        "active": bool(enabled and configured),
+        "connected": connected,
+        "bot_name": str(status.get("bot_name") or ""),
+        "last_error": str(status.get("last_error") or ""),
+        "ts": ts,
+        "age": age,
+        "sent": int(status.get("sent") or 0),
+        "send_fail": int(status.get("send_fail") or 0),
+        "msgs_in": int(status.get("msgs_in") or 0),
+        "note": "保存后需重启内置机器人（qq_bot）生效；默认关闭不影响 NapCat",
+    }
+
+
 # ---------------- 邮件通知（/api/mail：读写 config.json 的 alert_email 段） ----------------
 def _mail_state():
     """alerts 模块记录的发送状态（last_ok / last_error），读不到就当空。"""
@@ -2568,6 +2648,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             try:
                 self._json(_mail_get())
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
+        _official_get_path = urllib.parse.urlparse(self.path).path
+        if _official_get_path == "/api/official/config":
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                self._json({"ok": True, "cfg": _official_cfg_view()})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
+        if _official_get_path == "/api/official/status":
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                self._json(_official_status_view())
             except Exception as e:
                 self._json({"ok": False, "error": str(e)[:200]})
             return
@@ -3692,6 +3795,74 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": bool(ok), "err": err})
                 return
             self._json({"ok": True})
+            return
+
+        if path == "/api/official/config" and self.command == "POST":
+            # 官方 QQ 机器人配置：{enabled, app_id, client_secret, owner_openids, intents}
+            # client_secret 回显是掩码；提交空/****** 表示保持原值不变。
+            if not self._guard_dangerous():
+                return
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception as e:
+                self._json({"ok": False, "error": "解析失败: %s" % e})
+                return
+            if not isinstance(body, dict):
+                self._json({"ok": False, "error": "body 必须是 JSON 对象"})
+                return
+            upd = {}
+            try:
+                if "enabled" in body:
+                    upd["enabled"] = bool(body.get("enabled"))
+                if "app_id" in body:
+                    app_id = str(body.get("app_id") or "").strip()
+                    if app_id and not app_id.isdigit():
+                        self._json({"ok": False, "error": "AppID 必须是数字"})
+                        return
+                    upd["app_id"] = app_id
+                if "client_secret" in body:
+                    secret = str(body.get("client_secret") or "").strip()
+                    if secret and secret != "******":
+                        if len(secret) < 8:
+                            self._json({"ok": False, "error": "ClientSecret 长度不足"})
+                            return
+                        upd["client_secret"] = secret
+                if "owner_openids" in body:
+                    owners = body.get("owner_openids")
+                    if isinstance(owners, str):
+                        owners = [x for x in re.split(r"[,\s]+", owners) if x]
+                    elif not isinstance(owners, (list, tuple)):
+                        self._json({"ok": False, "error": "owner_openids 必须是数组"})
+                        return
+                    upd["owner_openids"] = [str(x).strip() for x in owners
+                                            if str(x).strip()]
+                if "intents" in body:
+                    try:
+                        intents = int(body.get("intents"))
+                    except Exception:
+                        self._json({"ok": False, "error": "intents 必须是整数"})
+                        return
+                    if intents <= 0:
+                        self._json({"ok": False, "error": "intents 必须大于 0"})
+                        return
+                    upd["intents"] = intents
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+                return
+            try:
+                cfg = dict(_cfg_read())
+                sec = cfg.get("official_bot")
+                sec = dict(sec) if isinstance(sec, dict) else {}
+                sec.update(upd)
+                cfg["official_bot"] = sec
+                _cfg_write(cfg)
+            except Exception as e:
+                self._json({"ok": False, "error": "保存失败: %s" % str(e)[:200]})
+                return
+            view = _official_cfg_view()
+            self._json({"ok": True, "cfg": view,
+                        "note": "已保存；重启内置机器人（qq_bot）后生效"})
             return
 
         if path == "/api/alert_test" and self.command == "POST":
