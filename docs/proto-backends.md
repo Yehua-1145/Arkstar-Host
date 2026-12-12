@@ -28,6 +28,7 @@ qq_bot.py  ──ws──>  任意 OneBot v11 实现
 | `napcat` | 由 App 负责拉起 NapCat（默认，走 Extension 里的脚本） |
 | `lagrange` | 由 App 拉起本地 Lagrange.OneBot 可执行文件（需自己放进去） |
 | `remote` | 协议端在别处，只连 `proto_ws`（家里服务器/NAS 上的 NapCat 都行） |
+| `official` | 内置机器人改走腾讯官方 QQ 机器人 WS（C 线，需 `official_bot` 段配置；其它框架仍走 NapCat），见 [official-bot-channel.md](official-bot-channel.md) |
 
 ## 各后端说明
 

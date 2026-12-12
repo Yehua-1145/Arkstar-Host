@@ -1,5 +1,228 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.278（2026-12-12，v1.1.2 正式版）
+
+> 本版 = `2.2.277` 基线 + `2.2.278` 官方 QQ Bot 通道（初版 12-10 构建）
+> + `2.2.277-exp.1`（协议端快速登录重试）+ `2.2.277-exp.2`（模式切换自动重启框架）**两项实验特性合并入库**
+> （exp.2 已真机验证通过）。正式包 versionName=2.2.278 / versionCode=446。
+
+### 一、模式切换自动重启框架（exp.2 并入，修双收消息）
+
+- 根因：`bot_mode.txt` 只决定内置机器人跑不跑，**不改变已运行框架的启动参数**（`ARKSTAR_FW_MODE`、
+  AstrBot aiocqhttp 平台开关、是否依赖 3001）；切回 builtin 后旧 takeover 框架仍连 3001 → 双收消息；
+- 修复：新增「生效模式」`Frameworks.effectiveMode`（builtin 时框架强制 capability，framework 时按单框架
+  「接管/仅能力」启动）；模式**真正变化**时自动重启运行中框架（先全 stop 再全 start，总预算 180s，
+  失败只记日志不阻塞）；`framework` 下单框架「接管↔仅能力」变化只重启该框架；重复同值不重启；
+  控制通道只用 App 内 Java 接口，不 `am force-stop`、不重启 App、不重启协议端；
+- UI：控制台「正在重启框架…（进度）」+ 完成 toast 摘要，页面重进可接续；框架卡片模式切换解析 JSON 提示自动重启；
+- 新增/改动文件：`aibot/mode_switch.py`（新增）、`ModeSwitchManager.java`（新增）、`aibot/webui.py`、
+  `Frameworks.java`、`MainActivity.java`、`BotService.java`、`RuntimeManager.java`（+mode_switch.py）、
+  `NativeMainActivity.java`、`apk_src_v2/assets/console.html`；
+- 真机验证（小米 6 / Android 11 / 6GB，exp.2 装机包）：builtin→framework **67.1s**、
+  framework→builtin **63.2s**、切回后**无双收消息**、能力桥 **6198 正常**（V-2026-12-12-022）。
+
+### 二、协议端快速登录重试（exp.1 并入，默认启用）
+
+- need_qr 持续 ≥15 分钟或 10 分钟内登录失败 ≥5 次 → 停协议端后，**每 30 分钟快速登录一次**
+  （只重启协议端，不生成/刷新二维码），预算 6h / 最多 12 次；成功即清 guard/need_qr/通知；
+  用完保留 need_qr 并补一条「多次重试失败，请扫码」；
+- 扫码/验证中（`qrcode_scanned`/`initializing`/`captcha`/`verification`/`new_device`）自动让路，
+  用户手动扫码/重启优先；`proto_retry.enabled=false` 时与 2.2.277 行为完全一致；
+- 新增/改动文件：`ProtoRetryPolicy.java`（新增）、`ProtocolHeal.java`、`AlertNotifier.java`（id=2004）、
+  `ProcessJanitor.napPhase()`、`config.example.json`；单测 `tools/test_proto_retry.py` 27/27；
+- 真实「掉线→guard→30 分钟重试」全流程待下一次真实掉线观察（exp.2 验证期间协议端保持在线未触发）。
+
+### 三、腾讯官方 QQ Bot 通道（初版 2.2.278，默认关闭）
+
+- 新增 `aibot/official_channel.py`：Token 获取（7200s，提前 60s 刷新）、WS 连接（op10 Hello → op2 Identify →
+  op1 心跳/op11 ACK，指数退避重连）、群 @ / 单聊事件解析、纯文本发送、被动窗口/20 条每分钟配额；
+- 配置 `official_bot = {enabled:false, app_id, client_secret, intents:33554432, owner_openids:[]}`，
+  `proto_backend` 增加 `official`；**默认关闭**，只有 enabled 且 AppID/Secret 都填了才切换，否则回退 NapCat；
+  官方模式不连 NapCat 3001、跳过健康检查/自愈，避免双回复；图片回复降级为纯文本；
+- WebUI：`/api/official/config`（secret 打码回显）、`/api/official/status`；控制台「设置」页新增通道卡片；
+- 打包：`RuntimeManager.AIBOT_FILES` 增加 `official_channel.py`；`aibot/config.default.json`、
+  `config.example.json` 增加 `official_bot` 段；
+- 文档 `docs/official-bot-channel.md`（注册/配置/限制/WebUI API/待验证清单）；
+  单测 `tools/test_official_channel.py` 15/15；真实 AppID 联调待用户配置后完成。
+
+### 四、实测数据（发布说明引用）
+
+- 68.4h 长稳（V-2026-12-11-021 / `docs/longrun-2.2.277.md`）：采样 **4049 条、0 缺口**、
+  四框架非全 running 仅 1 次、内存可用均值 **3.23GB**、温度均值 24.6℃；
+- 模式切换 **60~70 秒**量级（67.1s / 63.2s），exp.2 真机验证通过；
+- 协议端 900s 自愈死循环修复（2.2.276）：1000s+ 观察 0 掉线、900s 超时点无杀进程；
+- QQ 非官方协议端会话被服务端回收约 2~3h/次（中位 2.3h），属服务端策略。
+
+### 五、构建产物（2.2.278 / versionCode 446，debug 签名 CN=Botagent）
+
+- 发布目录：`D:\buildtest\release\upload278\`（full.apk / single.apk / frameworks.zip /
+  SHA256SUMS-v1.1.2.txt / RELEASE-v1.1.2.md）；
+- full.apk：572,218,188 B（545.7 MB），SHA256
+  `1d062d54e02173a5940dce5e80d1790dbdd58eda7daadeeac7a309358b71a642`，APK 内框架包
+  astrbot/demo/koishi/nonebot2/yunzai；
+- single.apk：377,370,632 B（359.9 MB），SHA256
+  `473f110f03ad88a38c0326ba475f306e567f346604d2fb7be5ad709295593a6d`，无框架包；
+- frameworks.zip：194,847,316 B（185.8 MB），SHA256
+  `faa07ddf19a5316e60f63259b8edc79d8601ca7447da1054ba9c0b9ec718adf8`，14 条目、无反斜杠条目；
+- 校验：两 APK `versionName=2.2.278 / versionCode=446`；`apksigner` 证书 CN=Botagent，
+  SHA-256 `A8:86:67:4E:E7:1B:26:50:62:A5:31:75:F3:D3:3C:3F:A3:43:5C:65:B6:E1:22:57:77:6C:C4:57:51:D1:62:16`
+  （与 2.2.276 / 2.2.277 发布包同证书 → 可覆盖升级）；SHA256SUMS-v1.1.2.txt 与三件套一致；
+- APK 内 `assets/aibot/{mode_switch,official_channel,webui,qq_bot}.py`、`config.default.json`、
+  `assets/console.html` 与源码 SHA256 一致；dex 含 `ModeSwitchManager`/`MODE switch `/`restart frameworks`/
+  `modeSwitchState`/`ProtoRetryPolicy`/`official_channel` 符号；
+- 构建前临时移走 `release-keystore.properties` 强制 debug 签名，构建后已恢复；
+  **未上传 GitHub、未 push、未 adb install**（设备保持 exp.2 验证版本不动）。
+
+### 六、版本元数据与文档
+
+- `version.json`：version=2.2.278 / code=446 / versionCode=446；
+- `apk_src_v2/AndroidManifest.xml`：versionName=2.2.278 / versionCode=446；
+- 新增文档：`docs/mode-switch.md`、`docs/official-bot-channel.md`、`docs/proto-retry.md`、
+  `docs/experimental-backlog.md`（`docs/README.md` 索引更新）；
+- `docs/releases/RELEASE-v1.1.2.md` 更新为 2.2.278；`README.md` / `docs/release-checklist.md` 版本口径同步；
+- 仓库（main）：exp.1 / exp.2 / 官方通道改动与新文档已同步（逐文件 SHA256 一致）；experimental 分支未动。
+
+## 2.2.277-exp.2（实验版，不发布，C 线）
+
+- 模式切换自动重启框架（修 2026-12-12 发现的「切回内置机器人后 AstrBot 仍 takeover、双收消息」）：
+  - 根因：`bot_mode.txt` 只决定内置机器人跑不跑，已运行框架的启动参数（`ARKSTAR_FW_MODE`、
+    AstrBot aiocqhttp 平台开关、是否依赖 3001）不会变；切回 builtin 后旧 takeover 框架仍连着 3001；
+  - 新增「生效模式」：`builtin` 时框架一律按 **capability** 启动（不接 OneBot、AstrBot 关平台），
+    `framework` 时按单框架「接管/仅能力」配置启动（`Frameworks.effectiveMode`）；
+  - 模式**真正变化**时自动重启：`builtin ↔ framework` 重启全部运行中的框架（先全 stop 再全 start）；
+    `framework` 下单框架「接管↔仅能力」变化只重启该框架；重复设置相同值不重启；
+    没有运行中的框架只记日志不启动；失败只记日志、不阻塞模式切换（总等待预算 180s）；
+  - 控制通道只用 App 内 Java 接口（`Frameworks.stop/start`），不用 `fw_sleep/fw_wake`
+    （那两个只服务空闲休眠/唤醒），不 `am force-stop`、不重启 App、不重启协议端；
+    AstrBot takeover 启动的 `ensureAstrBotBridge` 在无界面上下文（模式切换路径）改为
+    写配置但跳过协议端重启；
+  - UI（控制台）：切换期间显示「正在重启框架…（进度）」并轮询 `modeSwitchState()`，
+    完成 toast 摘要（已重启/排队/未就绪）；页面重进可接续显示；框架卡片模式切换解析 JSON 并提示自动重启；
+  - 日志：Java logcat/botagent `MODE switch <to><-<from> restart frameworks: [ids]`
+    + 完成行 `ready/queued/failed/elapsed`；Python webui `[mode] MODE switch ...`；
+  - 状态/请求文件：`files/aibot/mode_switch_state.json` / `mode_switch_req.json`；
+  - 旧值兼容：`bot_mode.txt` 的 `astrbot` 仍映射为 `framework`；`bot_mode.txt` 改为原子写。
+- 新增/改动文件：`aibot/mode_switch.py`（新增，纯逻辑）、`aibot/webui.py`（/api/settings bot_mode
+  分支：真正变化才写请求/日志/停内置机器人）、`ModeSwitchManager.java`（新增）、
+  `Frameworks.java`（effectiveMode + 启动/等待/状态接入 + frameworkModeSet 返回 previous/running +
+  桥接无界面跳过协议端重启）、`MainActivity.java`（`modeSwitchState()` 桥 + 单框架模式自动重启）、
+  `BotService.java`（启动模式切换监听）、`RuntimeManager.AIBOT_FILES`（+mode_switch.py）、
+  `NativeMainActivity.java`（原生控制页提示）、`console.html`（进度/轮询/toast）
+- 文档：新增 `docs/mode-switch.md`（行为/边界/日志/回滚/已验证-未验证）、
+  `docs/experimental-backlog.md`（本特性标 🧪）；`docs/README.md` 索引
+- 自测（构建机，**未 adb install、未动设备**）：
+  - `tools/test_mode_switch.py` 10/10 断言通过（归一化/astrbot 兼容/同值不切换/请求体/running id）；
+  - console.html 内嵌 JS `node --check`、Python `py_compile`/pyflakes（无新增未定义名）、
+    全部 Java `javac -source 8 -target 8` + android-34 编译通过；
+  - `tools/preflight.py --fix` 全过（含源码→buildtest 同步）
+- 版本元数据：version.json（version=2.2.277-exp.2 / versionCode=9002）；
+  apk_src_v2/AndroidManifest.xml（versionName=2.2.277-exp.2 / versionCode=9002）
+- 构建产物（实验版，不进发布通道）：`D:\buildtest\exp\Arkstar-Host-2.2.277-exp.2-full.apk`，
+  572,218,188 B（545.7 MB），SHA256
+  `86e25e2f5bc6bd9b4c6f6395714d5b24f03198591453f9c30067d51afcbae97a`；
+  full 版（APK 内框架包 astrbot/demo/koishi/nonebot2/yunzai），
+  **debug 签名**（CN=Botagent，cert SHA256 `a886674e...` 与 `debug.keystore` 一致，非正式 key）；
+  versionName=2.2.277-exp.2 / versionCode=9002；classes.dex 含
+  `ModeSwitchManager`/`MODE switch `/`restart frameworks`/`modeSwitchState` 符号；
+  `assets/aibot/mode_switch.py|webui.py`、`assets/console.html` 与源码 SHA256 一致
+  （构建前临时移走 `release-keystore.properties` 强制 debug 签名，构建后已恢复）
+- 未验证（设备正做 NapCat 长稳只读观察，本轮明确不装机）：真机 builtin↔framework 切换后是否
+  消除双收消息、AstrBot 平台禁用是否生效、四框架重启耗时/低内存表现、协议端离线排队、
+  单框架接管↔仅能力互换
+- → 后续：设备安装 exp.2 后**真机验证通过**（builtin→framework 67.1s、framework→builtin 63.2s、
+  无双收、桥 6198 正常，见 V-2026-12-12-022），已并入 `2.2.278` 正式版。
+
+## 2.2.277-exp.1（实验版，不发布，C 线）
+
+- 低速快速登录重试（替代「need_qr 15 分钟停协议端后死等人工扫码」）：
+  - 触发：沿用 2.2.277 的 guard 条件（need_qr 持续 ≥15 分钟 或 10 分钟内登录失败 ≥5 次）
+    → 记 `proto_guard.flag`、停协议端、发「已停止自动重试」通知（不变）；
+  - 新增：停止后每 `interval_min`（默认 30 分钟）尝试一次**快速登录**——只走
+    `ProtocolHeal.StartTask` 重启协议端（脚本里 `NAPCAT_QUICK_ACCOUNT` 用历史账号免扫码登录），
+    **不生成/不刷新二维码**（不移动 `.napcat_secret`、不删 `qrcode.png`、不调用任何出码入口）；
+    每次观察窗口 3 分钟（10s 轮询 nap_state / 3001）；
+  - 成功 online → 立即清 `need_qr.flag`/`proto_guard.flag`/通知/重试状态，恢复正常；
+  - 失败 → 记录日志（`files/aibot/proto_retry.log`：时间|attempt|result）→ 再把协议端停回去，
+    保持停止态等下一个间隔；预算 = `max_hours`（默认 6 小时）且最多 12 次（6h ÷ 30min，
+    两者任一先到即停），用完后保留 need_qr，并补一条「多次重试失败，请扫码」高优先级通知（只补一次）；
+  - 串行保证：`IN_RETRY` + `IN_HEAL` 双保护，尝试前先清残留并等自愈线程退出，
+    **不会并发重启**；协议端已 online（含 3001 已监听）或用户正在扫码/验证
+    （qrcode_scanned/initializing/captcha/verification/verify/new_device）时不打断、不消耗次数；
+  - 用户介入优先：`clearNeedQrForRestart`（App 扫码/重启）与 webui `_clear_need_qr`
+    （restart_napcat/qr_restart/relogin）会删重试状态，正在跑的尝试检测到后放弃、不杀协议端
+- 配置（`files/aibot/config.json`，缺省即实验默认）：`proto_retry = {enabled:true,
+  interval_min:30, max_hours:6}`；`interval_min` 夹取 10~1440、`max_hours` 夹取 1~72，
+  非法回退默认；`enabled=false` 时与 2.2.277 行为完全一致（不建状态、不重试、只等人工扫码）
+- 新增/改动文件：`apk_src_v2/src/com/botagent/ProtoRetryPolicy.java`（新增，纯调度策略，
+  无 Android 依赖）、`ProtocolHeal.java`（重试调度/状态/日志/清理）、`AlertNotifier.java`
+  （新增「多次重试失败」通知 id=2004 + 独立去重标记 `retry_exhausted.flag`）、
+  `ProcessJanitor.napPhase()`（读 webui nap_phase 用于「扫码中不打断」）
+- 文档：新增 `docs/proto-retry.md`（策略/配置/状态文件/风险/回滚/已验证-未验证）；
+  `config.example.json` 增加 `proto_retry` 段
+- 自测（构建机，**未 adb install、未动设备**）：
+  - `tools/test_proto_retry.py`：javac+java 跑 `ProtoRetryPolicyTest` 27/27 断言通过
+    （默认值/夹取/12 次预算/6h 边界/时钟回拨/自定义 10min×1h）；
+  - `tools/preflight.py --fix`：Python 66 文件/JS/Java 编译、密钥扫描、assets 卫生、
+    源码→buildtest 同步、版本一致性**全过**；
+  - APK 校验：versionName=2.2.277-exp.1 / versionCode=9001，debug 签名
+    （CN=Botagent，cert SHA256 `a886674e...` 与 `debug.keystore` 一致，**非正式 key**）；
+    classes.dex 含 `ProtoRetryPolicy`/`proto_retry.state`/`retry_exhausted.flag` 符号；
+    `assets/aibot/qq_bot.py|webui.py|config.default.json|proto_restart.py` 与源码 SHA256 一致
+    （**Python 侧零改动，NapCat 在线路径零变化**）
+- 版本元数据：version.json（version=2.2.277-exp.1 / versionCode=9001）；
+  apk_src_v2/AndroidManifest.xml（versionName=2.2.277-exp.1 / versionCode=9001）
+- 构建产物（实验版，不进发布通道）：`D:\buildtest\exp\Arkstar-Host-2.2.277-exp.1-full.apk`，
+  572,205,729 B（545.7 MB），SHA256 `e4d6fb46dd6a6dce05765015ed63b8e30bab5480a8f22f54b208201ca08907f2`；
+  full 版（APK 内框架包 astrbot/demo/koishi/nonebot2/yunzai），debug 签名
+- 未验证（本轮明确不做，设备正做 NapCat 参数实验）：真机「掉线→guard→30 分钟一次快速登录」
+  全流程、真实风控下快速登录成功率、用户扫码与重试收尾竞态；正式版是否启用需单独评审
+- → 后续：已并入 `2.2.278` 正式版（默认 `enabled=true`，可用配置关闭；真实掉线重试全流程仍待长稳观察）。
+
+## 2.2.278 初版构建（2026-12-10，未发布，versionCode 445）
+
+- 新增腾讯官方 QQ 机器人通道（C 线，**默认关闭**）：`aibot/official_channel.py`
+  - Token：`POST https://api.bot.qq.com/app/getAppAccessToken`（appId/clientSecret）→
+    access_token（7200s，提前 60s 刷新），请求头 `Authorization: QQBot <token>`
+  - WS：`GET /gateway` → op10 Hello → op2 Identify（token=`QQBot <token>`，
+    intents=33554432 / `GROUP_AND_C2C_EVENT`）→ op1 心跳 / op11 ACK；断线 3/5/10/20/30/60s
+    指数退避重连；op7/op9 主动重连（op6 Resume 未实现，断线期间事件会丢）
+  - 事件：`GROUP_AT_MESSAGE_CREATE`（群 @）/ `C2C_MESSAGE_CREATE`（单聊）；
+    解析 group_openid / member_openid / content / id
+  - 发送：群 `POST /v2/groups/{group_openid}/messages`、单聊
+    `POST /v2/users/{openid}/messages`，body `{content, msg_type:0, msg_id, msg_seq}`；
+    本轮只做纯文本（图片/富媒体未接，改回文字）；CQ 码发送前清理
+  - 配额：被动回复群 5 次/60min、单聊 4 次/60min；主动消息 20 条/分钟、1000 条/群/天；
+    超限/接口错误只记日志并返回失败，不崩溃
+  - 状态落盘 `files/aibot/official_status.json`（connected / bot_name / last_error / 计数），供 WebUI 读取
+- 配置（`config.json` 新增 section，默认关闭）：`official_bot = {enabled:false, app_id:"",
+  client_secret:"", intents:33554432, owner_openids:[]}`；`proto_backend` 增加 `official` 选项。
+  只有 enabled 且 AppID/Secret 都填了才切换到官方通道；只开开关不填密钥会回退 NapCat（避免弄哑）
+- `qq_bot.py` 集成：official 启用时启动官方通道线程，事件合成 OneBot v11 事件走现有
+  技能→能力路由→模型管线，回复经官方 API 发回；openid→稳定数字 uid 映射（owner_openids 映射主人），
+  group_openid→稳定 gid 并在 @ 时动态放行；official 模式下**不连 NapCat 3001**、
+  跳过 NapCat 健康检查/自愈，避免双回复；默认关闭时全部为死代码，现有 NapCat 链路不变
+  - 官方模式图片回复降级为纯文本（`_reply` / `QQStream.finish` / `_send_images` 加开关分支）
+- WebUI：`GET/POST /api/official/config`（secret 回显打码，空/****** 表示不修改）、
+  `GET /api/official/status`；控制台「设置」页新增「官方 QQ 机器人（备用通道）」卡片
+  （开关 / AppID / ClientSecret / 主人 openid / 保存 / 状态 / 说明）
+- 打包：`RuntimeManager.AIBOT_FILES` 增加 `official_channel.py`；
+  `aibot/config.default.json` 与 `config.example.json` 增加 `official_bot` 段
+- 文档：新增 `docs/official-bot-channel.md`（注册/配置/限制/与 NapCat 关系/WebUI API/测试步骤/待验证清单）；
+  `docs/proto-backends.md` 补充 official 后端说明
+- 自测：`tools/test_official_channel.py` 15/15 通过（配置归一化、token 缓存/提前刷新、
+  WS 帧解析与事件分发、发送 path/body、被动窗口与 20/min 配额、OneBotShim 回执；
+  不需要 AppID、不连腾讯）；preflight 全过
+- 版本元数据：version.json（version=2.2.278 / code=445 / versionCode=445）；
+  apk_src_v2/AndroidManifest.xml（versionName=2.2.278 / versionCode=445）
+- 构建：full 版 debug 签名 APK（CN=Botagent，与 2.2.276/2.2.277 发布包同证书，可覆盖升级）：
+  `D:\buildtest\Arkstar-Host-2.2.278-full.apk`，572,201,633 B（545.7 MB），
+  SHA256 `50835d2eb5ab412ac09c20e42f5a0a2ac949a0b05f1b49199856e1c7cb4f4514`；
+  APK 内 `assets/aibot/official_channel.py` / `qq_bot.py` / `webui.py` / `console.html`
+  与源码一致；versionCode=445 / versionName=2.2.278；**未 adb install、未动设备**
+  → 该 445 初版仅内部构建，正式发布以 446 为准（同名路径已被 2.2.278/446 正式包覆盖）。
+- 待验证（用户后续配置真实 AppID 后做）：真实 token / WS READY / 群 @ / 单聊收发 /
+  被动窗口超限日志 / 断线重连 / 关开关回退 NapCat；真机联调时建议先保持 `proto_backend=napcat`
+
 ## 2.2.277（2026-12-09）
 
 - P0 掉线通知（Java）：新增 `AlertNotifier`，独立 Channel `arkstar_alerts`（IMPORTANCE_HIGH）；

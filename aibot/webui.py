@@ -35,6 +35,12 @@ import urllib.parse
 import agent
 import shared_files as _sf
 
+# 模式切换判断（纯逻辑，单独文件方便单测；缺失时下面有内置兜底）
+try:
+    import mode_switch as _mode_switch
+except Exception:  # pragma: no cover
+    _mode_switch = None
+
 # P0/P1 审计修复：协议端彻底重启 + /data/local/tmp 脚本补装（旧包缺模块时降级不影响主流程）
 try:
     import proto_restart
@@ -1809,6 +1815,86 @@ def _cfg_write(d):
         raise RuntimeError("没有可写的配置文件")
 
 
+# ---------------- 腾讯官方 QQ 机器人（/api/official/*，C 线，默认关闭） ----------------
+OFFICIAL_INTENTS_DEFAULT = 1 << 25
+
+
+def _official_raw_cfg():
+    """读 config.json 的 official_bot 段（永远返回 dict）。"""
+    cfg = _cfg_read()
+    raw = cfg.get("official_bot") if isinstance(cfg, dict) else None
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _official_cfg_view():
+    """配置回显：client_secret 永远打码，只回 secret_set。"""
+    raw = _official_raw_cfg()
+    try:
+        intents = int(raw.get("intents") or OFFICIAL_INTENTS_DEFAULT)
+    except Exception:
+        intents = OFFICIAL_INTENTS_DEFAULT
+    owners = raw.get("owner_openids")
+    if isinstance(owners, str):
+        owners = [x for x in re.split(r"[,\s]+", owners) if x]
+    elif not isinstance(owners, (list, tuple)):
+        owners = []
+    secret = str(raw.get("client_secret") or "").strip()
+    return {
+        "enabled": bool(raw.get("enabled")),
+        "app_id": str(raw.get("app_id") or ""),
+        "client_secret": "******" if secret else "",
+        "secret_set": bool(secret),
+        "intents": intents,
+        "owner_openids": [str(x) for x in owners],
+    }
+
+
+def _official_status_paths():
+    """qq_bot 把连接状态写在本机 aibot 目录；这里找最新的一份。"""
+    paths = []
+    for p in _live_cfg_paths():
+        d = os.path.dirname(p)
+        sp = os.path.join(d, "official_status.json")
+        if sp not in paths:
+            paths.append(sp)
+    return paths
+
+
+def _official_status_view():
+    cfg = _official_raw_cfg()
+    enabled = bool(cfg.get("enabled"))
+    configured = bool(str(cfg.get("app_id") or "").strip()
+                      and str(cfg.get("client_secret") or "").strip())
+    status = {}
+    for sp in _official_status_paths():
+        try:
+            with open(sp, encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict) and int(d.get("ts") or 0) >= int(status.get("ts") or 0):
+                status = d
+        except Exception:
+            continue
+    now = int(time.time())
+    ts = int(status.get("ts") or 0)
+    age = (now - ts) if ts else None
+    connected = bool(status.get("connected")) and age is not None and age < 180
+    return {
+        "ok": True,
+        "enabled": enabled,
+        "configured": configured,
+        "active": bool(enabled and configured),
+        "connected": connected,
+        "bot_name": str(status.get("bot_name") or ""),
+        "last_error": str(status.get("last_error") or ""),
+        "ts": ts,
+        "age": age,
+        "sent": int(status.get("sent") or 0),
+        "send_fail": int(status.get("send_fail") or 0),
+        "msgs_in": int(status.get("msgs_in") or 0),
+        "note": "保存后需重启内置机器人（qq_bot）生效；默认关闭不影响 NapCat",
+    }
+
+
 # ---------------- 邮件通知（/api/mail：读写 config.json 的 alert_email 段） ----------------
 def _mail_state():
     """alerts 模块记录的发送状态（last_ok / last_error），读不到就当空。"""
@@ -2033,6 +2119,14 @@ def _restart_qq_bot_process():
 
 
 
+def _bot_mode_normalize(mode):
+    """builtin | framework（旧值 astrbot 兼容映射为 framework）。"""
+    if _mode_switch is not None:
+        return _mode_switch.normalize(mode)
+    v = str(mode or "").strip().lower()
+    return "framework" if v in ("astrbot", "framework") else "builtin"
+
+
 def _bot_mode_read():
     """当前机器人接管模式：builtin（内置，默认）| framework（任意框架）。
     旧值 astrbot 兼容映射为 framework。"""
@@ -2040,17 +2134,85 @@ def _bot_mode_read():
         p = _HOME_ROOT + "/aibot/bot_mode.txt"
         with open(p, encoding="utf-8") as f:
             v = f.read().strip().lower()
-        return "framework" if v in ("astrbot", "framework") else "builtin"
+        return _bot_mode_normalize(v)
     except Exception:
         return "builtin"
 
 
 def _bot_mode_write(mode):
-    mode = str(mode).strip().lower()
-    mode = "framework" if mode in ("astrbot", "framework") else "builtin"
-    with open(_HOME_ROOT + "/aibot/bot_mode.txt", "w", encoding="utf-8") as f:
+    mode = _bot_mode_normalize(mode)
+    # 原子写：Java 侧每 2 秒读这个文件，避免读到半截内容
+    p = _HOME_ROOT + "/aibot/bot_mode.txt"
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         f.write(mode)
+        f.flush()
+        try:
+            _os_paths.fsync(f.fileno())
+        except Exception:
+            pass
+    _os_paths.replace(tmp, p)
     return mode
+
+
+def _mode_log(msg):
+    """模式切换日志：走 stdout（App 会收进 logcat），失败不影响主流程。"""
+    try:
+        print("[mode] %s" % msg, flush=True)
+    except Exception:
+        pass
+
+
+def _mode_framework_states():
+    """读 files/frameworks/<id>/.state.json → {id: state}；只看已安装框架的落盘状态。"""
+    out = {}
+    try:
+        base = _os_paths.path.join(_HOME_ROOT, "frameworks")
+        for name in sorted(_os_paths.listdir(base)):
+            try:
+                p = _os_paths.path.join(base, name, ".state.json")
+                with open(p, encoding="utf-8") as f:
+                    st = json.load(f)
+                if isinstance(st, dict):
+                    out[name] = st
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return out
+
+
+def _mode_running_frameworks():
+    """运行中的框架 id（仅用于日志；真正重启由 Java 侧决定）。"""
+    if _mode_switch is not None:
+        return _mode_switch.running_ids(_mode_framework_states())
+    return [k for k, v in _mode_framework_states().items()
+            if isinstance(v, dict) and str(v.get("status") or "") == "running"]
+
+
+def _mode_switch_request(old, new):
+    """写模式切换请求给 Java（files/aibot/mode_switch_req.json），返回请求时间戳(ms)。
+
+    Java 侧 ModeSwitchManager 轮询到后：先停全部运行中的框架，再按新模式的启动参数
+    全部拉起，等待就绪（有超时）。这里只写请求，不阻塞 HTTP 响应。
+    """
+    try:
+        ts = int(time.time() * 1000)
+        payload = ({"from": _bot_mode_normalize(old), "to": _bot_mode_normalize(new),
+                    "ts": ts}
+                   if _mode_switch is None
+                   else _mode_switch.request_payload(old, new, ts))
+        d = _os_paths.path.join(_HOME_ROOT, "aibot")
+        _os_paths.makedirs(d, exist_ok=True)
+        p = _os_paths.path.join(d, "mode_switch_req.json")
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f)
+        _os_paths.replace(tmp, p)
+        return ts
+    except Exception as e:
+        _mode_log("ERROR 写 mode_switch_req 失败: %s" % e)
+        return 0
 
 
 def _model_status():
@@ -2568,6 +2730,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             try:
                 self._json(_mail_get())
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
+        _official_get_path = urllib.parse.urlparse(self.path).path
+        if _official_get_path == "/api/official/config":
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                self._json({"ok": True, "cfg": _official_cfg_view()})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+            return
+
+        if _official_get_path == "/api/official/status":
+            if not self._authorized():
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                self._json(_official_status_view())
             except Exception as e:
                 self._json({"ok": False, "error": str(e)[:200]})
             return
@@ -3694,6 +3879,74 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._json({"ok": True})
             return
 
+        if path == "/api/official/config" and self.command == "POST":
+            # 官方 QQ 机器人配置：{enabled, app_id, client_secret, owner_openids, intents}
+            # client_secret 回显是掩码；提交空/****** 表示保持原值不变。
+            if not self._guard_dangerous():
+                return
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception as e:
+                self._json({"ok": False, "error": "解析失败: %s" % e})
+                return
+            if not isinstance(body, dict):
+                self._json({"ok": False, "error": "body 必须是 JSON 对象"})
+                return
+            upd = {}
+            try:
+                if "enabled" in body:
+                    upd["enabled"] = bool(body.get("enabled"))
+                if "app_id" in body:
+                    app_id = str(body.get("app_id") or "").strip()
+                    if app_id and not app_id.isdigit():
+                        self._json({"ok": False, "error": "AppID 必须是数字"})
+                        return
+                    upd["app_id"] = app_id
+                if "client_secret" in body:
+                    secret = str(body.get("client_secret") or "").strip()
+                    if secret and secret != "******":
+                        if len(secret) < 8:
+                            self._json({"ok": False, "error": "ClientSecret 长度不足"})
+                            return
+                        upd["client_secret"] = secret
+                if "owner_openids" in body:
+                    owners = body.get("owner_openids")
+                    if isinstance(owners, str):
+                        owners = [x for x in re.split(r"[,\s]+", owners) if x]
+                    elif not isinstance(owners, (list, tuple)):
+                        self._json({"ok": False, "error": "owner_openids 必须是数组"})
+                        return
+                    upd["owner_openids"] = [str(x).strip() for x in owners
+                                            if str(x).strip()]
+                if "intents" in body:
+                    try:
+                        intents = int(body.get("intents"))
+                    except Exception:
+                        self._json({"ok": False, "error": "intents 必须是整数"})
+                        return
+                    if intents <= 0:
+                        self._json({"ok": False, "error": "intents 必须大于 0"})
+                        return
+                    upd["intents"] = intents
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:200]})
+                return
+            try:
+                cfg = dict(_cfg_read())
+                sec = cfg.get("official_bot")
+                sec = dict(sec) if isinstance(sec, dict) else {}
+                sec.update(upd)
+                cfg["official_bot"] = sec
+                _cfg_write(cfg)
+            except Exception as e:
+                self._json({"ok": False, "error": "保存失败: %s" % str(e)[:200]})
+                return
+            view = _official_cfg_view()
+            self._json({"ok": True, "cfg": view,
+                        "note": "已保存；重启内置机器人（qq_bot）后生效"})
+            return
+
         if path == "/api/alert_test" and self.command == "POST":
             try:
                 import alerts as _alerts
@@ -4001,6 +4254,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": "解析失败: %s" % e})
                 return
             cfg = _cfg_read()
+            _mode_extra = {}
             if "mode" in body:
                 _mv = str(body.get("mode") or "").strip().lower()
                 if _mv in ("normal", "r18", "j", "e", "auto"):
@@ -4012,11 +4266,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return
             if "bot_mode" in body:
                 try:
+                    _old_mode = _bot_mode_read()
                     _mv = _bot_mode_write(body.get("bot_mode"))
                     cfg["bot_mode"] = _mv
-                    if _mv != "builtin":
-                        # framework（含旧值 astrbot）：立刻停掉内置机器人，避免双回复
-                        _restart_qq_bot_process()
+                    _changed = (_old_mode != _mv)
+                    _mode_extra = {"bot_mode": _mv, "bot_mode_changed": _changed}
+                    if _changed:
+                        # 模式真正变化才触发：默认值/同值重设都不重启框架
+                        _running = _mode_running_frameworks()
+                        _mode_log("MODE switch %s<-%s restart frameworks: %s"
+                                  % (_mv, _old_mode, _running))
+                        _ts = _mode_switch_request(_old_mode, _mv)
+                        _mode_extra["bot_mode_switch_ts"] = _ts
+                        _mode_extra["bot_mode_switch_frameworks"] = _running
+                        if _mv != "builtin":
+                            # framework（含旧值 astrbot）：立刻停掉内置机器人，避免双回复
+                            _restart_qq_bot_process()
                 except Exception as e:
                     self._json({"ok": False, "error": "写 bot_mode 失败: %s" % e})
                     return
@@ -4064,7 +4329,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 cfg["rotate_count"] = max(0, int(body["rotate_count"]))
             try:
                 _cfg_write(cfg)
-                self._json({"ok": True, "r18_prefetch": bool(cfg.get("r18_prefetch"))})
+                _resp = {"ok": True, "r18_prefetch": bool(cfg.get("r18_prefetch"))}
+                _resp.update(_mode_extra)
+                self._json(_resp)
             except Exception as e:
                 self._json({"ok": False, "error": str(e)})
             return

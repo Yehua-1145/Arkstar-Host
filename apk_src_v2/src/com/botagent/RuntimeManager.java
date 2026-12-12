@@ -556,7 +556,8 @@ public class RuntimeManager implements Runnable {
     private static final String[] AIBOT_FILES = {
             "agent.py", "config.py", "console.py", "prefetch.py", "prefetch.bin",
             "qq_bot.py", "webui.py", "qq_system.py", "a11y_backend.py", "skills.py", "capability.py", "shared_files.py", "alerts.py", "qq_system_ai.py", "market_astrbot.py", "market_koishi.py", "plugin_broker.py", "plugin_ui.py", "framework_auth.py",
-            "proto_restart.py", "device_scripts.py"
+            "proto_restart.py", "device_scripts.py", "official_channel.py",
+            "mode_switch.py"
     };
     private static final String[] AIBOT_ASSETS = {"bili_avatar.png", "welcome.gif"};
     /** 内置技能定义：assets/aibot/skills/ -> files/aibot/skills/（skills.py 里另有兜底副本） */

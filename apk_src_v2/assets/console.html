@@ -701,7 +701,7 @@ button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
 
       <div class="card" data-jump="mode">
         <h3>接管</h3>
-        <div class="hint" style="margin-top:0">同一个 QQ 只能有一个机器人在回消息。选『框架接管』后内置机器人会停掉，由当前运行的框架处理消息。</div>
+        <div class="hint" style="margin-top:0">同一个 QQ 只能有一个机器人在回消息。选『框架接管』后内置机器人会停掉，由当前运行的框架处理消息；切回内置机器人时，运行中的框架会以「仅能力」自动重启（不接 QQ、不抢消息）。接管方式真正变化时框架会自动重启，切换期间请稍候。</div>
         <div id="c-mode" class="hint" style="margin-top:6px">读取中…</div>
         <div id="c-mode-run" class="hint" style="margin-top:6px"></div>
         <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
@@ -1073,6 +1073,21 @@ button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
         <button class="ghost" id="btn-mode">切换模式</button>
       </div>
 
+      <div class="card">
+        <h3>官方 QQ 机器人（备用通道）</h3>
+        <div class="hint" style="margin-top:0">腾讯官方机器人通道：NapCat 掉线时，内置机器人可改用它收发消息。默认关闭；开启后内置机器人不再连 NapCat（其它框架仍走 NapCat）。需先在 q.qq.com 创建机器人并把它加进群。</div>
+        <div class="row"><span>启用官方通道</span><span id="official-sw" class="sw"><i></i></span></div>
+        <div class="hint">AppID</div>
+        <input id="official-appid" class="mi" inputmode="numeric" autocomplete="off" placeholder="q.qq.com → 开发设置">
+        <div class="hint">ClientSecret（已设置时留空表示不修改）</div>
+        <input id="official-secret" class="mi" type="password" autocomplete="new-password" placeholder="AppSecret">
+        <div class="hint">主人 openid（逗号分隔；官方单聊只回这些人）</div>
+        <input id="official-owners" class="mi" autocomplete="off" placeholder="可先留空，只测群 @">
+        <button class="savebtn" id="btn-official-save">保存</button>
+        <div class="hint" id="official-status">状态：未读取</div>
+        <div class="hint" id="official-msg"></div>
+      </div>
+
       <div class="card" id="sleep-card" style="display:none">
         <h3>低配设备框架休眠</h3>
         <div class="hint" style="margin-top:0">低配设备上自动休眠空闲框架省内存，调用时自动唤醒（首次慢几十秒）</div>
@@ -1441,6 +1456,7 @@ function show(v){
     mountTab("settings");
     devLoad();
     sleepLoad();
+    try { officialLoad(); } catch (e) {}
     afterMotion(function(){
       if (view !== "settings") return;
       loadMoreSettings();
@@ -2525,9 +2541,19 @@ function cModeHasAstrbot(){
 }
 function cModeStatusPaint(){
   var el = $("c-mode-run");
+  var b = $("c-mode-builtin"), f = $("c-mode-framework");
+  if (b) b.classList.toggle("on", CMODE === "builtin");
+  if (f) f.classList.toggle("on", CMODE === "framework");
   if (!el) return;
-  var run = cModeRunningNames();
   el.style.color = "";
+  if (CMODE_SW.active){
+    el.textContent = "正在重启框架…";
+    el.style.color = "var(--amber)";
+    var ab0 = $("c-mode-astrbot");
+    if (ab0) ab0.style.display = cModeHasAstrbot() ? "" : "none";
+    return;
+  }
+  var run = cModeRunningNames();
   if (run.length){
     if (CMODE === "framework"){
       el.textContent = "已接管：" + run.join(" / ");
@@ -2544,9 +2570,89 @@ function cModeStatusPaint(){
   }
   var ab = $("c-mode-astrbot");
   if (ab) ab.style.display = cModeHasAstrbot() ? "" : "none";
-  var b = $("c-mode-builtin"), f = $("c-mode-framework");
-  if (b) b.classList.toggle("on", CMODE === "builtin");
-  if (f) f.classList.toggle("on", CMODE === "framework");
+}
+/* 模式真正变化后，Java 侧会停/起运行中的框架；这里轮询进度，展示「正在重启框架…」。 */
+var CMODE_SW = {active:false, start:0, ts:0, timer:null, saw:false, onDone:null};
+function cModeSwitchMsg(text, color){
+  var msg = $("c-mode-msg");
+  if (!msg) return;
+  msg.textContent = text || "";
+  msg.style.color = color || "";
+}
+function cModeSwitchStop(){
+  if (CMODE_SW.timer){ clearInterval(CMODE_SW.timer); CMODE_SW.timer = null; }
+  CMODE_SW.active = false;
+}
+function cModeSwitchFinish(st){
+  if (!CMODE_SW.active) return;
+  var cb = CMODE_SW.onDone;
+  cModeSwitchStop();
+  var phase = (st && st.phase) ? String(st.phase) : "";
+  if (phase === "done"){
+    var text = (st && st.message) ? String(st.message) : "框架已重启";
+    cModeSwitchMsg("已切换：" + text, "");
+    toast("已切换；" + text);
+  } else if (phase === "timeout"){
+    cModeSwitchMsg("切换已生效；框架重启等待超时，请到「框架」页确认状态", "var(--amber)");
+    toast("框架重启等待超时，请留意框架状态");
+  } else {
+    cModeSwitchMsg("切换已生效；暂未收到框架重启状态，请到「框架」页确认", "var(--amber)");
+  }
+  try { cModeStatusPaint(); } catch (e) {}
+  if (typeof cb === "function"){ try { cb(st); } catch (e) {} }
+  try { fwLoad(); } catch (e) {}
+}
+function cModeSwitchTick(){
+  if (!CMODE_SW.active) return;
+  var st = null;
+  try { st = fwJson(call("modeSwitchState")); } catch (e) { st = null; }
+  var now = Date.now();
+  var fresh = !!(st && Number(st.ts || 0) >= CMODE_SW.ts - 2000);
+  if (fresh && st.busy){
+    CMODE_SW.saw = true;
+    var txt = st.message ? String(st.message) : "正在重启框架…";
+    cModeSwitchMsg("正在重启框架…（" + txt + "）");
+    try { cModeStatusPaint(); } catch (e) {}
+    return;
+  }
+  if (fresh && (st.phase === "done" || st.phase === "error")){
+    cModeSwitchFinish(st);
+    return;
+  }
+  if (!CMODE_SW.saw && now - CMODE_SW.start > 15000){
+    cModeSwitchFinish({phase: "nostate"});
+    return;
+  }
+  if (now - CMODE_SW.start > 200000){
+    cModeSwitchFinish({phase: "timeout"});
+  }
+}
+function cModeSwitchStart(opts){
+  if (!fwHasBridge("modeSwitchState")) return false;
+  if (CMODE_SW.active) return true;
+  opts = opts || {};
+  CMODE_SW.active = true;
+  CMODE_SW.start = Date.now();
+  CMODE_SW.ts = Number(opts.ts || 0) || (Date.now() - 5000);
+  CMODE_SW.saw = false;
+  CMODE_SW.onDone = (typeof opts.onDone === "function") ? opts.onDone : null;
+  cModeSwitchMsg(opts.msg || "正在重启框架…");
+  try { cModeStatusPaint(); } catch (e) {}
+  cModeSwitchTick();
+  if (CMODE_SW.active && !CMODE_SW.timer){
+    CMODE_SW.timer = setInterval(cModeSwitchTick, 1500);
+  }
+  return true;
+}
+/* 页面重进/轮询时如果 Java 侧正在重启框架，接着显示进度 */
+function cModeSwitchResume(){
+  if (CMODE_SW.active) return;
+  if (!fwHasBridge("modeSwitchState")) return;
+  var st = null;
+  try { st = fwJson(call("modeSwitchState")); } catch (e) { st = null; }
+  if (st && st.busy && Number(st.ts || 0) > 0){
+    cModeSwitchStart({ts: Number(st.ts), msg: st.message || "正在重启框架…"});
+  }
 }
 function cModePaint(mode){
   CMODE = cModeNormalize(mode);
@@ -2563,6 +2669,7 @@ async function cModeLoad(){
   try{
     var s = await api("/api/settings");
     cModePaint((s && s.bot_mode) || "builtin");
+    try { cModeSwitchResume(); } catch (e) {}
     try { headKick(); } catch (e) {}
   }catch(e){
     if (!CMODE_READY && $("c-mode")) $("c-mode").textContent = "状态读取中…（稍后重试）";
@@ -2577,27 +2684,44 @@ async function cModeSet(mode){
   if (msg){ msg.textContent = "切换中…"; msg.style.color = ""; }
   var target = mode;
   try{
-    await api("/api/settings", {method:"POST", headers:{"Content-Type":"application/json"},
+    var r = await api("/api/settings", {method:"POST", headers:{"Content-Type":"application/json"},
                                 body: JSON.stringify({bot_mode: target})});
-    cModePaint(target);
+    var real = cModeNormalize((r && r.bot_mode) || target);
+    cModePaint(real);
     try { headKick(); } catch (e) {}
+    var changed = !!(r && r.bot_mode_changed);
+    if (changed && cModeSwitchStart({
+          ts: Number((r && r.bot_mode_switch_ts) || 0),
+          msg: "正在重启框架…",
+          onDone: function(){ try { cModeLoad(); } catch (e) {} }
+        })){
+      return;   // 进度由 cModeSwitchTick 更新，完成时 toast
+    }
+    if (r && typeof r.bot_mode_changed !== "undefined" && !changed){
+      if (msg){
+        msg.textContent = "当前已经是" + (real === "builtin" ? "内置机器人接管" : "框架接管")
+          + "，模式未变化（重复设置不会重启框架）";
+        msg.style.color = "";
+      }
+      toast("模式未变化");
+      return;
+    }
+    // 兜底：老 webui 没有 bot_mode_changed 字段（行为同 2.2.277-exp.1）
     var run = cModeRunningNames();
     if (msg){
-      if (target === "builtin"){
+      if (real === "builtin"){
         msg.textContent = "已切回内置机器人：几秒内会自动重新连接";
-      } else if (CMODE === "framework" && !run.length){
+      } else if (!run.length){
         msg.textContent = "已切到框架接管，但没有框架在运行；机器人不会回消息，请先启动一个框架";
         msg.style.color = "var(--amber)";
-      } else if (target === "astrbot"){
-        msg.textContent = "已切到 AstrBot 接管" + (run.length ? "：" + run.join(" / ") : "");
       } else {
-        msg.textContent = "已切到框架接管" + (run.length ? "：" + run.join(" / ") : "");
+        msg.textContent = "已切到框架接管：" + run.join(" / ");
       }
     }
-    if (target !== "builtin" && CMODE === "framework" && !run.length){
+    if (real !== "builtin" && !run.length){
       toast("没有框架在运行，机器人不会回消息；请先启动一个框架");
     } else {
-      toast(target === "builtin" ? "已切回内置机器人" : "已切换接管方式");
+      toast(real === "builtin" ? "已切回内置机器人" : "已切换接管方式");
     }
   }catch(e){
     if (msg){ msg.textContent = "切换失败：" + e.message; msg.style.color = "var(--red)"; }
@@ -2670,6 +2794,8 @@ bindIf("mail-ssl", "click", function(){
   const el = $("mail-ssl");
   if (el) el.classList.toggle("on");
 });
+bindIf("official-sw", "click", function(){ officialToggle(); });
+bindIf("btn-official-save", "click", function(){ officialSave(); });
 
 $("root-sw").onclick = function(){
   const on = !$("root-sw").classList.contains("on");
@@ -2924,6 +3050,89 @@ async function mailTest(){
   }finally{
     mailSetBusy(false);
   }
+}
+
+/* ---------- 官方 QQ 机器人（/api/official/*，C 线；默认关闭） ---------- */
+let OFFICIAL_BUSY = false;
+
+function officialSetBusy(on, msg){
+  OFFICIAL_BUSY = !!on;
+  const b = $("btn-official-save");
+  if (b) b.disabled = !!on;
+  if (msg !== undefined && $("official-msg")) $("official-msg").textContent = msg || "";
+}
+
+function officialForm(){
+  return {
+    enabled: !!($("official-sw") && $("official-sw").classList.contains("on")),
+    app_id: $("official-appid") ? $("official-appid").value.trim() : "",
+    client_secret: $("official-secret") ? $("official-secret").value : "",
+    owner_openids: $("official-owners") ? $("official-owners").value.trim() : ""
+  };
+}
+
+function officialPaintStatus(d){
+  const el = $("official-status");
+  if (!el) return;
+  if (!d){ el.textContent = "状态：读取失败"; return; }
+  let s;
+  if (!d.enabled) s = "状态：已关闭（NapCat 模式不受影响）";
+  else if (!d.configured) s = "状态：已开启，但 AppID / ClientSecret 未填完整";
+  else if (d.connected) s = "状态：已连接" + (d.bot_name ? "（" + d.bot_name + "）" : "");
+  else s = "状态：未连接" + (d.last_error ? "（" + d.last_error + "）" : "（等待重连）");
+  if (d.enabled && d.connected){
+    s += " · 收 " + (d.msgs_in || 0) + " / 发 " + (d.sent || 0) +
+         (d.send_fail ? " / 失败 " + d.send_fail : "");
+  }
+  el.textContent = s;
+}
+
+async function officialLoad(){
+  try{
+    const d = await api("/api/official/config");
+    const c = (d && d.cfg) || {};
+    if ($("official-sw")) $("official-sw").classList.toggle("on", !!c.enabled);
+    if ($("official-appid")) $("official-appid").value = c.app_id || "";
+    if ($("official-secret")){
+      $("official-secret").value = "";
+      $("official-secret").placeholder = c.secret_set ? "已设置（留空不修改）" : "AppSecret";
+    }
+    if ($("official-owners")) $("official-owners").value = (c.owner_openids || []).join(", ");
+  }catch(e){
+    if ($("official-msg")) $("official-msg").textContent = "读取配置失败：" + e.message;
+  }
+  try{
+    officialPaintStatus(await api("/api/official/status"));
+  }catch(e){
+    officialPaintStatus(null);
+  }
+}
+
+async function officialSave(silent){
+  if (OFFICIAL_BUSY) return false;
+  officialSetBusy(true, "保存中…");
+  try{
+    const d = await apiPost("/api/official/config", officialForm());
+    if (!d || !d.ok) throw new Error((d && d.error) || "保存失败");
+    await officialLoad();
+    officialSetBusy(false, (d.note || "已保存") + "；重启内置机器人后生效");
+    if (!silent) toast("官方通道配置已保存");
+    return true;
+  }catch(e){
+    officialSetBusy(false, "保存失败：" + e.message);
+    if (!silent) toast("保存失败");
+    return false;
+  }
+}
+
+async function officialToggle(){
+  if (OFFICIAL_BUSY) return;
+  const on = !($("official-sw") && $("official-sw").classList.contains("on"));
+  if ($("official-sw")) $("official-sw").classList.toggle("on", on);
+  const ok = await officialSave(true);
+  if (!ok) await officialLoad();   /* 存失败就把开关恢复成服务端的真实状态 */
+  toast(ok ? (on ? "已开启官方通道（重启机器人生效）" : "已关闭官方通道（重启机器人生效）")
+           : "保存失败");
 }
 
 /* ---------- 模型接入：载入 + 自动保存 ---------- */
@@ -7029,21 +7238,24 @@ function fwModeSet(id, mode){
   if (!id || (mode !== "takeover" && mode !== "capability")) return;
   if (!fwHasBridge("frameworkModeSet")) return;
   var r = call("frameworkModeSet", id, mode);
-  var rs = String(r == null ? "" : r).trim();
-  if (rs.toLowerCase() !== "ok"){
-    toast(rs || "切换失败");
+  var o = fwJson(r);
+  if (!o || !o.ok){
+    toast((o && o.error) || String(r == null ? "" : r).trim() || "切换失败");
     return;
   }
   FW_MODES[id] = mode;
-  var running = false;
-  for (var i = 0; FW_LIST && i < FW_LIST.length; i++){
-    if (String(FW_LIST[i].id || "") !== id) continue;
-    var s = String(FW_LIST[i].status || (FW_ST[id] && FW_ST[id].status) || "");
-    running = (s === "running");
-    break;
-  }
-  toast("已切换，重启框架生效" + (running ? "（框架运行中，需重启）" : ""));
   try { fwPaint(); } catch (e) {}
+  if (o.restarting && fwHasBridge("modeSwitchState")){
+    toast("正在重启框架…");
+    cModeSwitchStart({
+      ts: 0,
+      msg: "正在重启框架 " + String(o.previous || mode) + "→" + mode + "…",
+      onDone: function(){ try { fwLoad(); } catch (e) {} }
+    });
+    return;
+  }
+  toast(String(o.message || (o.changed ? "已保存，下次启动生效" : "模式未变化")));
+  try { fwLoad(); } catch (e) {}
 }
 
 /* ---------- 框架卡片简介（固定文案） ---------- */

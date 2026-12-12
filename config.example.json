@@ -15,6 +15,11 @@
   "feedback_email": "you@example.com",
   "bili_url": "https://space.bilibili.com/你的UID",
   "allow_remote": false,
+  "caps": {
+    "_说明": "能力桥（可选，默认关）：开启后技能没命中的消息会按 priority 依次问其它框架",
+    "enabled": false,
+    "priority": ["astrbot", "nonebot2", "koishi", "yunzai"]
+  },
   "smtp": {
     "host": "smtp.qq.com",
     "port": 465,
@@ -24,5 +29,19 @@
   },
   "r18_prefetch": false,
   "r18_allowed_uids": [],
-  "r18_allowed_groups": []
+  "r18_allowed_groups": [],
+  "official_bot": {
+    "_说明": "腾讯官方 QQ 机器人通道（C 线，默认关）：NapCat 掉线时内置机器人改用它收发；详见 docs/official-bot-channel.md",
+    "enabled": false,
+    "app_id": "",
+    "client_secret": "",
+    "intents": 33554432,
+    "owner_openids": []
+  },
+  "proto_retry": {
+    "_说明": "实验版 2.2.277-exp.1：need_qr 15 分钟停协议端后，每 interval_min 只重启协议端试一次快速登录（不生成/刷新二维码），max_hours 或 12 次后彻底停止；enabled=false 与 2.2.277 行为完全一致；详见 docs/proto-retry.md",
+    "enabled": true,
+    "interval_min": 30,
+    "max_hours": 6
+  }
 }

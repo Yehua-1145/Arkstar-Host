@@ -28,12 +28,19 @@ final class AlertNotifier {
     static final int ID_TEST = 2002;
     /** 协议端被重试限制停掉后的提醒 id（另立一条，便于和普通掉线区分）。 */
     static final int ID_RETRY_STOP = 2003;
+    /** 低速重试预算用完（6 小时/12 次仍失败）后的「请扫码」提醒 id。 */
+    static final int ID_RETRY_EXHAUSTED = 2004;
 
     private AlertNotifier() {
     }
 
     private static File flagFile(Context ctx) {
         return new File(ctx.getFilesDir(), "aibot/qq_alert.flag");
+    }
+
+    /** 「多次重试仍失败」通知的去重标记（与首次掉线/停止重试各自独立）。 */
+    private static File exhaustedFlagFile(Context ctx) {
+        return new File(ctx.getFilesDir(), "aibot/retry_exhausted.flag");
     }
 
     private static void ensureChannel(Context ctx) {
@@ -110,6 +117,32 @@ final class AlertNotifier {
         android.util.Log.i(TAG, "ALERT 已发测试通知 id=" + ID_TEST);
     }
 
+    /**
+     * 2.2.277-exp.1：低速快速登录重试的 6 小时/12 次预算用完，仍没恢复 online ——
+     * 补一条「多次重试失败，请扫码」通知（单独去重标记，同一次掉线只补一次）。
+     */
+    static void notifyRetryExhausted(Context ctx, String detail) {
+        try {
+            File f = exhaustedFlagFile(ctx);
+            if (f.exists()) {
+                return;
+            }
+            post(ctx, ID_RETRY_EXHAUSTED, "Arkstar：QQ 多次重试仍掉线",
+                    "已多次自动重试仍失败，请打开 App 扫码恢复（已停止自动重试）", true);
+            File d = f.getParentFile();
+            if (d != null) {
+                d.mkdirs();
+            }
+            java.io.FileWriter w = new java.io.FileWriter(f, false);
+            w.write((System.currentTimeMillis() / 1000L) + "|retry_exhausted|"
+                    + (detail == null ? "" : detail) + "\n");
+            w.close();
+            android.util.Log.i(TAG, "ALERT 已发「多次重试失败」通知 " + detail);
+        } catch (Throwable t) {
+            android.util.Log.i(TAG, "ALERT 发多次重试失败通知失败 " + t);
+        }
+    }
+
     /** 恢复 online / 用户点了扫码重启：撤掉通知并清掉去重标记。 */
     static void clearQqOffline(Context ctx) {
         try {
@@ -118,11 +151,17 @@ final class AlertNotifier {
                 //noinspection ResultOfMethodCallIgnored
                 f.delete();
             }
+            File ex = exhaustedFlagFile(ctx);
+            if (ex.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                ex.delete();
+            }
             NotificationManager nm = (NotificationManager)
                     ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
                 nm.cancel(ID_OFFLINE);
                 nm.cancel(ID_RETRY_STOP);
+                nm.cancel(ID_RETRY_EXHAUSTED);
             }
             android.util.Log.i(TAG, "ALERT 已清除掉线提醒状态");
         } catch (Throwable t) {

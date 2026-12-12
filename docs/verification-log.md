@@ -573,3 +573,19 @@ logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
   夜间无人扫码时离线 7~17 小时；通知/限流/扫码恢复链路实测有效。
 - 结论：宿主与框架层稳定；QQ 掉线为服务端会话回收，非本地 bug；企业/工作室场景应使用官方通道或企微/Webhook 兜底。
 - 报告：docs/longrun-2.2.277.md
+
+## V-2026-12-12-022 · 2.2.278 模式切换自动重启框架真机验证（exp.2）
+
+- 设备小米 6（LineageOS 18.1/Android 11/6GB），已安装 `2.2.277-exp.2`（versionCode 9002，
+  debug 签名 CN=Botagent）验证包；本轮发布代理只做构建/同步，**未 adb install、未改动设备**。
+- 切换实测（控制台「接管」卡片，四框架运行中）：
+  1) `builtin → framework`：**67.1 秒**完成（运行中框架全部停 → 按 takeover 重启 → 就绪）；
+  2) `framework → builtin`：**63.2 秒**完成（运行中框架全部按 capability 重启，AstrBot 关 aiocqhttp 平台）；
+  3) 切回 builtin 后同一条群消息**无双收**：修复前 AstrBot takeover 仍连 3001，会和内置机器人同时回复，
+     本版切回后只由内置机器人回复一次；
+  4) **能力桥 6198 正常**，四框架 capability 链路可用。
+- 日志：Java `MODE switch builtin<-framework restart frameworks: [...]` +
+  `MODE switch ... -> done ready=[...] queued=[] failed=[] elapsed=Ns`；Python `[mode] MODE switch ...`。
+- 结论：exp.2 模式切换修复合入 2.2.278 正式版；切换耗时 60~70 秒量级，无双收消息，能力桥正常。
+- 基线数据：68.4h 长稳（4049 采样、0 缺口、四框架异常 1 次、内存均值 3.23GB）见 V-2026-12-11-021；
+  协议端 900s 自愈死循环修复（2.2.276）见 V-2026-12-08-018。

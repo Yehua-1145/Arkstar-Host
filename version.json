@@ -1,10 +1,10 @@
 {
-  "version": "2.2.277",
-  "code": 444,
+  "version": "2.2.278",
+  "code": 446,
   "name": "Arkstar Host",
-  "notes": "v1.1.3：P0 掉线体验修复——QQ 掉线/需扫码时发高优先级通知（一次掉线只提醒一次）；控制台概览显示醒目横幅+大图二维码并支持远程 /api/qq/qr 取码；登录失败重试限制（10 分钟内失败≥5 次或需扫码≥15 分钟则停协议端，避免整夜空转重试）。",
+  "notes": "v1.1.2 正式版 2.2.278：模式切换自动重启框架（修复切回内置机器人后框架仍接管、双收消息）；协议端快速登录重试（实验特性并入）；腾讯官方 QQ Bot 备用通道（默认关闭，需 AppID/Secret）；继承 2.2.276 协议端 900s 自愈死循环修复与 2.2.277 掉线通知/远程二维码/失败限流。",
   "apk": "https://github.com/Yehua-1145/Arkstar-Host/releases",
   "hot": "",
   "page": "https://github.com/Yehua-1145/Arkstar-Host/releases",
-  "versionCode": 444
+  "versionCode": 446
 }

@@ -13,6 +13,8 @@
 - [通信通道](communication-channels.md)
 - [OneBot 端口约定](onebot-port.md)
 - [协议端后端（NapCat / 无障碍兜底）](proto-backends.md)
+- [接管模式切换自动重启框架（实验 🧪）](mode-switch.md)
+- [实验特性 backlog](experimental-backlog.md)
 - [离线与热更新](offline-and-hotupdate.md)
 - [NapCat 注入说明](napcat-inject.md)
 
