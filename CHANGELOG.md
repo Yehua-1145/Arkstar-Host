@@ -1,5 +1,139 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.279（2026-12-12，v1.1.2 正式版 · 替换 v1.1.2 资产）
+
+> 本版 = `2.2.278` 正式版 + `2.2.277-exp.3`（图片工具前缀门控 + 能力分发超时 8s→3s）真机验证后并入，
+> 并追加 **IPv4 优先**网络修复（部分网络 IPv6 不可达时模型调用 63.8s → 1.9s）。
+> 正式包 versionName=2.2.279 / versionCode=447。
+> 发布方式：**不新开 Release**，用本版三件套**替换已发布 GitHub Release `v1.1.2` 的资产**
+> （`full.apk` / `single.apk` / `frameworks.zip` / `SHA256SUMS-v1.1.2.txt` / `RELEASE-v1.1.2.md`）。
+
+### 一、图片工具前缀门控（本版核心，修「聊天乱发图 / 打包图」）
+
+- 现象：普通聊天（如「晚上好」）被模型误判成图片请求，自动 `send_image` / `random_local_image` 发图，
+  甚至调 `zip_files` 打包图片上传；
+- 规则：每个 turn 取本轮用户消息，去掉 `[CQ:at,...]`（@机器人）、开头 `@昵称`、开头 `/`（含全角）与
+  首尾空白后，`startswith(前缀)` 命中任一前缀才放行：默认 `["搜发", "来张图", "搜车牌号"]`；
+  `config.json` 的 `image_tool_prefixes` 可改（热读取，改配置不用重启），空列表 `[]` = 禁用全部搜图工具，
+  缺省/非法值回退默认三前缀；
+- 双层拦截：
+  1) 能力层：未放行时 `agent._tools_for_session()` **不把**搜图/发图/打包工具加入发给模型的 tools；
+  2) 分发层：模型硬调时 `agent.execute_tool()` 返回
+     `{"ok": false, "error": "当前消息不是图片请求（需以 搜发/来张图/搜车牌号 开头）"}`，绝不执行；
+- 门控集合：定稿 8 个 `gallery_preview / eh_search / jm_search / web_search / send_image /
+  send_image_file / zip_files / send_file`，另把同一图片链路的 `safe_preview / random_local_image /
+  eh_safe_search / eh_download / jm_download / find_images` 一并纳入
+  （不一起拦住，普通聊天仍可能被 `safe_preview` 自动发图）；
+- 放行时行为不变（NORMAL/E/J/AUTO、访客 restricted 裁剪、成人图源授权逻辑都不动）；表情包、`run_shell`、
+  文件读写、`screenshot`、`send_sms`、`set_volume`、`open_app`、无障碍/OCR/UI、`remember` 等不受门控；
+- 日志：每轮 `IMGTOOL gate allow prefix=<命中前缀>` /
+  `IMGTOOL gate deny prefix=<前缀集合> text=<清洗后文本，截断 30 字>`；
+- 新增/改动：`aibot/agent.py`（门控实现）；`aibot/config.default.json`、`config.example.json`
+  （`image_tool_prefixes`）；`tools/test_image_gate.py`（新增）；`tools/preflight.py`
+  （`aibot/*.json` 一并同步进 buildtest，修 APK 内默认配置长期停留在旧版）；
+  `tools/test_broker.py`、`tools/test_caps.py`（超时默认值）；`docs/image-tool-gate.md`（新增）、
+  `docs/README.md`、`docs/experimental-backlog.md`（🧪）。
+
+### 二、IPv4 优先（修「IPv6 不可达时模型调用卡 60 秒」）
+
+- 现象：部分网络 IPv6 路由不可达，但 Python/requests 默认按解析顺序先连 IPv6，
+  连接要等满超时才回退 IPv4；表现为软件内聊天「卡死」，实测 `/api/agent/chat`「你好」**63.8 秒**；
+- 修复：`aibot/agent.py` 在 `socket.setdefaulttimeout(30)` 之后新增 `_prefer_ipv4()`——
+  包装 `socket.getaddrinfo`，对 `AF_UNSPEC` 查询把 `AF_INET` 结果排到 `AF_INET6` 之前，
+  IPv6 不可达时快速回退 IPv4；异常静默、不改其它行为，IPv6 可达网络仍可正常使用；
+- 实测：同设备同网络 `/api/agent/chat`「你好」**63.8s → 1.9s**（V-2026-12-12-024）；
+- 影响面：所有走 Python `socket` / `urllib` / `requests` 的出站请求（模型 API、市场抓取、
+  插件下载等）统一受益，各调用点无需改动。
+
+### 三、能力分发超时 8s → 3s（闲聊不再等框架）
+
+- `aibot/capability.py`：`DEFAULT_TIMEOUT` 8.0 → **3.0**（`caps.timeout` 可覆盖，0.2~60s）；
+- `aibot/plugin_broker.py`：`DEFAULT_TIMEOUT` 8.0 → **3.0**（`broker.timeout` 可覆盖，0.1~60s）；
+- `config.default.json` / `config.example.json` 补 `caps.timeout` / `broker.timeout` 默认值与注释；
+- `tools/test_broker.py`、`tools/test_caps.py` 的默认值断言/注释同步为 3.0。
+
+### 四、真机验收与自测
+
+- exp.3 真机（小米 6 / LineageOS 18.1 / Android 11 / 6GB）门控实测：
+  `你好` / `晚上好` → `IMGTOOL gate deny`，SSE 无 tool 事件、**无图片上传**（本次修复目标）；
+  `来张图` / `搜车牌号` / `搜发` → `IMGTOOL gate allow`，图片链路工具正常下发（V-2026-12-12-023）；
+- 被测 exp.3 APK 内 `assets/aibot/{agent,capability,plugin_broker}.py`、`config.default.json`
+  SHA256 与源码逐字节一致（85 个 aibot 文件），确认真机验证的就是待合并代码；
+- 网络修复实测：IPv6 不可达网络下 `/api/agent/chat`「你好」**63.8s → 1.9s**（V-2026-12-12-024）；
+- 构建机自测：`tools/test_image_gate.py` **61/61**、`tools/test_broker.py` **108/108**、
+  `tools/test_caps.py` **114/114**；`tools/preflight.py --fix` 全部通过（1 项 console.html 体积告警，正常）。
+
+### 五、发布产物（D:\buildtest\release\upload279\）
+
+- 构建：`build-two-editions.ps1 -Edition both -PackFrameworkZip -Version 2.2.279`
+  （构建时临时移走 `release-keystore.properties` 强制 debug 签名，构建后恢复）；
+- `full.apk` 全内置版 / `single.apk` 单机版 / `frameworks.zip` 框架包：
+  `full.apk` 545.7 MB（572,226,525 B）/ `single.apk` 359.9 MB（377,374,873 B）/ `frameworks.zip` 185.8 MB（194,847,317 B）；
+- 签名：debug 证书 `CN=Botagent`（SHA-256 `A8:86:67…D1:62:16`），与 v1.1.1 / v1.1.2 发布包同证书，
+  可覆盖升级（versionCode 447 > 446/444）；
+- 校验：versionName=2.2.279 / versionCode=447；`SHA256SUMS-v1.1.2.txt` 与三件产物一致；
+- **未上传 GitHub、未 push、未 adb install**。
+
+## 2.2.277-exp.3（2026-12-12，实验版，不发布，C 级）
+
+> 单一目的：修「普通聊天（如「晚上好」）被模型误判成图片请求、自动发图 / 打包图片」。
+> 实验版 versionCode=9003，不进更新通道；真机验收通过后才考虑并回正式版。
+
+### 一、搜图类工具前缀门控（用户定稿）
+
+- 规则：每个 turn 取本轮用户消息，去掉 `[CQ:at,...]`（@机器人）、开头的 `@昵称`、
+  开头的 `/`（含全角）与首尾空白后，`startswith(前缀)` 命中任一前缀才放行：
+  默认 `["搜发", "来张图", "搜车牌号"]`；`config.json` 的 `image_tool_prefixes` 可改（热读取，
+  改配置不用重启），空列表 `[]` = 禁用全部搜图工具；缺省/非法值回退默认三前缀。
+- 双层拦截：
+  1) 能力层：未放行时 `agent._tools_for_session()` **不把**搜图/发图/打包工具加入发给模型的 tools；
+  2) 分发层：模型硬调时 `agent.execute_tool()` 返回
+     `{"ok": false, "error": "当前消息不是图片请求（需以 搜发/来张图/搜车牌号 开头）"}`，绝不执行。
+  放行时行为不变：NORMAL / E / J / AUTO 模式、访客（restricted）权限裁剪、成人图源授权逻辑都不动。
+- 门控集合：定稿 8 个 `gallery_preview / eh_search / jm_search / web_search /
+  send_image / send_image_file / zip_files / send_file`，另把同一图片链路的
+  `safe_preview / random_local_image / eh_safe_search / eh_download / jm_download / find_images`
+  一并纳入（否则普通聊天仍可能被 `safe_preview` 自动发图）。
+- 不受门控：表情包（走 QQ 通道/插件层，不是 agent tool）、`run_shell`、文件读写、
+  `screenshot`、`send_sms`、`set_volume`、`open_app`、无障碍/OCR/UI、`remember` 等。
+- 日志：每轮打印 `IMGTOOL gate allow prefix=<命中前缀>` 或
+  `IMGTOOL gate deny prefix=<前缀集合> text=<清洗后文本，截断 30 字>`。
+- 新增/改动文件：`aibot/agent.py`（门控实现）；`aibot/config.default.json`、
+  `config.example.json`（`image_tool_prefixes`）；`tools/test_image_gate.py`（新增）；
+  `tools/preflight.py`（`aibot/*.json` 一并同步进 buildtest）；`tools/test_broker.py`、
+  `tools/test_caps.py`（超时默认值）；`docs/image-tool-gate.md`（新增）、
+  `docs/README.md`、`docs/experimental-backlog.md`（🧪）。
+
+### 二、能力分发超时 8s → 3s（闲聊不该等框架）
+
+- `aibot/capability.py`：`DEFAULT_TIMEOUT` 8.0 → **3.0**（`caps.timeout` 可覆盖，0.2~60s）；
+- `aibot/plugin_broker.py`：`DEFAULT_TIMEOUT` 8.0 → **3.0**（`broker.timeout` 可覆盖，0.1~60s）；
+- `config.default.json` / `config.example.json` 补 `caps.timeout` / `broker.timeout` 默认值与注释；
+- `tools/test_broker.py` 默认值断言同步为 3.0，`tools/test_caps.py` 注释同步。
+
+### 三、自测（构建机，未 adb install、未动设备）
+
+- `tools/test_image_gate.py` **61/61** 通过（前缀匹配 / 去 @ 与斜杠 / 空配置 /
+  工具列表过滤 / 硬校验 JSON / 非图片工具不受影响 / 热读取 / 日志格式）；
+- 相邻模块回归：`tools/test_broker.py` **108/108**、`tools/test_caps.py` **114/114** 通过
+  （含超时默认值改为 3.0 的断言）；
+- `tools/preflight.py --fix` 全过（Python 语法+未定义名、JS、javac、密钥、assets、同步、版本）；
+  同时修了 preflight 同步遗漏：`aibot/*.json`（如 `config.default.json`）之前不同步进
+  buildtest，导致 APK 内默认配置长期停在旧版；现在与 `.py` 一起同步；
+- 构建产物：`D:\buildtest\exp\Arkstar-Host-2.2.277-exp.3-full.apk`
+  - 大小 **572,226,525 B**（545.7 MB），SHA256
+    `fcb18bfe5b0810a12fe73e6c1c17b12a88844ec83537881b68529c6f4bb33028`；
+  - versionName=`2.2.277-exp.3` / versionCode=`9003`；APK 内框架包
+    astrbot/demo/koishi/nonebot2/yunzai，`assets/aibot/` 85 个文件；
+  - **debug 签名**：CN=Botagent，cert SHA-256
+    `a886674ee71b265062a53175f3d33c3fa3435c65b6e12257776cc45751d16216`（与 debug.keystore 一致）；
+  - APK 内 `assets/aibot/{agent,capability,plugin_broker}.py`、`config.default.json`
+    解包 SHA256 与源码一致（门控代码与默认前缀已进包）；
+  - 构建前临时移走 `D:\buildtest\release-keystore.properties` 强制 debug 签名，构建后已恢复；
+- 版本元数据：`version.json`、`apk_src_v2/AndroidManifest.xml`、
+  `D:\buildtest\AndroidManifest.xml` 均为 `2.2.277-exp.3` / `9003`；
+- **未 push、未 adb install、未动设备**（设备保持 exp.2 验证版本）。
+
 ## 2.2.278（2026-12-12，v1.1.2 正式版）
 
 > 本版 = `2.2.277` 基线 + `2.2.278` 官方 QQ Bot 通道（初版 12-10 构建）

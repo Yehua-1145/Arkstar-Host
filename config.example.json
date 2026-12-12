@@ -16,10 +16,21 @@
   "bili_url": "https://space.bilibili.com/你的UID",
   "allow_remote": false,
   "caps": {
-    "_说明": "能力桥（可选，默认关）：开启后技能没命中的消息会按 priority 依次问其它框架",
+    "_说明": "能力桥（可选，默认关）：开启后技能没命中的消息会按 priority 依次问其它框架；timeout=单能力 HTTP 超时秒数（默认 3，2.2.277-exp.3 从 8s 下调）",
     "enabled": false,
-    "priority": ["astrbot", "nonebot2", "koishi", "yunzai"]
+    "priority": ["astrbot", "nonebot2", "koishi", "yunzai"],
+    "timeout": 3
   },
+  "broker": {
+    "_说明": "插件中间人（可选，默认关）：按 chain 依次尝试 astrbot / 宿主能力 / 本地技能；timeout=单节点超时秒数（默认 3，2.2.277-exp.3 从 8s 下调）",
+    "enabled": false,
+    "chain": ["astrbot", "host_caps", "skills"],
+    "timeout": 3,
+    "failure_threshold": 3,
+    "cooldown": 60
+  },
+  "_image_tool_prefixes说明": "搜图类工具（gallery_preview / eh_search / jm_search / web_search / send_image / send_image_file / zip_files / send_file）只有用户消息以这些前缀开头才可用；[] = 禁用全部搜图工具；详见 docs/image-tool-gate.md",
+  "image_tool_prefixes": ["搜发", "来张图", "搜车牌号"],
   "smtp": {
     "host": "smtp.qq.com",
     "port": 465,

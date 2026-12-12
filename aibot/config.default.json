@@ -24,8 +24,10 @@
   "sys_max_per_hour": 10,
   "sys_no_retry": true,
   "sys_use_ai": false,
+  "image_tool_prefixes": ["搜发", "来张图", "搜车牌号"],
   "caps": {
     "enabled": false,
-    "priority": ["astrbot", "nonebot2", "koishi", "yunzai"]
+    "priority": ["astrbot", "nonebot2", "koishi", "yunzai"],
+    "timeout": 3
   }
 }

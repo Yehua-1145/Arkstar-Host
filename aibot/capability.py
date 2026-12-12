@@ -9,7 +9,8 @@
     标记 stale，框架重新 register 后清除）。
   · 分发：一条文本按优先级（默认 astrbot -> nonebot2 -> koishi -> yunzai，
     可用 config.json 的 caps.priority 覆盖）依次问各框架的桥
-    （HTTP POST 到注册时给的 endpoint，8 秒超时，失败自动问下一个）。
+    （HTTP POST 到注册时给的 endpoint，默认 3 秒超时、失败自动问下一个；
+    config.json 的 caps.timeout 可覆盖）。
   · 日志 / 限流：谁命中、耗时、错误都写 files/aibot/caps.log；
     每来源每分钟最多 60 次。
 
@@ -53,7 +54,7 @@ import urllib.request
 # 常量（协议第 6 节的默认值）
 # ---------------------------------------------------------------------------
 DEFAULT_PRIORITY = ["astrbot", "nonebot2", "koishi", "yunzai"]
-DEFAULT_TIMEOUT = 8.0            # 单个能力 HTTP 超时（秒）
+DEFAULT_TIMEOUT = 3.0            # 单个能力 HTTP 超时（秒；2.2.277-exp.3 从 8s 下调）
 DEFAULT_RATE_LIMIT = 60          # 每来源每分钟次数
 DEFAULT_RATE_WINDOW = 60.0
 MAX_TEXT_CHARS = 2000            # 能力输入长度上限

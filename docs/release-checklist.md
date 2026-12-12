@@ -1,15 +1,17 @@
-# v1.1.2 发布检查清单（2026-12-12，APK 2.2.278）
+# v1.1.2 发布检查清单（2026-12-12，APK 2.2.279 · 替换 v1.1.2 资产）
 
-> APK 2.2.278（versionCode 446）· 发布包使用 debug 签名（CN=Botagent）保证覆盖升级 · 单机版 / 全内置版 / 框架包
-> 功能基线继承 v1.1.2（2.2.276）与 2.2.277 验收结果；2.2.278 为 v1.1.2 最终发布版
-> （模式切换自动重启框架 / 协议端快速登录重试 / 官方 QQ Bot 通道并入，官方通道默认关闭）。
+> APK 2.2.279（versionCode 447）· 发布包使用 debug 签名（CN=Botagent）保证覆盖升级 · 单机版 / 全内置版 / 框架包
+> 功能基线继承 v1.1.2（2.2.276）与 2.2.277 验收结果；2.2.279 为 v1.1.2 最终发布版，
+> **用于替换 GitHub Release v1.1.2 的资产**（Release 本体不新开、版本号不变）。
+> （图片工具前缀门控并入 + 能力分发超时 8s→3s；模式切换自动重启框架 / 协议端快速登录重试 /
+> 官方 QQ Bot 通道默认关闭）。
 
 ## 一、功能验收（真机 小米 6 / Android）
 
 | 项目 | 结果 | 证据 |
 |---|---|---|
 | 全内置版内置包导入 | ✅ | 扩展页直接列 4 个框架并导入成功 |
-| 安装/升级 | ✅ | 同 debug 证书覆盖安装（versionCode 446 > 444，不卸载、不清数据） |
+| 安装/升级 | ✅ | 同 debug 证书覆盖安装（versionCode 447 > 446 > 444，不卸载、不清数据） |
 | 扫码登录 → QQ 在线 | ✅ | /api/qq online=true, nap_state=online |
 | 内置机器人聊天 | ✅ | 私聊回复正常 |
 | 技能（消息类） | ✅ | dice/reminder/file_save |
@@ -20,6 +22,9 @@
 | 框架 Koishi | ✅ | 3001 连接 + arkstar-ai 聊天回复 + 能力桥注册 |
 | 框架 Yunzai | ✅ | 3001 连接 + arkstar-ai 插件随包 |
 | 框架接管模式 | ✅ | 内置/框架接管切换；顶栏 10s 轮询；停止后显示"无框架运行" |
+| 图片工具前缀门控（2.2.279，本版核心） | ✅ | exp.3 真机：你好/晚上好 deny、来张图/搜车牌号/搜发 allow、无图片上传（V-2026-12-12-023）；单测 61/61 |
+| IPv4 优先（2.2.279，修 IPv6 卡顿） | ✅ | IPv6 不可达网络实测 /api/agent/chat「你好」63.8s → 1.9s（V-2026-12-12-024）；agent.py `_prefer_ipv4()` 已进包 |
+| 能力分发超时 3s（2.2.279） | ✅ 单测 | test_broker 108/108、test_caps 114/114（默认值断言 8→3） |
 | 模式切换自动重启框架（2.2.278） | ✅ | exp.2 真机：builtin→framework 67.1s、framework→builtin 63.2s、无双收、能力桥 6198 正常（V-2026-12-12-022） |
 | 掉线通知/远程二维码/限流（2.2.277） | ✅ | 真实掉线端到端（V-2026-12-09-020）：通知可见、/api/qq/qr 新鲜 200/过期 404、15 分钟停协议端 |
 | 协议端快速登录重试（2.2.278） | ✅ 构建/单测 | ProtoRetryPolicyTest 27/27；真实掉线→重试全流程待观察（exp.2 验证期间未触发） |
@@ -42,13 +47,13 @@
 | 脱敏 | ✅ APK 内无真实 QQ/序列号/token；截图已打码；仓库无密钥 |
 | 第三方声明 | ✅ THIRD_PARTY_NOTICES.md（框架/协议端/市场/运行时） |
 | 合规文档 | ✅ docs/legal-compliance.md、市场抓取限速 60s |
-| README | ✅ 下载/版本说明/已知限制/签名口径已更新到 v1.1.2（2.2.278） |
-| SHA256SUMS | ✅ SHA256SUMS-v1.1.2.txt 与发布件一致（full 1d062d54e021… / single 473f110f03ad… / frameworks faa07ddf19a5…） |
-| 版本一致性 | ✅ AndroidManifest 446/2.2.278、version.json（code=versionCode=446）、页面版本一致 |
-| APK 内容一致性 | ✅ assets/aibot/{mode_switch,official_channel,webui,qq_bot}.py、config.default.json、assets/console.html 与源码 SHA256 一致 |
-| 体积 | 单机版 359.9 MB / 全内置版 545.7 MB / 框架包 185.8 MB |
-| 发布资料 | ✅ docs/releases/RELEASE-v1.1.2.md（2.2.278）与 upload278 内副本一致 |
-| 未执行动作 | ✅ 未上传 GitHub、未 push git、未 adb install（设备保持 exp.2 验证版本不动） |
+| README | ✅ 下载/版本说明/已知限制/签名口径已更新到 v1.1.2（2.2.279） |
+| SHA256SUMS | ✅ SHA256SUMS-v1.1.2.txt 与发布件一致（full ad69501ddaea… / single 009ec6e4bfdb… / frameworks 684962341cb4…） |
+| 版本一致性 | ✅ AndroidManifest 447/2.2.279、version.json（code=versionCode=447）、页面版本一致 |
+| APK 内容一致性 | ✅ assets/aibot/{agent,capability,plugin_broker,mode_switch,official_channel}.py、config.default.json（含 image_tool_prefixes / timeout 3）、assets/console.html 与源码 SHA256 一致 |
+| 体积 | 单机版 359.9 MB（377,374,873 B）/ 全内置版 545.7 MB（572,226,525 B）/ 框架包 185.8 MB（194,847,317 B） |
+| 发布资料 | ✅ docs/releases/RELEASE-v1.1.2.md（2.2.279）与 upload279 内副本一致 |
+| 未执行动作 | ✅ 未上传 GitHub、未 push git、未 adb install（设备保持 exp.3 验证版本不动） |
 
 ## 三、已知问题（发布说明已列）
 
@@ -68,8 +73,8 @@
 ## 四、分发
 
 ```
-GitHub Release：v1.1.2（2.2.278）待上传（本代理按要求不上传、不 push）
-本期发布件：D:\buildtest\release\upload278\
+GitHub Release：v1.1.2（2.2.279）资产替换待上传（本代理按要求不上传、不 push）
+本期发布件：D:\buildtest\release\upload279\
 文件：full.apk / single.apk / frameworks.zip / RELEASE-v1.1.2.md / SHA256SUMS-v1.1.2.txt
 仓库副本：docs/releases/RELEASE-v1.1.2.md
 ```

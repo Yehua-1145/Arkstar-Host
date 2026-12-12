@@ -7,9 +7,11 @@
 
 覆盖：
   · 注册 -> 落盘 caps.json -> dispatch 拿到 reply（本地假框架 HTTP 桥）
+  · 协议 v1 扩展上下文：sender/group/quote/attachments/bot 原样透传、
+    缺省 {} / []、非法类型忽略；日志只记存在性不记内容
   · 优先级（默认 astrbot -> nonebot2 -> koishi -> yunzai + config 覆盖）
   · 失败降级（HTTP 500 / 连不上自动问下一个）
-  · 超时降级（8s 默认，测试用 0.3s；慢桥超时后问下一个）
+  · 超时降级（3s 默认，测试用 0.3s；慢桥超时后问下一个）
   · prefer 只问指定能力
   · unregister 后 dispatch 返回 ok:false（不抛异常）
   · 限流（每来源每分钟 60 次，测试用 3 次）
@@ -202,6 +204,72 @@ check("endpoint 带 /cap/dispatch 也能命中", d.get("ok") is True, d)
 check("带路径 endpoint 路径不变",
       (b1.calls[-1].get("path") if b1.calls else "") == "/cap/dispatch",
       b1.calls[-1] if b1.calls else None)
+
+# ---------------------------------------------------------------------------
+# 1b. 协议 v1：扩展上下文（sender/group/quote/attachments/bot）原样透传
+# ---------------------------------------------------------------------------
+b_v1 = bridge(reply="v1-reply")
+rt_v1 = new_rt("v1")
+rt_v1.register("koishi", [mk_cap("koishi")], endpoint=b_v1.url)
+
+# 不带 v1 字段：桥收到的仍是空对象/空数组（v0 桥不受影响）
+d = rt_v1.dispatch("v1 默认", user_id=7001)
+check("v1：不带扩展上下文也能命中", d.get("ok") is True, d)
+body_v1 = (b_v1.calls[0].get("body") if b_v1.calls else {}) or {}
+check("v1：桥收到缺省空对象/空数组",
+      body_v1.get("sender") == {} and body_v1.get("group") == {}
+      and body_v1.get("quote") == {} and body_v1.get("attachments") == []
+      and body_v1.get("bot") == {}, body_v1)
+
+sender = {"name": "张三", "role": "admin"}
+group = {"name": "测试群", "member_count": 42}
+quote = {"text": "被引用的内容", "user_id": 123}
+attachments = [{"kind": "image", "media_id": "m_xxx",
+                "url": "http://127.0.0.1:1/a.png"}]
+bot = {"self_id": 999, "nickname": "机器人"}
+d = rt_v1.dispatch("v1 全量", user_id=7002, sender=sender, group=group,
+                   quote=quote, attachments=attachments, bot=bot)
+check("v1：带扩展上下文能命中", d.get("ok") is True, d)
+body_v1 = (b_v1.calls[-1].get("body") if b_v1.calls else {}) or {}
+check("v1：sender/group/quote/attachments/bot 原样透传给桥",
+      body_v1.get("sender") == sender and body_v1.get("group") == group
+      and body_v1.get("quote") == quote
+      and body_v1.get("attachments") == attachments
+      and body_v1.get("bot") == bot, body_v1)
+check("v1：v0 字段仍然齐全",
+      body_v1.get("text") == "v1 全量" and body_v1.get("user_id") == 7002
+      and body_v1.get("capability") == "koishi:dispatch", body_v1)
+
+# 非法类型 / 非法取值：只丢字段，不影响分发（webui 也不会 500）
+d = rt_v1.dispatch("v1 脏数据", user_id=7003, sender="不是对象", group=123,
+                   quote=[], attachments={"kind": "image"}, bot="机器人")
+check("v1：非法类型被忽略且仍命中（不抛异常）", d.get("ok") is True, d)
+body_v1 = (b_v1.calls[-1].get("body") if b_v1.calls else {}) or {}
+check("v1：非法类型字段按缺省空值透传",
+      body_v1.get("sender") == {} and body_v1.get("group") == {}
+      and body_v1.get("quote") == {} and body_v1.get("attachments") == []
+      and body_v1.get("bot") == {}, body_v1)
+
+d = rt_v1.dispatch("v1 子字段", user_id=7004,
+                   sender={"name": "李四", "role": "root"},
+                   group={"name": "群", "member_count": "42"},
+                   quote={"text": "引用", "user_id": "123"},
+                   attachments=[{"kind": "video", "media_id": "m-bad"},
+                                {"kind": "audio", "media_id": "m-ok"}])
+check("v1：子字段非法值被丢弃 / 合法值保留（仍命中）",
+      d.get("ok") is True, d)
+body_v1 = (b_v1.calls[-1].get("body") if b_v1.calls else {}) or {}
+check("v1：未知 role 丢弃、数字字符串转整数、未知附件类型丢弃",
+      body_v1.get("sender") == {"name": "李四"}
+      and body_v1.get("group") == {"name": "群", "member_count": 42}
+      and body_v1.get("quote") == {"text": "引用", "user_id": 123}
+      and body_v1.get("attachments") == [{"kind": "audio", "media_id": "m-ok"}],
+      body_v1)
+
+log_v1 = open(path_of("caps_v1.log"), encoding="utf-8").read()
+check("v1：日志摘要记录字段存在性与附件数（不记内容全文）",
+      "ctx=sender,group,quote,bot,att=1" in log_v1
+      and "被引用的内容" not in log_v1, log_v1[-400:])
 
 # ---------------------------------------------------------------------------
 # 2. 优先级 + 失败降级
@@ -439,6 +507,30 @@ try:
           (b8.calls[0].get("body") or {}).get("capability") == "koishi:dispatch",
           b8.calls)
 
+    # 协议 v1：WebUI 解析扩展上下文并透传；非法类型整字段忽略、不 500
+    _v1 = {"sender": {"name": "张三", "role": "member"},
+           "group": {"name": "测试群", "member_count": 42},
+           "quote": {"text": "被引用的内容", "user_id": 123},
+           "attachments": [{"kind": "image", "media_id": "m_api"}],
+           "bot": {"self_id": 999, "nickname": "机器人"}}
+    d = request("/api/cap/dispatch", "POST", dict(
+        {"text": "v1 api", "user_id": 125, "prefer": "koishi:dispatch"}, **_v1))
+    check("v1 API：带扩展上下文命中", d.get("ok") is True, d)
+    body = (b8.calls[-1].get("body") if b8.calls else {}) or {}
+    check("v1 API：扩展上下文透传到桥",
+          all(body.get(k) == v for k, v in _v1.items()), body)
+    d = request("/api/cap/dispatch", "POST", {
+        "text": "v1 api dirty", "user_id": 126, "prefer": "koishi:dispatch",
+        "sender": "不是对象", "group": 123, "quote": [],
+        "attachments": {"kind": "image"}, "bot": ["x"],
+    })
+    check("v1 API：非法类型字段被忽略且不 500", d.get("ok") is True, d)
+    body = (b8.calls[-1].get("body") if b8.calls else {}) or {}
+    check("v1 API：非法类型字段按缺省空值透传",
+          body.get("sender") == {} and body.get("group") == {}
+          and body.get("quote") == {} and body.get("attachments") == []
+          and body.get("bot") == {}, body)
+
     d = request("/api/cap/unregister", "POST", {"framework": "koishi"})
     check("POST /api/cap/unregister ok=True", d.get("ok") is True, d)
     d = request("/api/cap/registry")
@@ -470,10 +562,12 @@ import inspect  # noqa: E402
 import qq_bot as qb  # noqa: E402
 
 src_proc = inspect.getsource(qb._process_one)
-i_skill = src_proc.find("_skill_dispatch(ws, mtype, uid")
-i_caps = src_proc.find("_caps_dispatch(ws, mtype, uid")
-i_model = src_proc.find("agent.run_agent(")
-check("_process_one 里技能 -> 能力路由 -> 模型",
+src_chain = inspect.getsource(qb.agent_reply)
+i_skill = src_chain.find("_skill_reply(")
+i_caps = src_chain.find("_caps_reply(")
+i_model = src_chain.find("_agent_model_reply(")
+check("_process_one 走共用 agent_reply 链路", "agent_reply(" in src_proc)
+check("agent_reply 里技能 -> 能力路由 -> 模型",
       i_skill > 0 and i_caps > 0 and i_model > 0
       and i_skill < i_caps < i_model, (i_skill, i_caps, i_model))
 check("caps 默认关（没有 config 时 _caps_enabled=False）",

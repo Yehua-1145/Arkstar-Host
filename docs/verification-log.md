@@ -589,3 +589,38 @@ logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
 - 结论：exp.2 模式切换修复合入 2.2.278 正式版；切换耗时 60~70 秒量级，无双收消息，能力桥正常。
 - 基线数据：68.4h 长稳（4049 采样、0 缺口、四框架异常 1 次、内存均值 3.23GB）见 V-2026-12-11-021；
   协议端 900s 自愈死循环修复（2.2.276）见 V-2026-12-08-018。
+
+## V-2026-12-12-023 · 2.2.279 图片工具前缀门控真机验证（exp.3）
+
+- 设备小米 6（LineageOS 18.1 / Android 11 / 6GB），安装 `2.2.277-exp.3`（versionCode 9003，
+  debug 签名 CN=Botagent）验证包；本轮发布代理只做构建/同步，**未 adb install、未改动设备**。
+- 被测包与待合并源码一致性：APK 内 `assets/aibot/agent.py`（a77194a1…）、`capability.py`（9fa54f8c…）、
+  `plugin_broker.py`（08d56a04…）、`config.default.json`（3bf0b3d8…）SHA256 与源码逐字节一致（共 85 个 aibot 文件）。
+- 门控实测（POST /api/chat，主人身份，逐条发送；logcat 采集）：
+  1) `你好` → `IMGTOOL gate deny prefix=搜发|来张图|搜车牌号 text=你好`；SSE 无 tool 事件，
+     仅文本回复，**无图片上传**（本次修复目标）；
+  2) `晚上好` → `IMGTOOL gate deny ... text=晚上好`，同样仅文本回复、无 tool 事件；
+  3) `来张图` → `IMGTOOL gate allow prefix=来张图`，模型正常调用图片链路工具（random_local_image）；
+  4) `搜车牌号 测试` → `IMGTOOL gate allow prefix=搜车牌号`，正常放行；
+  5) `搜发 测试` → `IMGTOOL gate allow prefix=搜发`，正常放行。
+- 时间序列（logcat）：22:38:38 deny 你好；22:48:18 deny 你好；22:48:41 allow 来张图；
+  22:48:50 allow 搜车牌号；22:48:55 allow 搜发；22:49:05 deny 晚上好；22:49:19 allow 来张图；
+  22:49:42 deny 你好。
+- 附带观察：allow 回合图片链路已放行，但测试设备图库文件读取报 `Permission denied`
+  （`gallery/safe/*.jpg`，属测试环境图库权限问题，与门控判断无关）。
+- 结论：前缀门控「普通聊天 deny、图片请求 allow」在 exp.3 真机通过；合入 2.2.279 正式版
+  （替换 GitHub Release v1.1.2 资产）。
+
+## V-2026-12-12-024 · 2.2.279 IPv6 不可达 → IPv4 优先（模型调用 63.8s → 1.9s）
+
+- 现象：设备所在网络 IPv6 不可达，Python/requests 默认按 getaddrinfo 顺序先连 IPv6，
+  连接要等满默认超时才回退 IPv4；表现为软件内聊天长时间无响应（「卡死」），
+  实测 `/api/agent/chat`「你好」单次 **63.8 秒**。
+- 修复：`aibot/agent.py` 在 `socket.setdefaulttimeout(30)` 之后新增 `_prefer_ipv4()`：
+  包装 `socket.getaddrinfo`，对 `AF_UNSPEC` 查询把 `AF_INET` 结果排到 `AF_INET6` 之前；
+  异常静默（不改原有行为）。py_compile / pyflakes 通过，已随 2.2.279 重新构建进包。
+- 实测（同设备同网络，修复后）：`/api/agent/chat`「你好」**1.9 秒**（63.8s → 1.9s）。
+- 产物校验（重建后）：full/single APK 内 `assets/aibot/agent.py` SHA256
+  `9623052a6cc640b56fd28ad23f9a46fc6c55ab54f1b3e6c1baa48ee3d32e04f3`（152,973 B）与源码一致；
+  versionName=2.2.279 / versionCode=447，debug 签名 CN=Botagent。
+- 结论：IPv6 不可达网络的模型调用卡顿修复，已并入 2.2.279（替换 v1.1.2 资产）。

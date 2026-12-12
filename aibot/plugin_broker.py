@@ -11,7 +11,7 @@
 
 它不是替代 capability / skills，而是把它们串起来：
 
-  · 每个节点独立超时（默认 8 秒，config.json 的 broker.timeout 可调）；
+  · 每个节点独立超时（默认 3 秒，config.json 的 broker.timeout 可调；2.2.277-exp.3 起由 8s 下调，闲聊不必久等框架）；
   · 连续失败 failure_threshold 次 -> 熔断 cooldown 秒，冷却期内该节点直接
     跳过并在 chain 里标 skipped；成功一次就清零；
   · 审计写 files/aibot/broker.log：时间 / 文本摘要（≤100 字）/ 各节点结果 /
@@ -24,7 +24,7 @@
 
     {"enabled": false,
      "chain": ["astrbot", "host_caps", "skills"],
-     "timeout": 8, "failure_threshold": 3, "cooldown": 60}
+     "timeout": 3, "failure_threshold": 3, "cooldown": 60}
 
 可选键：astrbot_url 覆盖默认能力桥地址（也可用环境变量
 BOTAGENT_ASTRBOT_CAP_URL，测试里可以指向本地假桥）。
@@ -66,7 +66,7 @@ import urllib.request
 # ---------------------------------------------------------------------------
 DEFAULT_CHAIN = ["astrbot", "host_caps", "skills"]
 NODE_KINDS = ("astrbot", "host_caps", "skills")
-DEFAULT_TIMEOUT = 8.0            # 单节点超时（秒）
+DEFAULT_TIMEOUT = 3.0            # 单节点超时（秒；2.2.277-exp.3 从 8s 下调）
 DEFAULT_FAILURE_THRESHOLD = 3    # 连续失败几次熔断
 DEFAULT_COOLDOWN = 60.0          # 熔断冷却（秒）
 DEFAULT_ASTRBOT_URL = "http://127.0.0.1:6198/cap/dispatch"
