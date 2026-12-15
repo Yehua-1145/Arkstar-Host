@@ -590,6 +590,200 @@ try:
           voice_n["n"] == 0 and len(sent) == 1
           and sent[0]["action"] == "send_private_msg"
           and sent[0]["params"]["message"] == "⏳ 收到，正在处理…", (voice_n, sent))
+
+    # =====================================================================
+    print("\n[7] 配置热加载：白名单/名单/开关无需重启 qq_bot")
+    orig_log = qb.log
+    orig_quiet = qb._in_quiet_hours
+    orig_watch_group = qb.WATCH_GROUP
+    logs = []
+    qb.log = lambda m: logs.append(m)
+    qb._in_quiet_hours = lambda: False
+    qb.WATCH_GROUP = 0
+    OWNER = 3372387921
+    BASE_CFG = {
+        "owner_uid": OWNER,
+        "allowed_private_uids": [OWNER],
+        "allowed_groups": [],
+        "safe_groups": [],
+        "adult_uids": [],
+        "r18_allowed_uids": [],
+        "r18_allowed_groups": [],
+        "r18_prefetch": True,
+        "tts_server_url": TTS_URL,
+        "voice_mode": False,
+    }
+    _ut = {"n": time.time_ns()}
+
+    def _write_full_cfg(**kw):
+        c = dict(BASE_CFG)
+        c.update(kw)
+        with open(CFG_PATH, "w", encoding="utf-8") as f:
+            json.dump(c, f, ensure_ascii=False)
+        _ut["n"] += 1000000
+        os.utime(CFG_PATH, ns=(_ut["n"], _ut["n"]))
+
+    class _FakeWS2:
+        official_shim = False
+
+        def __init__(self):
+            self.sent = []
+
+        def send(self, s):
+            self.sent.append(s)
+
+    def _drain():
+        try:
+            while True:
+                qb._Q.get_nowait()
+        except Exception:
+            pass
+
+    def _gmsg(gid, uid=555, mid=1):
+        return {"post_type": "message", "message_type": "group", "sub_type": "normal",
+                "group_id": gid, "user_id": uid, "self_id": 999, "message_id": mid,
+                "time": int(time.time()), "raw_message": "[CQ:at,qq=999] 你好",
+                "message": [{"type": "at", "data": {"qq": "999"}},
+                            {"type": "text", "data": {"text": " 你好"}}],
+                "sender": {"user_id": uid, "nickname": "tester", "card": ""}}
+
+    def _pmsg(uid, mid=1):
+        return {"post_type": "message", "message_type": "private", "sub_type": "friend",
+                "user_id": uid, "self_id": 999, "message_id": mid,
+                "time": int(time.time()), "raw_message": "你好",
+                "message": [{"type": "text", "data": {"text": "你好"}}],
+                "sender": {"user_id": uid, "nickname": "tester"}}
+
+    try:
+        ws2 = _FakeWS2()
+        _write_full_cfg(allowed_groups=[111])
+        qb._maybe_reload_bot_cfg(force=True)
+        check("热加载：基线配置生效",
+              qb.ALLOWED_GROUPS == {111} and qb.ALLOWED_PRIVATE_UIDS == {OWNER}
+              and qb.OWNER_UID == OWNER, (qb.ALLOWED_GROUPS, qb.ALLOWED_PRIVATE_UIDS))
+
+        # 1) 群白名单：改配置后下一条消息判定即生效（无需重启）
+        _drain()
+        qb._on_message_inner(ws2, json.dumps(_gmsg(222), ensure_ascii=False))
+        check("热加载：未加白的群 222 消息被丢弃", qb._Q.qsize() == 0, qb._Q.qsize())
+        logs.clear()
+        _write_full_cfg(allowed_groups=[222])
+        qb._on_message_inner(ws2, json.dumps(_gmsg(222, mid=2), ensure_ascii=False))
+        check("热加载：控制台加群后下一条消息即入队",
+              qb._Q.qsize() == 1 and 222 in qb.ALLOWED_GROUPS, (qb._Q.qsize(), qb.ALLOWED_GROUPS))
+        check("热加载：日志出现 config reloaded", any("config reloaded" in m for m in logs), logs[-2:])
+        check("热加载：日志含 groups/owner 新值",
+              any("config reloaded" in m and "222" in m for m in logs), logs[-1:])
+
+        # 2) 保留运行期临时加白名单（ALLOWED_GROUPS.add）
+        qb.ALLOWED_GROUPS.add(999)
+        _drain()
+        _write_full_cfg(allowed_groups=[333])
+        qb._on_message_inner(ws2, json.dumps(_gmsg(333, mid=3), ensure_ascii=False))
+        check("热加载：配置更新后群 333 入队",
+              qb._Q.qsize() == 1 and 333 in qb.ALLOWED_GROUPS, (qb._Q.qsize(), qb.ALLOWED_GROUPS))
+        check("热加载：运行期临时加入的群 999 保留",
+              999 in qb.ALLOWED_GROUPS and 333 in qb.ALLOWED_GROUPS, qb.ALLOWED_GROUPS)
+        _drain()
+        qb._on_message_inner(ws2, json.dumps(_gmsg(999, mid=4), ensure_ascii=False))
+        check("热加载：运行期加白的群 999 消息仍放行", qb._Q.qsize() == 1, qb._Q.qsize())
+
+        # 3) 私聊白名单热更新
+        _drain()
+        _write_full_cfg(allowed_groups=[333], allowed_private_uids=[OWNER])
+        qb._on_message_inner(ws2, json.dumps(_pmsg(555), ensure_ascii=False))
+        check("热加载：未授权私聊 555 被丢弃", qb._Q.qsize() == 0, qb._Q.qsize())
+        _write_full_cfg(allowed_groups=[333], allowed_private_uids=[OWNER, 555])
+        qb._on_message_inner(ws2, json.dumps(_pmsg(555, mid=2), ensure_ascii=False))
+        check("热加载：控制台加私聊白名单后下一条消息即入队",
+              qb._Q.qsize() == 1 and 555 in qb.ALLOWED_PRIVATE_UIDS,
+              (qb._Q.qsize(), qb.ALLOWED_PRIVATE_UIDS))
+
+        # 4) owner_uid 热更新 + 私聊白名单为空时回落主人
+        _write_full_cfg(owner_uid=3372387999, allowed_private_uids=[], allowed_groups=[333])
+        qb._maybe_reload_bot_cfg()
+        check("热加载：owner_uid 更新且 ALLOWED_UID 同步",
+              qb.OWNER_UID == 3372387999 and qb.ALLOWED_UID == 3372387999,
+              (qb.OWNER_UID, qb.ALLOWED_UID))
+        check("热加载：allowed_private_uids 为空时回落新主人",
+              qb.ALLOWED_PRIVATE_UIDS == {3372387999}, qb.ALLOWED_PRIVATE_UIDS)
+
+        # 5) safe_groups / adult 名单 / r18 名单 / r18_prefetch / watch_uids / bot_uin
+        _write_full_cfg(owner_uid=OWNER, allowed_groups=[333], allowed_private_uids=[OWNER],
+                        safe_groups=[444], adult_uids=[777], r18_allowed_uids=[888],
+                        r18_allowed_groups=[9999], r18_prefetch=True, watch_uids=[123],
+                        bot_uin=3997864440)
+        qb._maybe_reload_bot_cfg()
+        check("热加载：safe_groups/adult_uids/r18 名单生效",
+              qb.SAFE_GROUPS == {444} and qb.ADULT_UIDS == {777}
+              and qb.ADULT_GROUPS == {9999} and 888 in qb._adult_uids(),
+              (qb.SAFE_GROUPS, qb.ADULT_UIDS, qb.ADULT_GROUPS, qb._adult_uids()))
+        check("热加载：r18_prefetch/watch_uids/bot_uin 生效",
+              qb._r18_master_on() is True and qb.WATCH_UIDS == {123} and qb.BOT_UIN == 3997864440,
+              (qb._r18_master_on(), qb.WATCH_UIDS, qb.BOT_UIN))
+        check("热加载：_adult_uids/_adult_groups 使用新 r18 名单",
+              888 in qb._adult_uids() and 9999 in qb._adult_groups(),
+              (qb._adult_uids(), qb._adult_groups()))
+        # 关闭深度抓图 + 换 r18 名单 → 热生效（且 _r18_whitelist 缓存失效）
+        _write_full_cfg(owner_uid=OWNER, allowed_groups=[333], allowed_private_uids=[OWNER],
+                        safe_groups=[444], adult_uids=[777], r18_allowed_uids=[889],
+                        r18_allowed_groups=[9998], r18_prefetch=False)
+        qb._maybe_reload_bot_cfg()
+        check("热加载：关闭 r18_prefetch 后成人名单立即清空",
+              qb._r18_master_on() is False and qb._adult_uids() == set() and qb._adult_groups() == set(),
+              (qb._r18_master_on(), qb._adult_uids()))
+        _write_full_cfg(owner_uid=OWNER, allowed_groups=[333], allowed_private_uids=[OWNER],
+                        safe_groups=[444], adult_uids=[777], r18_allowed_uids=[889],
+                        r18_allowed_groups=[9998], r18_prefetch=True)
+        qb._maybe_reload_bot_cfg()
+        check("热加载：重开 r18_prefetch 后新名单生效、旧名单失效",
+              889 in qb._adult_uids() and 888 not in qb._adult_uids()
+              and 9998 in qb._adult_groups() and 9999 not in qb._adult_groups(),
+              (qb._adult_uids(), qb._adult_groups()))
+
+        # 6) 非法/损坏 JSON：保留旧配置、不崩溃、写日志
+        old_groups = set(qb.ALLOWED_GROUPS)
+        old_owner = qb.OWNER_UID
+        old_priv = set(qb.ALLOWED_PRIVATE_UIDS)
+        logs.clear()
+        with open(CFG_PATH, "w", encoding="utf-8") as f:
+            f.write("{bad json!!!")
+        _ut["n"] += 1000000
+        os.utime(CFG_PATH, ns=(_ut["n"], _ut["n"]))
+        _drain()
+        qb._on_message_inner(ws2, json.dumps(_gmsg(333, mid=5), ensure_ascii=False))
+        check("坏 JSON：保留旧配置不崩溃",
+              qb.ALLOWED_GROUPS == old_groups and qb.OWNER_UID == old_owner
+              and qb.ALLOWED_PRIVATE_UIDS == old_priv,
+              (qb.ALLOWED_GROUPS, qb.OWNER_UID))
+        check("坏 JSON：写 config reload skipped 日志",
+              any("config reload skipped" in m for m in logs), logs[-2:])
+        check("坏 JSON：白名单判定仍按旧配置工作（群 333 入队）", qb._Q.qsize() == 1, qb._Q.qsize())
+        # 非对象 JSON 同样保留旧配置
+        logs.clear()
+        with open(CFG_PATH, "w", encoding="utf-8") as f:
+            f.write("[1,2,3]")
+        _ut["n"] += 1000000
+        os.utime(CFG_PATH, ns=(_ut["n"], _ut["n"]))
+        qb._maybe_reload_bot_cfg()
+        check("非对象 JSON：保留旧配置并写日志",
+              qb.ALLOWED_GROUPS == old_groups
+              and any("not a JSON object" in m for m in logs), logs[-2:])
+        # 修复 JSON 后恢复热加载
+        _write_full_cfg(allowed_groups=[333], allowed_private_uids=[OWNER])
+        qb._maybe_reload_bot_cfg(force=True)
+        check("坏 JSON 修复后热加载恢复",
+              333 in qb.ALLOWED_GROUPS and qb.OWNER_UID == OWNER, qb.ALLOWED_GROUPS)
+
+        # 7) 配置未变化时不重复加载
+        logs.clear()
+        r = qb._maybe_reload_bot_cfg()
+        check("配置未变：不重复重载", r is False and not any("config reloaded" in m for m in logs), logs)
+    finally:
+        qb.log = orig_log
+        qb._in_quiet_hours = orig_quiet
+        qb.WATCH_GROUP = orig_watch_group
+        _drain()
 finally:
     try:
         qb._send_text = orig_send_text

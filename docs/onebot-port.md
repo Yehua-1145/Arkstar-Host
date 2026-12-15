@@ -54,6 +54,15 @@ meta_event.heartbeat  心跳
 notice.*          入群、退群、禁言等（可选）
 ```
 
+## 配置热生效（无需重启 qq_bot）
+
+`qq_bot.py` 在每条事件 JSON 解析后检测 `files/aibot/config.json` 的 `(mtime_ns, size, ino)`，变化时热刷新：
+
+- `owner_uid`、`allowed_private_uids`、`allowed_groups`、`safe_groups`、`adult_uids`、`adult_groups`、`r18_allowed_uids`、`r18_allowed_groups`、`r18_prefetch`、`watch_uids`、`bot_uin`，以及整体 `_BOT_CFG`（`skills` / `caps` 等实时读取项）。
+- 控制台「保存」后，下一条消息 / 心跳即生效，日志 `config reloaded: owner=... groups=...`；`config.json` 损坏或不是对象时保留旧配置并记 `config reload skipped: ...`。
+- 运行期临时加白（如官方通道 @ 自动 `ALLOWED_GROUPS.add(gid)`）不会被配置刷新覆盖：生效集合 = 新配置集合 ∪ 运行期追加（日志会带 `runtime_extra`）。
+- 仍需重启才生效的字段：协议端连接类（`proto_ws` / `proto_token` / `proto_backend` / `official_bot` / `NAPCAT_WS` 等）。`voice_mode` / `tts_server_url` 本来就是每次实时读。
+
 ## 返回格式约定
 
 ```json

@@ -37,6 +37,12 @@
 - 真机探针（app uid 10183，真 ws 3001 + 真实 TTS + `QQStream.feed/finish`，`aibot/_vm_e2e.py` 测完已删）：`voice_mode=true` 下发 1 条 2 句回复 → 切 2 段 → 2 条 QQ 语音均送达（`voice_mode: voice 1/2 sent`、`voice 2/2 sent`，`chunks=2`），无文字正文；`file://`/纯路径失败后 `base64://` 成功（retcode 0）。
 - 测完已通过控制台 API 把 `voice_mode` 设回 `false`（`GET /api/settings` → `"voice_mode": false`），留给用户自行开启；测试用 `_vm_e2e.py` 与本次生成的 `/sdcard/Download/arkstar_voice_*` 已清理。
 
+### V-2026-12-15-006 配置热加载：控制台保存白名单无需重启 qq_bot（实验源码，2.2.277-exp.4+）
+- 背景：21:39 启动的 `qq_bot` 仍持有空 `allowed_groups`；21:46 控制台把群 994114039 加白后，NapCat 日志已有 `P1 parsed`，但消息仍在白名单判断处被静默丢弃。
+- 改动：`qq_bot.py` 在 `_on_message_inner` 解析 JSON 后调用 `_maybe_reload_bot_cfg()`，按 `(mtime_ns, size, ino)` 检测 `config.json` 变化，热刷新 `owner_uid` / `allowed_private_uids` / `allowed_groups` / `safe_groups` / `adult_uids` / `adult_groups` / `r18_allowed_uids` / `r18_allowed_groups` / `r18_prefetch` / `watch_uids` / `bot_uin` 及 `_BOT_CFG`；保留运行期 `ALLOWED_GROUPS.add(gid)` 等追加；坏 JSON/非对象保留旧配置；日志 `config reloaded: ...` / `config reload skipped: ...`。连接类字段仍需重启。
+- 单测：`tools/test_voice.py` 扩展至 **106 项全过**（原 83 + 热加载 23：群/私聊白名单下一条消息生效、运行期加白保留、owner 更新与回落、safe/adult/r18/watch/bot_uin、r18_prefetch 开关、坏 JSON/非对象保留旧配置、修复后恢复、未变化不重复加载）。E 源码与 repo2 均 106/0。
+- 手机验证（6e91d153，备份 `aibot/backup_hot_reload_20261215_2155/`）：只 push `qq_bot.py` 并重启一次（16685→17662）；`online=true`、`napcat_ok=true`、3001 监听，webui 14487 / astrbot 5495 未动。控制台 API 保存 `allowed_groups=[994114039]` → 21:55:52 `config reloaded ... groups=[994114039]`；临时加 123456789 → 21:56:52 `config reloaded ... groups=[123456789, 994114039]`；改回 `[994114039]` → 21:57:22 `config reloaded ... groups=[994114039]`。全程 `qq_bot` pid 17662 未变，最终白名单与 `voice_mode=true` 保持原值。
+
 ## 2026-12-06
 
 ### V-2026-12-06-001 全内置版内置包扫描（2.2.170）

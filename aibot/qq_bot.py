@@ -443,6 +443,142 @@ def _r18_whitelist():
     return uids, groups
 
 
+# ---- 配置热加载：控制台保存的白名单/开关，下一条消息判定前生效（无需重启 qq_bot）----
+_BOT_CFG_PATH = _HOME_ROOT + "/aibot/config.json"
+_BOT_CFG_LOCK = threading.RLock()
+_BOT_CFG_SIG = None
+try:
+    _st = os.stat(_BOT_CFG_PATH)
+    _BOT_CFG_SIG = (_st.st_mtime_ns, _st.st_size, _st.st_ino)
+except Exception:
+    _BOT_CFG_SIG = None
+# 上次“配置派生”的白名单快照：用于识别运行期临时追加（ALLOWED_GROUPS.add(gid) 等）并在重载后保留
+_BOT_CFG_SNAP = {
+    "allowed_private_uids": set(ALLOWED_PRIVATE_UIDS),
+    "allowed_groups": set(ALLOWED_GROUPS),
+    "safe_groups": set(SAFE_GROUPS),
+    "adult_uids": set(ADULT_UIDS),
+    "adult_groups": set(ADULT_GROUPS),
+    "watch_uids": set(WATCH_UIDS),
+}
+
+
+def _int_set(vals):
+    out = set()
+    for x in (vals or []):
+        try:
+            out.add(int(x))
+        except Exception:
+            pass
+    return out
+
+
+def _bot_cfg_sig():
+    try:
+        st = os.stat(_BOT_CFG_PATH)
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
+    except Exception:
+        return None
+
+
+def _bot_cfg_watch_uids(cfg):
+    src = cfg.get("watch_uids")
+    if not src:
+        src = os.environ.get("PHONEAGENT_WATCH_UIDS") or ""
+    if isinstance(src, (list, tuple, set)):
+        src = ",".join(str(x) for x in src)
+    return set(int(x) for x in str(src).split(",") if str(x).strip().isdigit())
+
+
+def _maybe_reload_bot_cfg(force=False):
+    """config.json 变化时热刷新白名单等内存状态；返回 True 表示本次重载生效。
+
+    热更新字段：owner_uid / allowed_private_uids / allowed_groups / safe_groups /
+    adult_uids / adult_groups / r18_allowed_uids / r18_allowed_groups / r18_prefetch /
+    watch_uids，以及整体 _BOT_CFG（r18_prefetch、skills、caps 等实时读取项）。
+    连接类字段（proto_ws/proto_token/bot_uin/official_bot/proto_backend、NAPCAT_WS）仍需重启。
+    运行期临时追加（如 ALLOWED_GROUPS.add(gid)）会保留：生效集合 = 新配置集合 ∪ 运行期追加。
+    JSON 损坏/非对象时保留旧配置并写日志。
+    """
+    global _BOT_CFG, _BOT_CFG_SIG, _BOT_CFG_SNAP
+    global OWNER_UID, ALLOWED_UID, ALLOWED_PRIVATE_UIDS, ALLOWED_GROUPS, SAFE_GROUPS
+    global ADULT_UIDS, ADULT_GROUPS, WATCH_UIDS, BOT_UIN
+    sig = _bot_cfg_sig()
+    if sig is None:
+        return False
+    if not force and sig == _BOT_CFG_SIG:
+        return False
+    with _BOT_CFG_LOCK:
+        sig = _bot_cfg_sig()
+        if sig is None or (not force and sig == _BOT_CFG_SIG):
+            return False
+        try:
+            with open(_BOT_CFG_PATH, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except Exception as e:
+            _BOT_CFG_SIG = sig
+            log("config reload skipped: bad json (%s) — keep old config" % e)
+            return False
+        if not isinstance(cfg, dict):
+            _BOT_CFG_SIG = sig
+            log("config reload skipped: not a JSON object — keep old config")
+            return False
+        old = _BOT_CFG_SNAP
+        # 运行期追加 = 当前生效集合 - 上次配置派生集合
+        extra = {
+            "allowed_private_uids": set(ALLOWED_PRIVATE_UIDS) - old["allowed_private_uids"],
+            "allowed_groups": set(ALLOWED_GROUPS) - old["allowed_groups"],
+            "safe_groups": set(SAFE_GROUPS) - old["safe_groups"],
+            "adult_uids": set(ADULT_UIDS) - old["adult_uids"],
+            "adult_groups": set(ADULT_GROUPS) - old["adult_groups"],
+            "watch_uids": set(WATCH_UIDS) - old["watch_uids"],
+        }
+        new_owner = int(cfg.get("owner_uid") or os.environ.get("PHONEAGENT_OWNER_UID") or 0)
+        cfg_priv = _int_set(cfg.get("allowed_private_uids"))
+        if not cfg_priv:
+            cfg_priv = {new_owner}
+        cfg_groups = _int_set(cfg.get("allowed_groups"))
+        cfg_safe = _int_set(cfg.get("safe_groups"))
+        cfg_adult = _int_set(cfg.get("adult_uids"))
+        cfg_adult_g = _int_set(cfg.get("r18_allowed_groups"))
+        cfg_watch = _bot_cfg_watch_uids(cfg)
+        new_priv = cfg_priv | extra["allowed_private_uids"]
+        new_groups = cfg_groups | extra["allowed_groups"]
+        new_safe = cfg_safe | extra["safe_groups"]
+        new_adult = cfg_adult | extra["adult_uids"]
+        new_adult_g = cfg_adult_g | extra["adult_groups"]
+        new_watch = cfg_watch | extra["watch_uids"]
+        # 先更新快照（纯配置派生值），再应用内存状态
+        _BOT_CFG_SNAP = {
+            "allowed_private_uids": set(cfg_priv),
+            "allowed_groups": set(cfg_groups),
+            "safe_groups": set(cfg_safe),
+            "adult_uids": set(cfg_adult),
+            "adult_groups": set(cfg_adult_g),
+            "watch_uids": set(cfg_watch),
+        }
+        _BOT_CFG = cfg
+        OWNER_UID = new_owner
+        ALLOWED_UID = new_owner
+        BOT_UIN = int(cfg.get("bot_uin") or os.environ.get("PHONEAGENT_BOT_UIN") or 0)
+        ALLOWED_PRIVATE_UIDS = new_priv
+        ALLOWED_GROUPS = new_groups
+        SAFE_GROUPS = new_safe
+        ADULT_UIDS = new_adult
+        ADULT_GROUPS = new_adult_g
+        WATCH_UIDS = new_watch
+        _R18_WL_CACHE["ts"] = None  # 让 _r18_whitelist 下次重读
+        _BOT_CFG_SIG = sig
+        extras_txt = "".join(
+            " %s+%s" % (k, sorted(v)) for k, v in extra.items() if v)
+        log("config reloaded: owner=%s priv=%s groups=%s safe=%s adult=%s/%s r18_prefetch=%s"
+            " watch=%s%s" % (
+                OWNER_UID, sorted(ALLOWED_PRIVATE_UIDS), sorted(ALLOWED_GROUPS),
+                sorted(SAFE_GROUPS), sorted(ADULT_UIDS), sorted(ADULT_GROUPS),
+                _r18_master_on(), sorted(WATCH_UIDS), (" runtime_extra:" + extras_txt) if extras_txt else ""))
+        return True
+
+
 def _adult_uids():
     """能用成人图源的账号。深度抓图关着时恒为空集。"""
     if not _r18_master_on():
@@ -2703,6 +2839,12 @@ def _on_message_inner(ws, message):
         data = json.loads(message)
     except Exception:
         return
+
+    # 配置热加载：控制台保存的白名单/开关，在下一条消息判定前生效（无需重启 qq_bot）
+    try:
+        _maybe_reload_bot_cfg()
+    except Exception:
+        pass
 
     # 诊断：任何非 echo 帧都记一行（排查"收到消息但机器人没反应"）
     if not data.get("echo"):
