@@ -2311,6 +2311,127 @@ def _image_file_sender(path):
 _BAN_LAST = {}
 
 
+# ---- 语音（CosyVoice2 TTS → OneBot record 段） ----
+_VOICE_DL_DIR = "/sdcard/Download"
+_VOICE_KEEP_DAYS = 7
+_VOICE_B64_MAX = 4 * 1024 * 1024  # 只有小 wav 才走 base64 回退，避免 OneBot 帧过大
+
+
+def _voice_su():
+    """找一个真能提权的 su（复用 agent 的探测；bot 的 PATH 里通常没有 su）。"""
+    try:
+        s = agent._find_su()
+        if s:
+            return s
+    except Exception:
+        pass
+    return "su"
+
+
+def _voice_cleanup():
+    """best-effort 清理超过 7 天的语音临时文件（/sdcard/Download 与 voice_tmp）。"""
+    now = time.time()
+    dirs = [os.path.join(_HOME_ROOT, "aibot", "voice_tmp")]
+    if os.path.isdir(_VOICE_DL_DIR):
+        # 应用没有存储权限时读不到 /sdcard，改用 root 清理
+        dirs.append(_VOICE_DL_DIR)
+    for d in dirs:
+        try:
+            for fn in os.listdir(d):
+                if not fn.endswith(".wav"):
+                    continue
+                if not (fn.startswith("arkstar_voice_") or fn.startswith("voice_")):
+                    continue
+                p = os.path.join(d, fn)
+                try:
+                    if now - os.path.getmtime(p) > _VOICE_KEEP_DAYS * 86400:
+                        os.unlink(p)
+                        log("voice cleanup: removed %s" % p)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+    # 应用无存储权限时 Python 侧删不掉，再用 root 兜底（best-effort）
+    try:
+        import subprocess as _sp
+        _sp.run([_voice_su(), "-c", "find %s -maxdepth 1 -name 'arkstar_voice_*.wav' -mtime +7 -delete"
+                 % _VOICE_DL_DIR], timeout=20)
+    except Exception:
+        pass
+
+
+def _voice_sender(path):
+    """把本地 WAV 作为 OneBot 语音（record 段）发到当前 QQ 会话。
+
+    NapCat 在容器里只认 /sdcard 或远端路径：先把 wav 放到 /sdcard/Download
+    （配了 PHONEAGENT_FILE_RELAY 则走 relay），再按
+    file:/// → 纯路径 → base64:// 的顺序尝试，任一成功即返回 "ok"。
+    失败抛 RuntimeError，由 agent.t_send_voice 转成状态字符串。
+    """
+    path = path or ""
+    if not os.path.isfile(path):
+        raise RuntimeError("voice file not found: %s" % path)
+    size = os.path.getsize(path)
+    if size <= 44:
+        raise RuntimeError("voice file too small: %s" % path)
+    t = _turn()
+    ws = t.get("ws")
+    if ws is None:
+        raise RuntimeError("no ws")
+    name = "arkstar_voice_%d.wav" % int(time.time())
+    try:
+        if FILE_RELAY:
+            container_path = _relay_upload(path)
+            log("voice relayed to protocol host: %s" % container_path)
+        else:
+            container_path = path if path.startswith("/sdcard/") else os.path.join(_VOICE_DL_DIR, name)
+            if container_path != path:
+                try:
+                    import shutil
+                    shutil.copyfile(path, container_path)
+                    os.chmod(container_path, 0o644)
+                    log("voice copied for upload: %s -> %s" % (path, container_path))
+                except Exception as e:
+                    log("voice copy failed: %s" % e)
+                    # 应用无 /sdcard 写权限（Android 11），沿用 _file_sender 的 root 兜底
+                    import subprocess as _sp
+                    r = _sp.run([_voice_su(), "-c", "cp '%s' '%s' && chmod 644 '%s'" % (
+                        path, container_path, container_path)], timeout=30)
+                    if r.returncode != 0:
+                        raise RuntimeError("root copy failed (rc=%s)" % r.returncode)
+                    log("voice copied via root: %s" % container_path)
+    except Exception as e:
+        raise RuntimeError("voice stage failed: %s" % e)
+    candidates = [("file", "file://" + container_path), ("path", container_path)]
+    if size <= _VOICE_B64_MAX:
+        try:
+            with open(path, "rb") as f:
+                candidates.append(("base64", "base64://" + base64.b64encode(f.read()).decode("ascii")))
+        except Exception as e:
+            log("voice base64 fallback unavailable: %s" % e)
+    if t.get("msg_type") == "group":
+        action, target = "send_group_msg", {"group_id": t.get("group_id")}
+    else:
+        action, target = "send_private_msg", {"user_id": t.get("user_id")}
+    if target.get("group_id") is None and target.get("user_id") is None:
+        raise RuntimeError("no session target")
+    last_err = ""
+    for kind, cand in candidates:
+        params = dict(target)
+        params["message"] = [{"type": "record", "data": {"file": cand}}]
+        try:
+            ok, msg = _call(ws, {"action": action, "params": params}, timeout=45)
+        except Exception as e:
+            ok, msg = False, str(e)
+        if ok:
+            log("voice sent: action=%s kind=%s file=%s bytes=%d" % (action, kind, name, size))
+            _voice_cleanup()
+            return "ok"
+        last_err = "%s: %s" % (kind, msg)
+        log("voice send failed (%s, %s): %s" % (action, kind, last_err))
+    raise RuntimeError("voice send failed: %s" % last_err)
+
+
 def _ban_handler(uid, secs):
     c = _turn()
     gid = c.get("group_id")
@@ -2339,6 +2460,7 @@ agent.set_image_ready(_image_file_sender)
 
 agent.set_image_sender(_image_sender)
 agent.set_file_sender(_file_sender)
+agent.set_voice_sender(_voice_sender)
 
 
 def _parse_cq(raw):

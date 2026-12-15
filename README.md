@@ -308,6 +308,15 @@ App 会自动识别 SoC / 核心数 / 内存 / ABI，在 `设置 → 关于 → 
 
 统一返回 `{"ok":bool,"data":...,"err":""}`。
 
+## 语音回复（CosyVoice2，实验 🧪）
+
+内置机器人支持用星野 / Hifumi 的声音发 QQ 语音（`feat/tts-voice` 分支新增）：
+
+- PC 上跑 CosyVoice2 TTS 服务（`E:\CosyVoice2\tts_server.py`，监听 `0.0.0.0:9890`，不随仓库分发）；
+- 手机 `config.json` 填 `"tts_server_url": "http://<PC局域网IP>:9890"` 后，模型才会拿到 `send_voice(text)` 工具（≤120 字，仅用户明确想听语音时用，访客不可用）；不填则工具不下发；
+- 合成结果经 `qq_bot._voice_sender` 以 OneBot `record` 段发出，落盘 `/sdcard/Download/arkstar_voice_<ts>.wav`，优先 `file://`，失败自动回退纯路径 / `base64://`；
+- 详见 [docs/voice-tts.md](docs/voice-tts.md)（配置、PC 服务启动、验证与排错）。
+
 ## 接入新框架
 
 一个框架 = 一个 `tar.gz` + 一个 `manifest.json`（启动命令、端口、健康检查、安装步骤），
@@ -334,6 +343,7 @@ App 会自动识别 SoC / 核心数 / 内存 / ABI，在 `设置 → 关于 → 
 - [定位与路线](docs/positioning-and-roadmap.md)
 - [框架接入规范](docs/framework-spec.md)
 - [部署指南](docs/deploy-guide.md)
+- [语音回复（CosyVoice2 TTS）](docs/voice-tts.md)
 - [控制台布局规范](docs/ux-layout.md)
 - [生态位调研](docs/research-ecosystem-position.md)
 - [插件通用化调研](docs/research-plugin-standard.md)

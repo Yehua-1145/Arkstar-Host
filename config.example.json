@@ -31,6 +31,8 @@
   },
   "_image_tool_prefixes说明": "搜图类工具（gallery_preview / eh_search / jm_search / web_search / send_image / send_image_file / zip_files / send_file）只有用户消息以这些前缀开头才可用；[] = 禁用全部搜图工具；详见 docs/image-tool-gate.md",
   "image_tool_prefixes": ["搜发", "来张图", "搜车牌号"],
+  "_tts_server_url说明": "PC 端 CosyVoice2 TTS 服务地址（实验版语音回复，默认空=关闭 send_voice 工具）：填 http://PC的局域网IP:9890；也可用环境变量 ARKSTAR_TTS_URL；详见 docs/voice-tts.md",
+  "tts_server_url": "",
   "smtp": {
     "host": "smtp.qq.com",
     "port": 465,
