@@ -15,6 +15,7 @@
 - [协议端后端（NapCat / 无障碍兜底）](proto-backends.md)
 - [接管模式切换自动重启框架（实验 🧪）](mode-switch.md)
 - [搜图类工具前缀门控（实验 🧪）](image-tool-gate.md)
+- [语音回复：CosyVoice2 TTS → QQ 语音（实验 🧪）](voice-tts.md)
 - [实验特性 backlog](experimental-backlog.md)
 - [离线与热更新](offline-and-hotupdate.md)
 - [NapCat 注入说明](napcat-inject.md)

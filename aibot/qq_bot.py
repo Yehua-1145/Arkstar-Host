@@ -1690,6 +1690,98 @@ def _pace():
                 pass
 
 
+# ---- 语音模式（voice_mode）：AI 最终回复自动转 QQ 语音 ----
+_VOICE_END_CHARS = "。！？!?…；;\n"
+_VOICE_SOFT_CHARS = "，,、；;：:。.！？!?…）)】」』"
+
+
+def _voice_speakable(text):
+    """最终回复是否适合自动转语音；代码块/表格/明显内部错误等回退文字。"""
+    t = (text or "").strip()
+    if not t:
+        return False
+    if "```" in t or "~~~" in t:
+        return False
+    if any(line.count("|") >= 2 for line in t.splitlines()):
+        return False
+    if _looks_like_error(t):
+        return False
+    if t.startswith(("(收尾失败", "(没查到结果", "(空回复", "Traceback")):
+        return False
+    return True
+
+
+def _voice_clean_text(text):
+    """去掉 markdown 标记 / 链接 / URL 等，只留适合朗读的文本。"""
+    s = text or ""
+    s = re.sub(r"```.*?```", " ", s, flags=re.S)
+    s = re.sub(r"`([^`]*)`", r"\1", s)
+    s = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", s)
+    s = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", s)
+    s = re.sub(r"https?://[^\s<>()\[\]（）]+", " ", s)
+    s = re.sub(r"<[^>]+>", " ", s)
+    s = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", s)
+    s = re.sub(r"(?m)^\s{0,3}>\s?", "", s)
+    s = re.sub(r"(?m)^\s*[-*+]\s+", "", s)
+    s = re.sub(r"(?m)^\s*\d{1,2}[.)、]\s+", "", s)
+    s = s.replace("**", "").replace("__", "").replace("~~", "").replace("*", "")
+    s = re.sub(r"[ \t]+", " ", s)
+    s = re.sub(r"\n+", "，", s)
+    s = re.sub(r"[，,]{2,}", "，", s)
+    return s.strip().strip("，,、；;：: \t\n")
+
+
+def _voice_chunk_text(text, limit):
+    """把 cleaned 文本切成每段 ≤ limit 字，优先在软标点处断（不扩到 limit 之外）。"""
+    out = []
+    rest = (text or "").strip()
+    while len(rest) > limit:
+        cut = -1
+        for i in range(limit - 1, max(0, limit - 30) - 1, -1):
+            if rest[i] in _VOICE_SOFT_CHARS:
+                cut = i + 1
+                break
+        if cut <= 0:
+            cut = limit
+        piece = rest[:cut].strip("，,、；;：: \t\n")
+        if piece:
+            out.append(piece)
+        rest = rest[cut:].lstrip("，,、；;：: \t\n")
+    rest = rest.strip()
+    if rest:
+        out.append(rest)
+    return out
+
+
+def _voice_split_text(text):
+    """把原文按句切成语音段 [(raw_start, tts)]，每段 tts ≤ agent.VOICE_MAX_CHARS。
+
+    raw_start 是该段原文起始下标：某段失败时从该下标起把剩余原文补发成文字，不丢内容。
+    """
+    limit = int(getattr(agent, "VOICE_MAX_CHARS", 120) or 120)
+    units = []
+    start = 0
+    for i, ch in enumerate(text):
+        if ch in _VOICE_END_CHARS:
+            seg = text[start:i + 1]
+            if seg.strip():
+                units.append((start, seg))
+            start = i + 1
+    if start < len(text) and text[start:].strip():
+        units.append((start, text[start:]))
+    plan = []
+    for st, unit in units:
+        tts = _voice_clean_text(unit)
+        if not tts:
+            continue
+        if len(tts) <= limit:
+            plan.append((st, tts))
+        else:
+            for piece in _voice_chunk_text(tts, limit):
+                plan.append((st, piece))
+    return plan
+
+
 class QQStream:
     """把模型的流式输出切成几条 QQ 消息发出去。
 
@@ -1709,6 +1801,13 @@ class QQStream:
         self.chunks = 0
         self.last = 0.0
         self.t0 = time.time()
+        # 每个回复实时读 config.json：voice_mode=true 且配了 tts_server_url 才自动语音
+        try:
+            self.voice_raw = agent._voice_mode_raw()
+            self.voice_mode = agent._voice_mode()
+        except Exception:
+            self.voice_raw = False
+            self.voice_mode = False
 
     @classmethod
     def _cut_point(cls, body, target):
@@ -1729,6 +1828,9 @@ class QQStream:
         if not delta:
             return
         self.buf += delta
+        if self.voice_mode:
+            # 语音模式：先整段攒着，finish 时按句合成语音；不发文字气泡
+            return
         if self.chunks >= MAX_CHUNKS:
             return
         body = self.buf.strip()
@@ -1795,6 +1897,43 @@ class QQStream:
         """（已停用）以前会在本子信息尾部补一句"访客权限"提示，主人要求不再对外发。"""
         return
 
+    def _voice_reply(self, text):
+        """语音模式处理最终回复：按句合成语音发出；某段失败则从该段原文起补发文字。
+
+        返回 True=已处理（语音或已补发文字，调用方不要再发文字）；
+        返回 False=不适合语音（代码块/表格/内部错误/清洗后为空），交给普通文字路径。
+        """
+        if not _voice_speakable(text):
+            log("voice_mode: not speakable (code/table/error) -> text fallback")
+            return False
+        src = _sanitize_for(self.uid, text) if self.uid else text
+        if not (src or "").strip():
+            log("voice_mode: empty after sanitize -> text fallback")
+            return False
+        plan = _voice_split_text(src)
+        if not plan:
+            log("voice_mode: nothing speakable after cleaning -> text fallback")
+            return False
+        total = len(plan)
+        for i, (st, tts) in enumerate(plan):
+            try:
+                res = agent.t_send_voice(tts)
+            except Exception as e:
+                res = "(send_voice error: %s)" % e
+            if isinstance(res, str) and res.startswith("voice sent"):
+                self.chunks += 1
+                self.last = time.time()
+                log("voice_mode: voice %d/%d sent (%d chars)" % (i + 1, total, len(tts)))
+                continue
+            tail = src[st:].strip()
+            log("voice_mode: voice %d/%d failed (%s) -> text fallback (%d chars remaining)"
+                % (i + 1, total, str(res)[:120], len(tail)))
+            if tail:
+                self.flush_text(tail)
+            return True
+        log("voice_mode: all %d voice segment(s) sent" % total)
+        return True
+
     def finish(self, final_text):
         rest = self.buf.strip()
         self.buf = ""
@@ -1820,6 +1959,14 @@ class QQStream:
             log("replied (%d images, batched) to %s" % (n, self.uid))
             self._guest_notice()
             return
+        if text and self.voice_mode:
+            if getattr(self.ws, "official_shim", False):
+                log("voice_mode: official channel cannot send record -> text fallback")
+            elif self._voice_reply(text):
+                self._guest_notice()
+                return
+        elif text and self.voice_raw and not self.voice_mode:
+            log("voice_mode: enabled but tts_server_url missing -> text fallback")
         if text:
             self.flush_text(text)
         self._guest_notice()

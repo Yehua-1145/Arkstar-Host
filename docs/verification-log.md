@@ -3,6 +3,40 @@
 > 规则：每条 = 时间 + 版本 + 操作 + 预期 + 实际结果 + 证据（截图/日志摘录）。
 > 设备：小米 6（Android，原 versionCode 336 系列），adb 序列号见本地记录（不入库）。
 
+## 2026-12-15
+
+### V-2026-12-15-001 语音回复离线单测（实验源码，2.2.277-exp.4+）
+- 操作：PC `D:\py\python.exe -X utf8 tools\test_voice.py`（本地 mock TTS + mock OneBot，不连网/不连 QQ）
+- 预期：`send_voice` 门控、文本校验、WAV 校验、record 段结构、回退链、清理全部通过
+- 实际：PASS=46 FAIL=0 ✅
+- 证据：脚本输出（配置优先/环境变量兜底、未配置不下发、访客不下发、120 字上限、file→path→base64 回退、7 天清理、端到端 record 段）
+
+### V-2026-12-15-002 手机端 TTS 合成 + 语音落盘（实验源码，2.2.277-exp.4+）
+- 设备：小米 6 `6e91d153`；部署 `agent.py`/`qq_bot.py`/`config.default.json`/`config.json`（`tts_server_url=http://192.168.0.17:9890`）到 `/data/user/0/com.botagent/files/aibot`，备份在 `aibot/backup_tts_20261215_1825/`；杀 `qq_bot.py` 进程后由 BotService 自动拉起（pid 24065→24742），astrbot/webui 未动
+- 操作：以 app uid(10183)+bot 真实 PATH 运行手机端自测：真实 `t_send_voice` → `_voice_sender`（mock `_call`，不连 3001）
+- 预期：手机能合成 WAV；无存储权限时经 su 兜底落盘 `/sdcard/Download`；record 段为 `file:///sdcard/Download/arkstar_voice_<ts>.wav`；清理 7 天前文件
+- 实际：✅ 全部 PASS。TTS 4.3s / 224,684 字节 / 24kHz mono 16bit；直接写 `/sdcard/Download` 被拒后命中 `/system_ext/bin/su`；私聊 `send_private_msg`、群聊 `send_group_msg` 结构正确；mock 发送前 staged 文件属主 `root:everybody` 644；清理生效
+- 证据：手机自测输出（PASS 行）与 `/sdcard/Download` 残留检查（已清理测试文件）
+
+### V-2026-12-15-003 QQ 真实语音发送（✅ 2026-12-15 21:24 通过）
+- 前置：21:19-21:22 用户扫码恢复 QQ/NapCat（`qq_state.json` → `online=true`、`napcat_ok=true`，WS 3001 监听，NapCat 已登录 3997864440）。
+- 直连 NapCat 探针（`/data/local/tmp/send_voice_probe.py`，完整 action 含 `send_private_msg` + `record` 段数组，目标主人 3372387921）：`file://` → retcode 1200 `Failed to open input: No such file or directory`；纯路径 → retcode 1200 `文件处理失败: 识别URL失败`；`base64://` → retcode 0 成功（message_id 769936104）。
+- 真实 `agent.t_send_voice` 端到端（`/data/local/tmp/voice_e2e_probe.py`：真实 HTTP → 192.168.0.17:9890，真实 WS → 127.0.0.1:3001）：TTS 9.2s、384,044 字节；`_voice_sender` 依次失败 file/path 后 base64 成功（`status=ok retcode=0`，日志 `voice sent: ... kind=base64`），主人 QQ 收到语音 ✅。
+- 结论：本机 NapCat 只认 `base64://` 的 `record` 段；当前三级回退链可用（每条先失败 2 次，约多 2s）。后续可把 `base64://` 调为第一优先并更新 `tools/test_voice.py` 顺序断言。
+
+### V-2026-12-15-004 语音模式 voice_mode：离线单测（实验源码，2.2.277-exp.4+）
+- 操作：`D:\py\python.exe -X utf8 tools\test_voice.py`（mock TTS + mock OneBot；扩展原 46 项）
+- 预期：voice_mode 开关门控、QQStream feed/finish 自动语音、关闭时原行为、失败/空 URL/图片/代码块/表格/内部错误/官方通道回退、长文切分、语音模式不下发 send_voice；原 46 项不回归
+- 实际：PASS=83 FAIL=0 ✅；回归 `test_image_gate.py` 65 通过/0 失败、`test_agent_chat.py` 58/0
+- 证据：输出 `==== PASS=83 FAIL=0 ====`；覆盖长回复 4 句→4 条语音、超长单句硬切 ≤120 且拼回全文、部分失败仅补发第二句原文、首段失败整段文字、pending_images 走图片+文字、`_notify` 心跳不触发语音
+
+### V-2026-12-15-005 语音模式 voice_mode：真机自动语音 + 控制台（✅ 2026-12-15 21:40 通过）
+- 部署：手机 `aibot/` 更新 `agent.py`/`qq_bot.py`/`webui.py`/`config.default.json`/`config.json`（`voice_mode=false`），新增 `files/web/console.html` + `.version=2.2.277-exp.4`（APK versionName 匹配）；备份 `aibot/backup_voice_mode_20261215/`；`config.default.json`、`config.example.json` 加 `voice_mode=false`；音色文案统一改为“日富美/Hifumi”。
+- 重启：只杀 `qq_bot.py`(24742→14651) 与 `webui.py`(10371→14487)，BotService 自动拉起；astrbot `main.py`(5495) 未动；QQ 在线（`online=true`、`napcat_ok=true`、3001 监听）。
+- 控制台 API（adb forward 18080→8080）：`GET /api/settings` 返回 `voice_mode`/`tts_server_url`；POST `voice_mode=true` 生效；POST `tts_server_url=ftp://bad` → `{"ok":false,"error":"TTS 地址需以 http:// 或 https:// 开头"}`；POST `http://192.168.0.17:9890/` 写入时去尾部 `/`。
+- 真机探针（app uid 10183，真 ws 3001 + 真实 TTS + `QQStream.feed/finish`，`aibot/_vm_e2e.py` 测完已删）：`voice_mode=true` 下发 1 条 2 句回复 → 切 2 段 → 2 条 QQ 语音均送达（`voice_mode: voice 1/2 sent`、`voice 2/2 sent`，`chunks=2`），无文字正文；`file://`/纯路径失败后 `base64://` 成功（retcode 0）。
+- 测完已通过控制台 API 把 `voice_mode` 设回 `false`（`GET /api/settings` → `"voice_mode": false`），留给用户自行开启；测试用 `_vm_e2e.py` 与本次生成的 `/sdcard/Download/arkstar_voice_*` 已清理。
+
 ## 2026-12-06
 
 ### V-2026-12-06-001 全内置版内置包扫描（2.2.170）

@@ -3496,6 +3496,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "allowed_groups": list(cfg.get("allowed_groups") or []),
                 "safe_groups": list(cfg.get("safe_groups") or []),
                 "bot_mode": _bot_mode_read(),
+                "tts_server_url": str(cfg.get("tts_server_url") or ""),
+                "voice_mode": bool(cfg.get("voice_mode")),
             })
             return
 
@@ -4327,9 +4329,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 cfg["rotate_hours"] = max(1, int(body["rotate_hours"]))
             if "rotate_count" in body:
                 cfg["rotate_count"] = max(0, int(body["rotate_count"]))
+            if "voice_mode" in body:
+                cfg["voice_mode"] = bool(body["voice_mode"])
+            if "tts_server_url" in body:
+                _tu = str(body["tts_server_url"] or "").strip().rstrip("/")
+                if _tu and not re.match(r"^https?://[^\s/]+", _tu):
+                    self._json({"ok": False, "error": "TTS 地址需以 http:// 或 https:// 开头"})
+                    return
+                cfg["tts_server_url"] = _tu
             try:
                 _cfg_write(cfg)
-                _resp = {"ok": True, "r18_prefetch": bool(cfg.get("r18_prefetch"))}
+                _resp = {"ok": True, "r18_prefetch": bool(cfg.get("r18_prefetch")),
+                         "voice_mode": bool(cfg.get("voice_mode")),
+                         "tts_server_url": str(cfg.get("tts_server_url") or "")}
                 _resp.update(_mode_extra)
                 self._json(_resp)
             except Exception as e:

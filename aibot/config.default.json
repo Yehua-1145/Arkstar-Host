@@ -26,6 +26,7 @@
   "sys_use_ai": false,
   "image_tool_prefixes": ["搜发", "来张图", "搜车牌号"],
   "tts_server_url": "",
+  "voice_mode": false,
   "caps": {
     "enabled": false,
     "priority": ["astrbot", "nonebot2", "koishi", "yunzai"],

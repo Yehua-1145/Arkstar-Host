@@ -124,6 +124,26 @@ def _tts_server_url():
         return ""
 
 
+def _voice_mode_raw():
+    """config.json 的 voice_mode 开关（实时读，热生效）。"""
+    try:
+        return bool(_load_config().get("voice_mode"))
+    except Exception:
+        return False
+
+
+def _voice_mode():
+    """自动语音模式是否生效：voice_mode=true 且 tts_server_url 非空。
+
+    只影响 qq_bot.QQStream 的 AI 最终回复（自动转语音 + 不下发 send_voice 工具）；
+    命令回复、心跳、定时推送不走这里。每次回复都会重新读 config.json。
+    """
+    try:
+        return _voice_mode_raw() and bool(_tts_server_url())
+    except Exception:
+        return False
+
+
 _CFG = _load_config()
 
 DEEPSEEK_KEY = (str(_CFG.get("api_key") or "").strip()
@@ -2803,7 +2823,7 @@ TOOLS_SPEC = [
         "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}},
     {"type": "function", "function": {
         "name": "send_voice",
-        "description": "用星野/Hifumi 的声音把一段中文合成为 QQ 语音（CosyVoice2 TTS）并发送到当前聊天；"
+        "description": "用日富美/Hifumi 的声音把一段中文合成为 QQ 语音（CosyVoice2 TTS）并发送到当前聊天；"
                        "仅在用户明确想听语音、想听你说话、要求发语音时使用，日常聊天不要主动发语音。"
                        "文本控制在 120 字内，尽量口语化、自然简短。",
         "parameters": {"type": "object", "properties": {
@@ -3541,8 +3561,9 @@ def _tools_for_session():
     if gate is not None and not gate["allowed"]:
         tools = [t for t in tools
                  if t["function"]["name"] not in IMAGE_GATE_TOOLS]
-    # 语音合成依赖 PC 端 TTS 服务；未配置时不下发 send_voice，避免模型白调
-    if not _tts_server_url():
+    # 语音合成依赖 PC 端 TTS 服务；未配置时不下发 send_voice，避免模型白调。
+    # 语音模式下最终回复会自动转语音，send_voice 工具也收起，避免模型重复发语音。
+    if not _tts_server_url() or _voice_mode_raw():
         tools = [t for t in tools if t["function"]["name"] != "send_voice"]
     if not _restricted_now():
         return tools

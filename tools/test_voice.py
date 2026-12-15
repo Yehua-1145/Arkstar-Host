@@ -164,8 +164,8 @@ try:
     spec = [t for t in ag.TOOLS_SPEC if t["function"]["name"] == "send_voice"][0]["function"]
     check("参数 text 必填", spec["parameters"]["required"] == ["text"], spec["parameters"])
     desc = spec["description"]
-    check("描述说明星野/Hifumi 声音 + QQ 语音 + 仅明确要求时用",
-          "星野" in desc and "QQ 语音" in desc and "明确" in desc, desc[:80])
+    check("描述说明日富美/Hifumi 声音 + QQ 语音 + 仅明确要求时用",
+          "日富美" in desc and "星野" not in desc and "QQ 语音" in desc and "明确" in desc, desc[:80])
     check("send_voice 不在 GUEST_TOOLS（仅主人）", "send_voice" not in ag.GUEST_TOOLS)
     check("send_voice 不在 IMAGE_GATE_TOOLS", "send_voice" not in ag.IMAGE_GATE_TOOLS)
 
@@ -338,7 +338,267 @@ try:
               and a["params"]["message"][0]["type"] == "record"
               and end_f.startswith("file://") and "arkstar_voice_" in end_f,
               "%s %s" % (a["action"], end_f[:80]))
+
+    # =====================================================================
+    print("\n[6] 语音模式 voice_mode：QQStream 自动语音 / 回退 / 门控")
+    CFG_PATH = os.path.join(HOME, "aibot", "config.json")
+
+    def _set_cfg(**kw):
+        try:
+            with open(CFG_PATH, encoding="utf-8") as f:
+                c = json.load(f)
+        except Exception:
+            c = {}
+        c.update(kw)
+        with open(CFG_PATH, "w", encoding="utf-8") as f:
+            json.dump(c, f, ensure_ascii=False)
+
+    class _FakeWS:
+        official_shim = False
+
+        def __init__(self):
+            self.sent = []
+
+        def send(self, s):
+            self.sent.append(s)
+
+    send_texts = []
+    flush_imgs = []
+    orig_send_text = qb._send_text
+    orig_pace = qb._pace
+    orig_flush_images = qb._flush_images
+    orig_tsv = ag.t_send_voice
+
+    def fake_send_text(ws, mtype, uid, gid, text):
+        send_texts.append((mtype, uid, gid, text))
+        return True
+
+    def fake_pace():
+        pass
+
+    def fake_flush_images(force=False, text=""):
+        flush_imgs.append((force, text))
+        return 1
+
+    qb._send_text = fake_send_text
+    qb._pace = fake_pace
+    qb._flush_images = fake_flush_images
+
+    # 配置默认值
+    for _p, _nm in ((os.path.join(ROOT, "aibot", "config.default.json"), "config.default.json"),
+                    (os.path.join(ROOT, "config.example.json"), "config.example.json")):
+        try:
+            with open(_p, encoding="utf-8") as f:
+                _c = json.load(f)
+        except Exception:
+            _c = {}
+        check("%s 默认 voice_mode=false 且有 tts_server_url" % _nm,
+              _c.get("voice_mode") is False and "tts_server_url" in _c, _c.get("voice_mode"))
+
+    def _new_stream(mtype="private", uid=12345, gid=987654, official=False):
+        ws = _FakeWS()
+        ws.official_shim = official
+        ctx = {"ws": ws, "msg_type": mtype, "user_id": uid, "group_id": gid,
+               "pending_images": []}
+        qb._turn = lambda: ctx
+        return qb.QQStream(ws, mtype, uid, gid), ctx, ws
+
+    # 开/关门控
+    _set_cfg(voice_mode=True, tts_server_url=TTS_URL)
+    check("voice_mode=true + URL：_voice_mode() 生效",
+          ag._voice_mode_raw() is True and ag._voice_mode() is True)
+    check("语音模式开启：send_voice 工具不下发",
+          "send_voice" not in [t["function"]["name"] for t in ag._tools_for_session()])
+    check("语音模式开启：send_file 等其他工具不受影响",
+          "send_file" in [t["function"]["name"] for t in ag._tools_for_session()])
+    _set_cfg(voice_mode=False, tts_server_url=TTS_URL)
+    check("voice_mode=false：_voice_mode() 关闭", ag._voice_mode() is False)
+    check("语音模式关闭：send_voice 仍按原逻辑下发",
+          "send_voice" in [t["function"]["name"] for t in ag._tools_for_session()])
+
+    # 1) 私聊：最终回复自动语音，不发文字
+    _set_cfg(voice_mode=True, tts_server_url=TTS_URL)
+    calls.clear()
+    send_texts.clear()
+    _TTSHandler.requests.clear()
+    fail_n["n"] = 0
+    stream, ctx, ws = _new_stream("private")
+    stream.feed("你好呀，今天也要一起加油哦。")
+    check("语音模式：feed 阶段先攒着不发文字", send_texts == [] and stream.chunks == 0, send_texts)
+    stream.finish("")
+    check("语音模式：私聊最终回复发 1 条语音",
+          len(calls) == 1 and calls[0]["action"] == "send_private_msg"
+          and calls[0]["params"]["message"][0]["type"] == "record", calls[:1])
+    check("语音模式：不发送文字正文", send_texts == [], send_texts)
+    check("语音模式：TTS 收到清洗后的文本",
+          _TTSHandler.requests and _TTSHandler.requests[-1].get("text") == "你好呀，今天也要一起加油哦。",
+          _TTSHandler.requests[-1:])
+    check("语音模式：发完语音后 chunks>0（心跳不再发“处理中”）", stream.chunks >= 1, stream.chunks)
+
+    # 2) 群聊
+    calls.clear()
+    send_texts.clear()
+    stream, ctx, ws = _new_stream("group")
+    stream.feed("群里也语音一下。")
+    stream.finish("")
+    check("语音模式：群聊最终回复走 send_group_msg",
+          len(calls) == 1 and calls[0]["action"] == "send_group_msg"
+          and calls[0]["params"].get("group_id") == 987654
+          and calls[0]["params"]["message"][0]["type"] == "record", calls[:1])
+    check("语音模式：群聊不发文字正文", send_texts == [], send_texts)
+
+    # 3) 关闭时行为不变：流式文字 + 不发语音
+    _set_cfg(voice_mode=False, tts_server_url=TTS_URL)
+    calls.clear()
+    send_texts.clear()
+    stream, ctx, ws = _new_stream("private")
+    stream.feed("普通文字回复。")
+    stream.finish("")
+    check("关闭语音模式：feed 正常发文字",
+          any("普通文字回复" in t[3] for t in send_texts), send_texts)
+    check("关闭语音模式：不发语音 action", calls == [], calls)
+
+    # 4) 长回复按句切分；超长单句硬切 ≤120
+    _set_cfg(voice_mode=True, tts_server_url=TTS_URL)
+    calls.clear()
+    send_texts.clear()
+    _TTSHandler.requests.clear()
+    long_text = "第一句话先打个招呼。第二句话继续聊今天的安排。第三句话提醒你早点休息。第四句话说明天见！"
+    stream, ctx, ws = _new_stream("private")
+    stream.feed(long_text)
+    stream.finish("")
+    reqs = [r.get("text") for r in _TTSHandler.requests]
+    check("长回复按句切分：4 句 → 4 条语音", len(calls) == 4 and len(reqs) == 4,
+          (len(calls), len(reqs)))
+    check("长回复切分后每段 ≤120 字", all(len(t) <= 120 for t in reqs), [len(t) for t in reqs])
+    check("长回复不发文字正文", send_texts == [], send_texts)
+
+    calls.clear()
+    send_texts.clear()
+    _TTSHandler.requests.clear()
+    long_one = "这是一段特别长的没有句号的句子" * 12 + "。"
+    stream, ctx, ws = _new_stream("private")
+    stream.feed(long_one)
+    stream.finish("")
+    reqs = [r.get("text") for r in _TTSHandler.requests]
+    check("超长单句硬切：至少 2 段且每段 ≤120 字",
+          len(calls) >= 2 and all(len(t) <= 120 for t in reqs), [len(t) for t in reqs])
+    check("超长单句不丢内容（各段拼接覆盖清洗后的全文）",
+          "".join(reqs).replace("，", "") == long_one.replace("，", ""), [len(t) for t in reqs])
+    check("超长单句不发文字正文", send_texts == [], send_texts)
+
+    # 5) 部分失败：已发语音不重复，剩余原文按文字补发
+    fail_plan = [True, False, False, False]
+
+    def fake_call2(ws, action, timeout=45):
+        calls.append(action)
+        return (fail_plan.pop(0) if fail_plan else True), {"message_id": 1}
+
+    qb._call = fake_call2
+    calls.clear()
+    send_texts.clear()
+    stream, ctx, ws = _new_stream("private")
+    stream.feed("第一句会成功。第二句会失败，需要补发文字。")
+    stream.finish("")
+    check("部分失败：第一句语音已发",
+          len(calls) >= 1 and calls[0]["action"] == "send_private_msg", calls[:1])
+    check("部分失败：剩余原文按文字补发",
+          len(send_texts) == 1 and "第二句会失败，需要补发文字。" in send_texts[0][3], send_texts)
+    check("部分失败：已发语音的第一句不重复补发",
+          not any("第一句会成功" in t[3] for t in send_texts), send_texts)
+    check("部分失败：第二句依次尝试 file/path/base64 三个候选",
+          len(calls) == 4, len(calls))
+
+    # 6) 首段全部失败 → 整段原文回落文字
+    fail_plan[:] = [False, False, False, False]
+    calls.clear()
+    send_texts.clear()
+    stream, ctx, ws = _new_stream("private")
+    stream.feed("这句发不出去。")
+    stream.finish("")
+    check("首段失败：原文回落文字且无语音",
+          len(calls) == 3 and len(send_texts) == 1 and "这句发不出去" in send_texts[0][3],
+          (len(calls), send_texts))
+    qb._call = fake_call
+
+    # 7) voice_mode=true 但 URL 为空 → 回落文字
+    _set_cfg(voice_mode=True, tts_server_url="")
+    check("voice_mode=true 但 URL 空：不生效",
+          ag._voice_mode_raw() is True and ag._voice_mode() is False)
+    calls.clear()
+    send_texts.clear()
+    stream, ctx, ws = _new_stream("private")
+    check("voice_mode=true 但 URL 空：stream 判定为文字模式", stream.voice_mode is False)
+    stream.feed("地址没配，只能文字。")
+    stream.finish("")
+    check("URL 空：回复回落文字", any("地址没配" in t[3] for t in send_texts), send_texts)
+    check("URL 空：不发语音", calls == [], calls)
+
+    # 8) pending_images → 维持文字+图片，不自动语音
+    _set_cfg(voice_mode=True, tts_server_url=TTS_URL)
+    calls.clear()
+    send_texts.clear()
+    flush_imgs.clear()
+    stream, ctx, ws = _new_stream("private")
+    ctx["pending_images"] = ["/tmp/a.jpg"]
+    stream.feed("配图说明。")
+    stream.finish("")
+    check("含 pending_images：走图片+文字，不自动语音",
+          calls == [] and len(flush_imgs) == 1 and "配图说明" in (flush_imgs[0][1] or ""),
+          (calls, flush_imgs))
+
+    # 9) 代码块 / 表格 / 内部错误 → 回退文字
+    for _label, _bad in (
+            ("代码块", "看这个：\n```python\nprint(1)\n```"),
+            ("表格", "| 名称 | 数量 |\n| --- | --- |\n| 苹果 | 2 |"),
+            ("内部错误", "(本鱼卡了一下：接口超时)")):
+        calls.clear()
+        send_texts.clear()
+        _TTSHandler.requests.clear()
+        stream, ctx, ws = _new_stream("private")
+        stream.feed(_bad)
+        stream.finish("")
+        check("语音模式回退文字：%s" % _label,
+              calls == [] and len(send_texts) == 1 and _TTSHandler.requests == [],
+              (calls, send_texts[:1], len(_TTSHandler.requests)))
+
+    # 10) 官方通道 → 回退文字
+    calls.clear()
+    send_texts.clear()
+    stream, ctx, ws = _new_stream("private", official=True)
+    stream.feed("官方通道也走文字。")
+    stream.finish("")
+    check("官方通道：回退文字、不发语音",
+          calls == [] and any("官方通道也走文字" in t[3] for t in send_texts), send_texts)
+
+    # 11) _notify（心跳/中间提示）始终文字
+    _set_cfg(voice_mode=True, tts_server_url=TTS_URL)
+    ws = _FakeWS()
+    voice_n = {"n": 0}
+
+    def _counting_tsv(t):
+        voice_n["n"] += 1
+        return "voice sent: mock"
+
+    ag.t_send_voice = _counting_tsv
+    try:
+        qb._notify(ws, "private", 12345, None, "⏳ 收到，正在处理…")
+    finally:
+        ag.t_send_voice = orig_tsv
+    sent = [json.loads(x) for x in ws.sent]
+    check("_notify 心跳提示保持文字、不触发语音",
+          voice_n["n"] == 0 and len(sent) == 1
+          and sent[0]["action"] == "send_private_msg"
+          and sent[0]["params"]["message"] == "⏳ 收到，正在处理…", (voice_n, sent))
 finally:
+    try:
+        qb._send_text = orig_send_text
+        qb._pace = orig_pace
+        qb._flush_images = orig_flush_images
+        qb._call = fake_call
+        ag.t_send_voice = orig_tsv
+    except Exception:
+        pass
     srv.shutdown()
     srv.server_close()
     shutil.rmtree(TMP, ignore_errors=True)

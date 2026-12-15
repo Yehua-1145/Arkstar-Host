@@ -225,6 +225,14 @@ App 会自动识别 SoC / 核心数 / 内存 / ABI，在 `设置 → 关于 → 
 
 统一返回 `{"ok":bool,"data":...,"err":""}`。
 
+### 语音回复（实验）
+
+内置机器人可用日富美 / Hifumi 的声音发 QQ 语音（CosyVoice2 TTS，PC 端服务 `http://<PC局域网IP>:9890`）：
+
+- `config.json` 的 `"voice_mode": true`：每轮 AI 最终回复自动转语音（失败/图片/代码块/表格/内部错误回落文字；命令、心跳、定时推送仍文字）；
+- `"voice_mode": false`（默认）：正常文字回复，用户明确想听语音时模型按需调 `send_voice(text)`；
+- 控制台「设置 → 语音回复」可切换开关并填 `tts_server_url`，热生效；详见 [docs/voice-tts.md](docs/voice-tts.md)。
+
 ## 接入新框架
 
 一个框架 = 一个 `tar.gz` + 一个 `manifest.json`（启动命令、端口、健康检查、安装步骤），
@@ -255,6 +263,7 @@ App 会自动识别 SoC / 核心数 / 内存 / ABI，在 `设置 → 关于 → 
 - [生态位调研](docs/research-ecosystem-position.md)
 - [插件通用化调研](docs/research-plugin-standard.md)
 - [验证记录](docs/verification-log.md)
+- [语音回复（CosyVoice2 TTS）](docs/voice-tts.md)
 
 ## 许可
 

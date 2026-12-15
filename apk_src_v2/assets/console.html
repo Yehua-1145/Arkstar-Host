@@ -1074,6 +1074,18 @@ button:active,.ghost:active,.savebtn:active,#send:active{transform:scale(.97)}
       </div>
 
       <div class="card">
+        <h3>语音回复（CosyVoice2）</h3>
+        <div class="hint" style="margin-top:0">语音模式开启后：机器人的每条 AI 最终回复自动合成中文语音发出，不再发文字正文；失败自动回落文字。命令回复、心跳提示、定时推送仍为文字。</div>
+        <div class="row"><span>语音模式</span><span id="s-voice" class="v">—</span></div>
+        <div class="hint">开启后模型工具里不再下发 send_voice（避免重复发语音）；关闭则恢复按需发语音。需 PC 端 TTS 服务在线。</div>
+        <button class="ghost" id="btn-voice">开启语音模式</button>
+        <div class="hint" style="margin-top:8px">TTS 服务地址（PC 端 tts_server.py，局域网地址）</div>
+        <input id="voice-url" placeholder="http://192.168.x.x:9890" autocomplete="off">
+        <button class="ghost" id="btn-voice-url">保存地址</button>
+        <div class="hint" id="voice-msg"></div>
+      </div>
+
+      <div class="card">
         <h3>官方 QQ 机器人（备用通道）</h3>
         <div class="hint" style="margin-top:0">腾讯官方机器人通道：NapCat 掉线时，内置机器人可改用它收发消息。默认关闭；开启后内置机器人不再连 NapCat（其它框架仍走 NapCat）。需先在 q.qq.com 创建机器人并把它加进群。</div>
         <div class="row"><span>启用官方通道</span><span id="official-sw" class="sw"><i></i></span></div>
@@ -3665,6 +3677,14 @@ async function loadMoreSettings(){
     $("s-r18").textContent = s.r18_prefetch ? "已开启" : "已关闭";
     $("s-r18").className = "v " + (s.r18_prefetch ? "warn" : "");
     $("btn-r18").textContent = s.r18_prefetch ? "关闭深度抓图" : "开启深度抓图";
+    $("s-voice").textContent = s.voice_mode ? "已开启（自动语音）" : "已关闭（文字回复）";
+    $("s-voice").className = "v " + (s.voice_mode ? "ok" : "");
+    $("btn-voice").textContent = s.voice_mode ? "关闭语音模式" : "开启语音模式";
+    if (document.activeElement !== $("voice-url")) {
+      $("voice-url").value = s.tts_server_url || "";
+    }
+    $("voice-msg").textContent = (s.voice_mode && !s.tts_server_url)
+      ? "语音模式已开，但 TTS 地址为空：回复会回落文字" : "";
     $("wuids") && ($("wuids").value = (s.r18_allowed_uids || []).join(", "));
     $("wgroups") && ($("wgroups").value = (s.r18_allowed_groups || []).join(", "));
     $("s-rot").textContent = s.rotate_enabled ? "已开启" : "已关闭";
@@ -3771,6 +3791,26 @@ $("btn-r18").onclick = async function () {
     await apiPost("/api/settings", {r18_prefetch: on});
     await loadMoreSettings();
     toast(on ? "深度抓图已开启（记得配白名单）" : "深度抓图已关闭");
+  }catch(e){ toast("保存失败"); }
+};
+
+$("btn-voice").onclick = async function () {
+  const on = !(settingsCache && settingsCache.voice_mode);
+  try{
+    const r = await apiPost("/api/settings", {voice_mode: on});
+    if (r && r.ok === false) { toast("保存失败：" + (r.error || "未知")); return; }
+    await loadMoreSettings();
+    toast(on ? "语音模式已开启：后续回复自动发语音" : "语音模式已关闭：恢复文字回复");
+  }catch(e){ toast("保存失败"); }
+};
+
+$("btn-voice-url").onclick = async function () {
+  const u = ($("voice-url").value || "").trim();
+  try{
+    const r = await apiPost("/api/settings", {tts_server_url: u});
+    if (r && r.ok === false) { toast("保存失败：" + (r.error || "地址需以 http:// 或 https:// 开头")); return; }
+    await loadMoreSettings();
+    toast(u ? "TTS 地址已保存" : "TTS 地址已清空（语音模式会回落文字）");
   }catch(e){ toast("保存失败"); }
 };
 
