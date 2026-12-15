@@ -18,7 +18,7 @@ QQ 消息 → agent 决策 → send_voice(text)
   → 成功返回 "ok"；失败 raise，agent 转成错误字符串返回给模型
 ```
 
-- **回退顺序**（`_voice_sender`）：`file:///sdcard/Download/...` → 纯容器路径 `/sdcard/Download/...` → `base64://`（wav ≤ 4MB 时）。任一成功即返回 `"ok"`；NapCat 侧实际认哪一种，等 QQ 在线后第一次真机发送即可从日志确认。
+- **回退顺序**（`_voice_sender`）：`file:///sdcard/Download/...` → 纯容器路径 `/sdcard/Download/...` → `base64://`（wav ≤ 4MB 时）。任一成功即返回 `"ok"`。**2026-12-15 真机实测：当前手机 NapCat 只接受 `base64://`**（`file://` 与纯路径均返回 retcode 1200）；每条语音会先失败两次再 base64 成功，比直接 base64 多约 2 秒。
 - **FILE_RELAY**：若设置了 `PHONEAGENT_FILE_RELAY`（环境变量），先用 `_relay_upload(path)` 把 wav 传到协议端主机，再用返回的远端路径构造 `file://` / 纯路径；base64 回退仍用本地文件字节。
 - **清理**：每次成功发送后 best-effort 清理超过 7 天的 `/sdcard/Download/arkstar_voice_*.wav` 与 `AIBOT_HOME/voice_tmp/voice_*.wav`（应用无存储权限时用 `su find -delete`）。
 - **工具约束**：文本 ≤ 120 字（服务端上限 200 字）；描述里明确要求“仅在用户明确想听语音/想听你说话/要求发语音时使用”，日常聊天不主动发；不在 `GUEST_TOOLS`，受限会话不下发也不可执行。
@@ -94,17 +94,17 @@ Invoke-WebRequest http://192.168.0.17:9890/health -UseBasicParsing | Select-Obje
 - **PC → 真实 TTS**：`E:\CosyVoice2\tts_server.py` `/health` 正常；PC 侧 `t_send_voice("老师，今天也要一起加油哦。")` 约 3–4s 返回 24kHz WAV（约 195KB）。
 - **手机 → 真实 TTS**：手机（app uid 10183）POST `/tts` 成功，耗时约 4.3s，得到 224,684 字节、24kHz/单声道/16bit WAV。
 - **手机端自测（app uid + bot 真实 PATH）**：真实 `t_send_voice` → `voice_tmp` WAV；`_voice_sender` 在无存储权限下经 `/system_ext/bin/su` 成功落到 `/sdcard/Download/arkstar_voice_<ts>.wav`；mock OneBot 捕获到 `send_private_msg` / `send_group_msg` 与 `[{"type":"record","data":{"file":"file:///sdcard/Download/..."}}]`；7 天清理生效；全部 PASS。
-- **真实 QQ 发送：未完成**。当天 QQ 离线：`napcat_ok=false`、`3001` 未监听、`need_qr.flag` 等待扫码、`retry_exhausted.flag` 重试耗尽，`qq_state.json` 的 `online=null`。机器人已加载新代码并正常运行，但真实语音要等恢复 QQ 登录后复测。
+- **真实 QQ 发送：通过（2026-12-15 21:24）**。用户扫码恢复 QQ 后（`online=true`，`napcat_ok=true`，3001 监听）：
+  - 直连 NapCat 探针 `/data/local/tmp/send_voice_probe.py`：`file://` → retcode 1200 `Failed to open input: No such file or directory`；纯路径 → retcode 1200 `文件处理失败: 识别URL失败`；`base64://` → retcode 0 成功（message_id 769936104）。
+  - 真实 `agent.t_send_voice` 端到端（真实 TTS 服务 + 真实 NapCat，`/data/local/tmp/voice_e2e_probe.py`）：TTS 9.2s / 384,044 字节；`_voice_sender` 依次尝试 file/path 失败后 base64 成功 `status=ok retcode=0`，日志 `voice sent: ... kind=base64`，私聊收到语音 ✅。
 - 备份：手机 `aibot/backup_tts_20261215_1825/`（改动前的 `agent.py` / `qq_bot.py` / `config.json`）；PC 侧也有同内容备份。
 
-### 恢复 QQ 后怎么验
+### 真机复测步骤（已执行）
 
-1. 在控制台（WebUI 8080）里重新登录 / 重启协议端并扫码，确认 `GET http://127.0.0.1:3001` 已监听、`qq_state.json` 的 `online=true`。
-2. 给机器人发“用语音说一句：老师，今天也要一起加油哦。”，应收到一条 QQ 语音。
-3. 若失败，看 `logcat | grep -E "voice send failed|voice sent|voice copied"`：
-   - 依次出现 `kind=file`、`kind=path`、`kind=base64` 三种失败 → NapCat 三种入参都不认，需要改 `_voice_sender` 的 `record` 参数（如先转 silk/amr，或改用 NapCat 的 `upload_group_file`/`upload_private_file` 后引用）；
-   - 若 `file://` 一次成功，则回退链无须改动。
-4. 真实发送成功前，暂不要向用户承诺“QQ 语音已可用”，只能说代码、部署和合成链路已验证。
+1. 控制台扫码恢复协议端，确认 `qq_state.json` 的 `online=true`、`napcat_ok=true`（WS 3001 监听）。
+2. 真实 `t_send_voice` 链路已经跑通（见上）；若再需要单独验证 NapCat，可用 `/data/local/tmp/send_voice_probe.py`。
+3. 若以后 NapCat 版本变化导致失败，看日志 `voice send failed` / `voice sent` 的 `kind=`，确认回退链是否仍有效；三种都失败则需改 `_voice_sender` 的 `record` 参数（如先转 silk/amr）。
+4. 当前结论：`base64://` 在这台设备上被 NapCat 接受并成功转成 QQ 语音，WAV 24kHz mono 16bit 可直接用。
 
 ## 6. 排错
 
@@ -129,7 +129,7 @@ Invoke-WebRequest http://192.168.0.17:9890/health -UseBasicParsing | Select-Obje
 
 ## 7. 已知限制 / 后续
 
-- **NapCat 对 `record` 的格式支持未真机确认**：WAV 可能被 NapCat 自动转 silk，也可能需要先用 ffmpeg 转 silk/amr。当前用 file:// → 纯路径 → base64 回退兜底，等 QQ 恢复后第一次真机发送确认；若都不行，按上面“恢复 QQ 后怎么验”第 3 条调整。
-- `/sdcard` 在 NapCat 容器中的可见性沿用 `_file_sender` 的假设（容器内 `/sdcard` 可见），尚未在真实发送中验证。
+- **NapCat 的 `record` 只认 `base64://`（本机实测）**：`file://` 与纯路径均被拒绝；当前靠回退链兜底，每条语音多约 2 秒。后续可把 `base64://` 提到第一优先并同步改 `tools/test_voice.py` 的顺序断言。
+- `/sdcard` 在 NapCat 容器中的可见性实测不成立（record 路径打不开）；`_file_sender` 的 `upload_*` 路径仍正常。
 - 语音回复只在当前会话发一条语音；不能自定义音色（服务端当前只开放 `base_063`）。
 - PC TTS 服务需手动启动、无鉴权、不随手机开机自启；PC 睡眠/换 IP 会断。
