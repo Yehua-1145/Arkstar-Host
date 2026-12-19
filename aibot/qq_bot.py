@@ -1827,7 +1827,7 @@ def _pace():
 
 
 # ---- 语音模式（voice_mode）：AI 最终回复自动转 QQ 语音 ----
-_VOICE_END_CHARS = "。！？!?…；;\n"
+_VOICE_END_CHARS = "。！？!?；;\n"
 _VOICE_SOFT_CHARS = "，,、；;：:。.！？!?…）)】」』"
 
 
@@ -1890,11 +1890,11 @@ def _voice_chunk_text(text, limit):
 
 
 def _voice_split_text(text):
-    """把原文按句切成语音段 [(raw_start, tts)]，每段 tts ≤ agent.VOICE_MAX_CHARS。
-
-    raw_start 是该段原文起始下标：某段失败时从该下标起把剩余原文补发成文字，不丢内容。
+    """把原文切成语音段 [(raw_start, tts)]：相邻句子尽量合并成 ≤ agent.VOICE_MAX_CHARS 的一段，
+    减少 QQ 语音条数和每条首尾静音/重复起音（旧版按句一条，一句一条语音，容易缺句且生硬）；
+    超长单句再按软标点/硬切拆开。raw_start 是原文起始下标，失败时从该下标起补发剩余文字。
     """
-    limit = int(getattr(agent, "VOICE_MAX_CHARS", 120) or 120)
+    limit = int(getattr(agent, "VOICE_MAX_CHARS", 200) or 200)
     units = []
     start = 0
     for i, ch in enumerate(text):
@@ -1906,15 +1906,32 @@ def _voice_split_text(text):
     if start < len(text) and text[start:].strip():
         units.append((start, text[start:]))
     plan = []
+    cur_start = None
+    cur_tts = ""
     for st, unit in units:
         tts = _voice_clean_text(unit)
         if not tts:
             continue
+        sep = ""
+        if cur_tts and cur_tts[-1] not in "。！？!?…；;，,、：:":
+            sep = "，"
+        if len(cur_tts) + len(sep) + len(tts) <= limit:
+            if not cur_tts:
+                cur_start = st
+            cur_tts += sep + tts
+            continue
+        if cur_tts:
+            plan.append((cur_start, cur_tts))
+            cur_tts = ""
+            cur_start = None
         if len(tts) <= limit:
-            plan.append((st, tts))
+            cur_start = st
+            cur_tts = tts
         else:
             for piece in _voice_chunk_text(tts, limit):
                 plan.append((st, piece))
+    if cur_tts:
+        plan.append((cur_start, cur_tts))
     return plan
 
 

@@ -3,6 +3,22 @@
 > 规则：每条 = 时间 + 版本 + 操作 + 预期 + 实际结果 + 证据（截图/日志摘录）。
 > 设备：小米 6（Android，原 versionCode 336 系列），adb 序列号见本地记录（不入库）。
 
+## 2026-12-19
+
+### V-2026-12-19-001 TTS 听感修复：完整度诊断 + speed/停顿/参考音色 + 客户端合并（✅）
+- 问题：QQ 语音"机械音、语速过慢、话说不全"；服务端 `E:\CosyVoice2\tts_server.py` 当时停着。
+- 诊断（改前备份 `_听感测试\reply_quality_20261219\tts_server.py.bak_20261219`）：
+  - 7 常规 + 7 对抗文本（121 字无标点/无句末标点/括号/引号/数字/列表）ASR 回环**覆盖率全部 1.000**，服务端 `split_text`/frontend 未丢字、未截断 → "话说不全"不在服务端。
+  - 旧客户端 `_voice_split_text` 每句一条语音：3 句回复=3 条 QQ 语音，列表/省略号 5–6 条（"嗯……"拆成"嗯…"+"…"），首尾静音与重复起音累积 → 缺句/生硬。
+  - 旧服务端 speed=1.0、每 120 字预切、0.18s 拼接：t2 33 字 9.52s（语音 6.60s+停顿 2.92s，最长 1.22s）、t3 61 字 14.20s、t4 147 字 37.56s；有效语音 4.5–6.0 字/s 正常，停顿占 24%–42% → 语速慢。
+- 改动：服务端默认 `ref=hifumi_027`（kivo swimsuit_027，6.04s）、`speed=1.25`（模型原生，0.70–1.60）、`max_pause=0.40s`（裁首尾静音 0.04/0.10 + 长停顿压缩）、不再 120 字预切、片段间隔 0.12s、`℃/%/&/→` 中文读法；新增 refs `hifumi_016/039/gsv_ref`（保留 base_063）；请求/GET 支持 `speed`/`max_pause`/`ref`，响应头新增 `X-Speed/X-Max-Pause/X-Ref`。客户端 `VOICE_MAX_CHARS` 120→200；`_voice_split_text` 相邻句合并 ≤200 字（通常 1 条语音，>200 才拆）、省略号不拆句、列表合并不丢行；失败补发逻辑不变。
+- 客观结果（`final/` vs `baseline/`）：t1 3.40→2.18s(−36%)、t2 9.52→6.88s(−28%)、t3 14.20→11.94s(−16%)、t4 37.56→28.58s(−24%)、t5 13.84→12.06s(−13%)、a1 25.46→19.70s(−23%)、a3 12.36→7.06s(−43%)；改后 14/14 ASR 覆盖率 1.000；总字/秒从 3.5–4.3 提到 4.8–6.1（含标点/停顿）。单次运行方差 ±10–15%。
+- 参考 A/B（新策略 r3）：hifumi_027 9.84s / base_063 12.28s / hifumi_016 10.54s / hifumi_039 11.28s / gsv_ref 8.84s；ASR 均 1.000。
+- GPT-SoVITS 微调 v4（kivo GPT e15 + SoVITS e12，只读）同文本：r1 2.72s、r2 8.20s、r3 12.60s、r4 37.20s；ASR 1.000 且替换更少（音色/自然度上限更高，但默认更慢，需要同样后处理；需常驻 API + 显存）。建议先用新 Cosy 默认试听，再由用户决定是否切 GPT-SoVITS/多引擎。
+- 试听文件：`E:\CosyVoice2\_听感测试\reply_quality_20261219\listen\`（22 wav + README；含 OLD/NEW、参考 A/B、GPT-SoVITS、speed/cap）。
+- 部署：服务端已重启（`/health` default_ref=hifumi_027、speed=1.25、max_pause=0.4），PC 本地 9890 运行；手机 `agent.py`(dda457fc…)/`qq_bot.py`(adb18266…) 已部署，备份 `backup_tts_quality_20261219/`，qq_bot 重启（pid 1983），`voice_mode=true`/`tts_server_url=http://127.0.0.1:9890` 未改，adb reverse 9890 已恢复；手机侧自测 4 样例均合并为 1 段并经隧道合成成功。QQ 当前离线（未动 NapCat/QQ），未做真实 QQ 语音发送。
+- 单测：`tools/test_voice.py` **112 项全过**；repo2 同步 112/0（临时 `aibot/prefetch.bin` 已删）；提交 `D:\repo2\phone-botagent` `feat/tts-voice`（本地，未 push）。
+
 ## 2026-12-15
 
 ### V-2026-12-15-001 语音回复离线单测（实验源码，2.2.277-exp.4+）

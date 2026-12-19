@@ -10,7 +10,7 @@
   1. _tts_server_url()：config.json 优先、环境变量兜底、去尾部 "/"、未配置返回 ""
   2. send_voice 工具：位于 send_file 之后；不在 GUEST_TOOLS / IMAGE_GATE_TOOLS；
      未配置 TTS 时不下发；访客/受限模式不下发（仅主人可用）
-  3. t_send_voice：空文本 / 超 120 字拒绝；调 POST /tts 带 text；校验 RIFF/WAVE；
+3. t_send_voice：空文本 / 超 200 字拒绝；调 POST /tts 带 text；校验 RIFF/WAVE；
      保存 AIBOT_HOME/voice_tmp/voice_<ts>.wav；调 voice 回调；异常转字符串不抛穿
   4. qq_bot._voice_sender：私聊 send_private_msg / 群聊 send_group_msg；
      message=[{"type":"record","data":{"file":...}}]；file:// → 纯路径 → base64:// 回退；
@@ -190,9 +190,9 @@ try:
     ag.set_voice_sender(lambda p: got.append(p))
     r = ag.t_send_voice("   ")
     check("空文本拒绝", "文本为空" in r, r)
-    r = ag.t_send_voice("啊" * 121)
-    check("超过 120 字拒绝", "太长" in r, r)
-    check("120 字以内放行（不触发长度错误）", "太长" not in ag.t_send_voice("啊" * 120))
+    r = ag.t_send_voice("啊" * 201)
+    check("超过 200 字拒绝", "太长" in r, r)
+    check("200 字以内放行（不触发长度错误）", "太长" not in ag.t_send_voice("啊" * 200))
     got.clear()
     _TTSHandler.requests.clear()
     r = ag.t_send_voice("老师，今天也要一起加油哦。")
@@ -458,7 +458,7 @@ try:
           any("普通文字回复" in t[3] for t in send_texts), send_texts)
     check("关闭语音模式：不发语音 action", calls == [], calls)
 
-    # 4) 长回复按句切分；超长单句硬切 ≤120
+    # 4) 长回复按句合并（少发几条语音）；超长单句硬切 ≤200
     _set_cfg(voice_mode=True, tts_server_url=TTS_URL)
     calls.clear()
     send_texts.clear()
@@ -468,24 +468,65 @@ try:
     stream.feed(long_text)
     stream.finish("")
     reqs = [r.get("text") for r in _TTSHandler.requests]
-    check("长回复按句切分：4 句 → 4 条语音", len(calls) == 4 and len(reqs) == 4,
+    check("长回复按句合并：4 句（52 字）→ 1 条语音", len(calls) == 1 and len(reqs) == 1,
           (len(calls), len(reqs)))
-    check("长回复切分后每段 ≤120 字", all(len(t) <= 120 for t in reqs), [len(t) for t in reqs])
+    check("合并后文本覆盖全部 4 句", reqs and reqs[0] == long_text, reqs)
+    check("长回复每段 ≤200 字", all(len(t) <= 200 for t in reqs), [len(t) for t in reqs])
     check("长回复不发文字正文", send_texts == [], send_texts)
 
     calls.clear()
     send_texts.clear()
     _TTSHandler.requests.clear()
-    long_one = "这是一段特别长的没有句号的句子" * 12 + "。"
+    long_one = "这是一段特别长的没有句号的句子" * 16 + "。"
     stream, ctx, ws = _new_stream("private")
     stream.feed(long_one)
     stream.finish("")
     reqs = [r.get("text") for r in _TTSHandler.requests]
-    check("超长单句硬切：至少 2 段且每段 ≤120 字",
-          len(calls) >= 2 and all(len(t) <= 120 for t in reqs), [len(t) for t in reqs])
+    check("超长单句硬切：至少 2 段且每段 ≤200 字",
+          len(calls) >= 2 and all(len(t) <= 200 for t in reqs), [len(t) for t in reqs])
     check("超长单句不丢内容（各段拼接覆盖清洗后的全文）",
           "".join(reqs).replace("，", "") == long_one.replace("，", ""), [len(t) for t in reqs])
     check("超长单句不发文字正文", send_texts == [], send_texts)
+
+    # 4b) 省略号不再被切成“嗯…”“…”两条；多行/列表合并为一条
+    calls.clear()
+    send_texts.clear()
+    _TTSHandler.requests.clear()
+    ell_text = "嗯……我想了想，还是觉得你应该先休息一下。"
+    stream, ctx, ws = _new_stream("private")
+    stream.feed(ell_text)
+    stream.finish("")
+    reqs = [r.get("text") for r in _TTSHandler.requests]
+    check("省略号不拆段：嗯……整句 → 1 条语音",
+          len(calls) == 1 and len(reqs) == 1 and "……" in reqs[0], (len(calls), reqs))
+    check("省略号整句内容完整", reqs and reqs[0] == ell_text, reqs)
+
+    calls.clear()
+    send_texts.clear()
+    _TTSHandler.requests.clear()
+    list_text = "我帮你整理了一下：\n- 记得带伞\n- 晚上早点休息"
+    stream, ctx, ws = _new_stream("private")
+    stream.feed(list_text)
+    stream.finish("")
+    reqs = [r.get("text") for r in _TTSHandler.requests]
+    check("多行/列表合并为 1 条语音（不丢行）",
+          len(calls) == 1 and reqs and "记得带伞" in reqs[0] and "晚上早点休息" in reqs[0],
+          (len(calls), reqs))
+
+    # 4c) 超过 200 字的长回复才拆多条
+    calls.clear()
+    send_texts.clear()
+    _TTSHandler.requests.clear()
+    huge = long_text * 6  # 6×44=264 字，超过单条 200 字上限
+    stream, ctx, ws = _new_stream("private")
+    stream.feed(huge)
+    stream.finish("")
+    reqs = [r.get("text") for r in _TTSHandler.requests]
+    check("264 字长回复拆成 2 条语音且每段 ≤200 字",
+          len(calls) == 2 and len(reqs) == 2 and all(len(t) <= 200 for t in reqs),
+          (len(calls), [len(t) for t in reqs]))
+    check("264 字长回复内容不丢",
+          "".join(reqs) == huge, [len(t) for t in reqs])
 
     # 5) 部分失败：已发语音不重复，剩余原文按文字补发
     fail_plan = [True, False, False, False]
@@ -498,12 +539,14 @@ try:
     calls.clear()
     send_texts.clear()
     stream, ctx, ws = _new_stream("private")
-    stream.feed("第一句会成功。第二句会失败，需要补发文字。")
+    fail_text = "第一句会成功。" + "这是一段很长的第二句用来验证失败后补发剩余原文。" * 12
+    stream.feed(fail_text)
     stream.finish("")
     check("部分失败：第一句语音已发",
           len(calls) >= 1 and calls[0]["action"] == "send_private_msg", calls[:1])
     check("部分失败：剩余原文按文字补发",
-          len(send_texts) == 1 and "第二句会失败，需要补发文字。" in send_texts[0][3], send_texts)
+          len(send_texts) == 1 and "这是一段很长的第二句" in send_texts[0][3]
+          and "第一句会成功" not in send_texts[0][3], send_texts)
     check("部分失败：已发语音的第一句不重复补发",
           not any("第一句会成功" in t[3] for t in send_texts), send_texts)
     check("部分失败：第二句依次尝试 file/path/base64 三个候选",

@@ -2490,7 +2490,7 @@ def t_send_file(path):
         return "(send_file error: %s)" % e
 
 
-VOICE_MAX_CHARS = 120
+VOICE_MAX_CHARS = 200
 
 
 def t_send_voice(text):
@@ -2825,9 +2825,9 @@ TOOLS_SPEC = [
         "name": "send_voice",
         "description": "用日富美/Hifumi 的声音把一段中文合成为 QQ 语音（CosyVoice2 TTS）并发送到当前聊天；"
                        "仅在用户明确想听语音、想听你说话、要求发语音时使用，日常聊天不要主动发语音。"
-                       "文本控制在 120 字内，尽量口语化、自然简短。",
+                       "文本控制在 200 字内，尽量口语化、自然简短。",
         "parameters": {"type": "object", "properties": {
-            "text": {"type": "string", "description": "要念出来的中文文本，120 字以内"}
+            "text": {"type": "string", "description": "要念出来的中文文本，200 字以内"}
         }, "required": ["text"]}
     }},
     {"type": "function", "function": {

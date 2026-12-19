@@ -317,9 +317,10 @@ App 会自动识别 SoC / 核心数 / 内存 / ABI，在 `设置 → 关于 → 
 - PC 上跑 CosyVoice2 TTS 服务（`E:\CosyVoice2\tts_server.py`，监听 `0.0.0.0:9890`，不随仓库分发）；
 - 手机 `config.json` 填 `"tts_server_url": "http://<PC局域网IP>:9890"`；另有独立开关 `"voice_mode": false`（默认）：
   - **语音模式开**：机器人每轮 AI 最终回复自动转语音发出（不再发文字正文；失败/图片/代码块/表格/内部错误回退文字；命令、心跳、定时推送仍文字），模型工具里不再下发 `send_voice`；
-  - **语音模式关**：正常文字回复，模型在用户明确想听语音时才调 `send_voice(text)`（≤120 字，仅主人可用）；
+  - **语音模式关**：正常文字回复，模型在用户明确想听语音时才调 `send_voice(text)`（≤200 字，仅主人可用）；
   - 控制台「设置 → 语音回复」可一键切换语音模式并填 TTS 地址，热生效、无需重启 bot；
 - 合成结果经 `qq_bot._voice_sender` 以 OneBot `record` 段发出，落盘 `/sdcard/Download/arkstar_voice_<ts>.wav`；依次尝试 `file://` → 纯路径 → `base64://`（真机 NapCat 实测只认 `base64://`，前两者失败后自动回退成功）；
+- 2026-12-19 听感修复：服务端默认参考换 `hifumi_027`、`speed=1.25`、长停顿压到 0.40s、整段合成；客户端相邻句合并 ≤200 字（通常一条回复只发 1 条语音）；与 GPT-SoVITS 微调版 A/B 见 `docs/voice-tts.md` 第 8 节；
 - 详见 [docs/voice-tts.md](docs/voice-tts.md)（配置、PC 服务启动、验证与排错）。
 
 ## 接入新框架
