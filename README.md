@@ -320,7 +320,8 @@ App 会自动识别 SoC / 核心数 / 内存 / ABI，在 `设置 → 关于 → 
   - **语音模式关**：正常文字回复，模型在用户明确想听语音时才调 `send_voice(text)`（≤200 字，仅主人可用）；
   - 控制台「设置 → 语音回复」可一键切换语音模式并填 TTS 地址，热生效、无需重启 bot；
 - 合成结果经 `qq_bot._voice_sender` 以 OneBot `record` 段发出，落盘 `/sdcard/Download/arkstar_voice_<ts>.wav`；依次尝试 `file://` → 纯路径 → `base64://`（真机 NapCat 实测只认 `base64://`，前两者失败后自动回退成功）；
-- 2026-12-19 听感修复：服务端默认参考换 `hifumi_027`、`speed=1.25`、长停顿压到 0.40s、整段合成；客户端相邻句合并 ≤200 字（通常一条回复只发 1 条语音）；与 GPT-SoVITS 微调版 A/B 见 `docs/voice-tts.md` 第 8 节；
+- 2026-12-19 听感修复：默认参考切回 `base_063`（保日富美角色声线；`hifumi_027` 自然但像通用短剧声线）、`speed=1.25`、长停顿压到 0.40s、整段合成、固定 seed=1234；客户端相邻句合并 ≤200 字（通常一条回复只发 1 条语音）；与 GPT-SoVITS 微调版 A/B 见 `docs/voice-tts.md` 第 8 节；
+- 2026-12-19 微调尝试：kivo 日富美 133 句训练 flow SFT + LLM LoRA，flow 未提升日富美相似度、LLM LoRA 反而念糊；默认保持基座 + `base_063` + speed1.25/pause0.40，新模型目录可用 `COSY_MODEL_DIR` 切换试听；GPT-SoVITS v4 声纹最像日富美但更慢。详见 `docs/voice-tts.md` 第 9 节；
 - 详见 [docs/voice-tts.md](docs/voice-tts.md)（配置、PC 服务启动、验证与排错）。
 
 ## 接入新框架

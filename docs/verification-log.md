@@ -19,6 +19,13 @@
 - 部署：服务端已重启（`/health` default_ref=hifumi_027、speed=1.25、max_pause=0.4），PC 本地 9890 运行；手机 `agent.py`(dda457fc…)/`qq_bot.py`(adb18266…) 已部署，备份 `backup_tts_quality_20261219/`，qq_bot 重启（pid 1983），`voice_mode=true`/`tts_server_url=http://127.0.0.1:9890` 未改，adb reverse 9890 已恢复；手机侧自测 4 样例均合并为 1 段并经隧道合成成功。QQ 当前离线（未动 NapCat/QQ），未做真实 QQ 语音发送。
 - 单测：`tools/test_voice.py` **112 项全过**；repo2 同步 112/0（临时 `aibot/prefetch.bin` 已删）；提交 `D:\repo2\phone-botagent` `feat/tts-voice`（本地，未 push）。
 
+### V-2026-12-19-002 CosyVoice2 日富美微调尝试（flow SFT + LLM LoRA；结论：不切默认）
+- 数据：kivo 133 句/9min → 24k；campplus 声纹 + speech_tokenizer_v2 token（29 句末补 token 对齐 mel）；train 121/dev 12（seed 42）；`use_spk_embedding=True`。
+- 训练：官方 libritts/cosyvoice2 流程（Windows 8GB 适配：deepspeed stub + gloo/file store + num_workers=1 + use_amp）；flow 全量 112.5M lr1e-5 8 epoch ≈3min（CV 0.656→best 0.627 e6）；LLM LoRA r8/alpha16 lr2e-5 4 epoch ≈3min（CV 3.93→3.80，acc 0.228→0.240，merge 后清洗 alias key）。新模型目录 `CosyVoice2-0.5B-hifumi-{flow,sft,llm}`（不覆盖基座）。
+- A/B（base_063/speed1.25/pause0.40/seed1234；r2/r3/r4）：旧基座 8.52/9.00/25.98s，ASR 0.964/1.000/1.000，SV(base_063) 0.860/0.784/0.803；flow SFT 8.52/8.88/25.98s，ASR 0.964/1.000/1.000，SV 0.818/0.779/0.787（无增益）；LLM LoRA 9.98/8.82/26.68s，ASR 0.964/1.000/0.962（念糊变多、变慢）；flow+LLM ASR 0.929/0.963/0.962；GPT-SoVITS v4 8.20/12.60/37.20s，ASR 0.964/0.963/0.992，kivo 质心 SV **0.877/0.851/0.917**（最像日富美但更慢）。
+- 结论：默认保持旧基座 + base_063 + speed1.25/pause0.40/seed1234（`/health model_dir=base`）；flow SFT 仅作听感候选（`COSY_MODEL_DIR=...-hifumi-flow`）；LLM LoRA 不推荐；GPT-SoVITS 声纹最像，是否切/双引擎待用户听后决定。试听：`tts_finetune\listen\`（19 wav + README）。
+- 服务：已用基座重启并验证 `/health`、手机经 adb reverse 9890 可达；手机/QQ/NapCat 未动。
+
 ## 2026-12-15
 
 ### V-2026-12-15-001 语音回复离线单测（实验源码，2.2.277-exp.4+）
