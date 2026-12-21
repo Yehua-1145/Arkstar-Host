@@ -1593,7 +1593,48 @@ class Bridge {
 
     @JavascriptInterface
     public String frameworkModeSet(String id, String mode) {
-        return Frameworks.frameworkModeSet(act, id, mode).toString();
+        try {
+            org.json.JSONObject r = Frameworks.frameworkModeSet(act, id, mode);
+            if (r.optBoolean("ok", false) && r.optBoolean("changed", false)) {
+                String prev = r.optString("previous", "");
+                String botMode = RuntimeManager.botMode(act);
+                boolean runtimeChanged = !"builtin".equals(botMode)
+                        && !prev.equals(mode);
+                boolean running = r.optBoolean("running", false);
+                if (!runtimeChanged) {
+                    r.put("message", "已保存（内置机器人接管时框架按仅能力运行，切到框架接管后生效）");
+                } else if (!running) {
+                    r.put("message", "已保存，下次启动生效");
+                } else if (ModeSwitchManager.requestOne(act, id, prev, mode)) {
+                    r.put("restarting", true);
+                    r.put("message", "正在重启框架…");
+                } else {
+                    r.put("message", "已保存，需重启框架生效");
+                }
+            } else if (r.optBoolean("ok", false)) {
+                r.put("message", "模式未变化");
+            }
+            return r.toString();
+        } catch (Throwable t) {
+            try {
+                org.json.JSONObject e = new org.json.JSONObject();
+                e.put("ok", false);
+                e.put("error", String.valueOf(t));
+                return e.toString();
+            } catch (Throwable ignored) {
+                return "{\"ok\":false}";
+            }
+        }
+    }
+
+    /** 模式切换后框架重启进度（控制台轮询）：{busy,phase,from,to,frameworks,ready,queued,failed,message,ts}。 */
+    @JavascriptInterface
+    public String modeSwitchState() {
+        try {
+            return ModeSwitchManager.stateJson();
+        } catch (Throwable t) {
+            return "{\"busy\":false,\"phase\":\"error\"}";
+        }
     }
 
     @JavascriptInterface

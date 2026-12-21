@@ -118,7 +118,12 @@ while :; do
     elif [ "$FAILS" -ge 2 ] && may_restart; then
       FAILS=0
       say "3001 连续不通，拉起 NapCat"
-      sh /data/local/tmp/napcat_quick.sh >/dev/null 2>&1 &
+      # P0 审计修复：脚本缺失时明确记日志并跳过，不再 sh 一下“静默空跑”
+      if [ -f /data/local/tmp/napcat_quick.sh ]; then
+        sh /data/local/tmp/napcat_quick.sh >/dev/null 2>&1 &
+      else
+        say "napcat_quick.sh 不存在，跳过脚本（等 App 前台服务自愈）"
+      fi
       notify "QQ 掉线了" "NapCat 端口不通，已自动重拉；若需扫码请打开手机 QQ"
       RESTARTS=$((RESTARTS + 1))
     fi

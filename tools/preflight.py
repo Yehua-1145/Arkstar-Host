@@ -26,7 +26,7 @@ import sys
 
 sys.stdout.reconfigure(encoding="utf-8")
 
-SRC = r"C:\Users\Administrator\Desktop\qq机器人工程\源码"
+SRC = r"E:\Arkstar-Host个人端项目\源码"
 BUILD = r"D:\buildtest"
 PY = sys.executable
 ANDROID_JAR = r"D:\sdkshim\platforms\android-34\android.jar"
@@ -192,13 +192,14 @@ def check_assets():
 def check_sync(fix=False):
     print("\n[F] 源码 → buildtest 同步")
     pairs = [
-        (os.path.join(SRC, "aibot"), os.path.join(BUILD, "aibot_assets"), [".py"]),
+        # aibot 的 .py + .json（config.default.json 之类也要进 APK，否则默认配置会停在旧版）
+        (os.path.join(SRC, "aibot"), os.path.join(BUILD, "aibot_assets"), [".py", ".json"]),
         # 技能定义（JSON）也要进 assets/aibot/skills；skills.py 里有同样的内置兜底，
         # 但磁盘版才是可编辑/可替换的那份。
         (os.path.join(SRC, "aibot", "skills"),
          os.path.join(BUILD, "aibot_assets", "skills"), [".json"]),
         (os.path.join(SRC, "apk_src_v2", "assets"), os.path.join(BUILD, "assets"),
-         [".html", ".json"]),
+         [".html", ".json", ".sh"]),
         (os.path.join(SRC, "apk_src_v2", "src"), os.path.join(BUILD, "src"), [".java"]),
     ]
     drifted = []

@@ -3,6 +3,68 @@
 > 规则：每条 = 时间 + 版本 + 操作 + 预期 + 实际结果 + 证据（截图/日志摘录）。
 > 设备：小米 6（Android，原 versionCode 336 系列），adb 序列号见本地记录（不入库）。
 
+## 2026-12-19
+
+### V-2026-12-19-001 TTS 听感修复：完整度诊断 + speed/停顿/参考音色 + 客户端合并（✅）
+- 问题：QQ 语音"机械音、语速过慢、话说不全"；服务端 `<TTS服务目录>\tts_server.py` 当时停着。
+- 诊断（改前备份 `_听感测试\reply_quality_20261219\tts_server.py.bak_20261219`）：
+  - 7 常规 + 7 对抗文本（121 字无标点/无句末标点/括号/引号/数字/列表）ASR 回环**覆盖率全部 1.000**，服务端 `split_text`/frontend 未丢字、未截断 → "话说不全"不在服务端。
+  - 旧客户端 `_voice_split_text` 每句一条语音：3 句回复=3 条 QQ 语音，列表/省略号 5–6 条（"嗯……"拆成"嗯…"+"…"），首尾静音与重复起音累积 → 缺句/生硬。
+  - 旧服务端 speed=1.0、每 120 字预切、0.18s 拼接：t2 33 字 9.52s（语音 6.60s+停顿 2.92s，最长 1.22s）、t3 61 字 14.20s、t4 147 字 37.56s；有效语音 4.5–6.0 字/s 正常，停顿占 24%–42% → 语速慢。
+- 改动：服务端默认 `ref=hifumi_027`（kivo swimsuit_027，6.04s）、`speed=1.25`（模型原生，0.70–1.60）、`max_pause=0.40s`（裁首尾静音 0.04/0.10 + 长停顿压缩）、不再 120 字预切、片段间隔 0.12s、`℃/%/&/→` 中文读法；新增 refs `hifumi_016/039/gsv_ref`（保留 base_063）；请求/GET 支持 `speed`/`max_pause`/`ref`，响应头新增 `X-Speed/X-Max-Pause/X-Ref`。客户端 `VOICE_MAX_CHARS` 120→200；`_voice_split_text` 相邻句合并 ≤200 字（通常 1 条语音，>200 才拆）、省略号不拆句、列表合并不丢行；失败补发逻辑不变。
+- 客观结果（`final/` vs `baseline/`）：t1 3.40→2.18s(−36%)、t2 9.52→6.88s(−28%)、t3 14.20→11.94s(−16%)、t4 37.56→28.58s(−24%)、t5 13.84→12.06s(−13%)、a1 25.46→19.70s(−23%)、a3 12.36→7.06s(−43%)；改后 14/14 ASR 覆盖率 1.000；总字/秒从 3.5–4.3 提到 4.8–6.1（含标点/停顿）。单次运行方差 ±10–15%。
+- 参考 A/B（新策略 r3）：hifumi_027 9.84s / base_063 12.28s / hifumi_016 10.54s / hifumi_039 11.28s / gsv_ref 8.84s；ASR 均 1.000。
+- GPT-SoVITS 微调 v4（kivo GPT e15 + SoVITS e12，只读）同文本：r1 2.72s、r2 8.20s、r3 12.60s、r4 37.20s；ASR 1.000 且替换更少（音色/自然度上限更高，但默认更慢，需要同样后处理；需常驻 API + 显存）。建议先用新 Cosy 默认试听，再由用户决定是否切 GPT-SoVITS/多引擎。
+- 试听文件：`<TTS服务目录>\_听感测试\reply_quality_20261219\listen\`（22 wav + README；含 OLD/NEW、参考 A/B、GPT-SoVITS、speed/cap）。
+- 部署：服务端已重启（`/health` default_ref=hifumi_027、speed=1.25、max_pause=0.4），PC 本地 9890 运行；手机 `agent.py`(dda457fc…)/`qq_bot.py`(adb18266…) 已部署，备份 `backup_tts_quality_20261219/`，qq_bot 重启（pid 1983），`voice_mode=true`/`tts_server_url=http://127.0.0.1:9890` 未改，adb reverse 9890 已恢复；手机侧自测 4 样例均合并为 1 段并经隧道合成成功。QQ 当前离线（未动 NapCat/QQ），未做真实 QQ 语音发送。
+- 单测：`tools/test_voice.py` **112 项全过**；repo2 同步 112/0（临时 `aibot/prefetch.bin` 已删）；提交 `<仓库目录>` `feat/tts-voice`（本地，未 push）。
+
+### V-2026-12-19-002 CosyVoice2 日富美微调尝试（flow SFT + LLM LoRA；结论：不切默认）
+- 数据：kivo 133 句/9min → 24k；campplus 声纹 + speech_tokenizer_v2 token（29 句末补 token 对齐 mel）；train 121/dev 12（seed 42）；`use_spk_embedding=True`。
+- 训练：官方 libritts/cosyvoice2 流程（Windows 8GB 适配：deepspeed stub + gloo/file store + num_workers=1 + use_amp）；flow 全量 112.5M lr1e-5 8 epoch ≈3min（CV 0.656→best 0.627 e6）；LLM LoRA r8/alpha16 lr2e-5 4 epoch ≈3min（CV 3.93→3.80，acc 0.228→0.240，merge 后清洗 alias key）。新模型目录 `CosyVoice2-0.5B-hifumi-{flow,sft,llm}`（不覆盖基座）。
+- A/B（base_063/speed1.25/pause0.40/seed1234；r2/r3/r4）：旧基座 8.52/9.00/25.98s，ASR 0.964/1.000/1.000，SV(base_063) 0.860/0.784/0.803；flow SFT 8.52/8.88/25.98s，ASR 0.964/1.000/1.000，SV 0.818/0.779/0.787（无增益）；LLM LoRA 9.98/8.82/26.68s，ASR 0.964/1.000/0.962（念糊变多、变慢）；flow+LLM ASR 0.929/0.963/0.962；GPT-SoVITS v4 8.20/12.60/37.20s，ASR 0.964/0.963/0.992，kivo 质心 SV **0.877/0.851/0.917**（最像日富美但更慢）。
+- 结论：默认保持旧基座 + base_063 + speed1.25/pause0.40/seed1234（`/health model_dir=base`）；flow SFT 仅作听感候选（`COSY_MODEL_DIR=...-hifumi-flow`）；LLM LoRA 不推荐；GPT-SoVITS 声纹最像，是否切/双引擎待用户听后决定。试听：`tts_finetune\listen\`（19 wav + README）。
+- 服务：已用基座重启并验证 `/health`、手机经 adb reverse 9890 可达；手机/QQ/NapCat 未动。
+## 2026-12-15
+
+### V-2026-12-15-001 语音回复离线单测（实验源码，2.2.277-exp.4+）
+- 操作：PC `D:\py\python.exe -X utf8 tools\test_voice.py`（本地 mock TTS + mock OneBot，不连网/不连 QQ）
+- 预期：`send_voice` 门控、文本校验、WAV 校验、record 段结构、回退链、清理全部通过
+- 实际：PASS=46 FAIL=0 ✅
+- 证据：脚本输出（配置优先/环境变量兜底、未配置不下发、访客不下发、120 字上限、file→path→base64 回退、7 天清理、端到端 record 段）
+
+### V-2026-12-15-002 手机端 TTS 合成 + 语音落盘（实验源码，2.2.277-exp.4+）
+- 设备：小米 6 `<设备序列号>`；部署 `agent.py`/`qq_bot.py`/`config.default.json`/`config.json`（`tts_server_url=http://<PC-IP>:9890`）到 `/data/user/0/com.botagent/files/aibot`，备份在 `aibot/backup_tts_20261215_1825/`；杀 `qq_bot.py` 进程后由 BotService 自动拉起（pid 24065→24742），astrbot/webui 未动
+- 操作：以 app uid(10183)+bot 真实 PATH 运行手机端自测：真实 `t_send_voice` → `_voice_sender`（mock `_call`，不连 3001）
+- 预期：手机能合成 WAV；无存储权限时经 su 兜底落盘 `/sdcard/Download`；record 段为 `file:///sdcard/Download/arkstar_voice_<ts>.wav`；清理 7 天前文件
+- 实际：✅ 全部 PASS。TTS 4.3s / 224,684 字节 / 24kHz mono 16bit；直接写 `/sdcard/Download` 被拒后命中 `/system_ext/bin/su`；私聊 `send_private_msg`、群聊 `send_group_msg` 结构正确；mock 发送前 staged 文件属主 `root:everybody` 644；清理生效
+- 证据：手机自测输出（PASS 行）与 `/sdcard/Download` 残留检查（已清理测试文件）
+
+### V-2026-12-15-003 QQ 真实语音发送（✅ 2026-12-15 21:24 通过）
+- 前置：21:19-21:22 用户扫码恢复 QQ/NapCat（`qq_state.json` → `online=true`、`napcat_ok=true`，WS 3001 监听，NapCat 已登录 <机器人QQ>）。
+- 直连 NapCat 探针（`/data/local/tmp/send_voice_probe.py`，完整 action 含 `send_private_msg` + `record` 段数组，目标主人 <主人QQ>）：`file://` → retcode 1200 `Failed to open input: No such file or directory`；纯路径 → retcode 1200 `文件处理失败: 识别URL失败`；`base64://` → retcode 0 成功（message_id 769936104）。
+- 真实 `agent.t_send_voice` 端到端（`/data/local/tmp/voice_e2e_probe.py`：真实 HTTP → <PC-IP>:9890，真实 WS → 127.0.0.1:3001）：TTS 9.2s、384,044 字节；`_voice_sender` 依次失败 file/path 后 base64 成功（`status=ok retcode=0`，日志 `voice sent: ... kind=base64`），主人 QQ 收到语音 ✅。
+- 结论：本机 NapCat 只认 `base64://` 的 `record` 段；当前三级回退链可用（每条先失败 2 次，约多 2s）。后续可把 `base64://` 调为第一优先并更新 `tools/test_voice.py` 顺序断言。
+
+### V-2026-12-15-004 语音模式 voice_mode：离线单测（实验源码，2.2.277-exp.4+）
+- 操作：`D:\py\python.exe -X utf8 tools\test_voice.py`（mock TTS + mock OneBot；扩展原 46 项）
+- 预期：voice_mode 开关门控、QQStream feed/finish 自动语音、关闭时原行为、失败/空 URL/图片/代码块/表格/内部错误/官方通道回退、长文切分、语音模式不下发 send_voice；原 46 项不回归
+- 实际：PASS=83 FAIL=0 ✅；回归 `test_image_gate.py` 65 通过/0 失败、`test_agent_chat.py` 58/0
+- 证据：输出 `==== PASS=83 FAIL=0 ====`；覆盖长回复 4 句→4 条语音、超长单句硬切 ≤120 且拼回全文、部分失败仅补发第二句原文、首段失败整段文字、pending_images 走图片+文字、`_notify` 心跳不触发语音
+
+### V-2026-12-15-005 语音模式 voice_mode：真机自动语音 + 控制台（✅ 2026-12-15 21:40 通过）
+- 部署：手机 `aibot/` 更新 `agent.py`/`qq_bot.py`/`webui.py`/`config.default.json`/`config.json`（`voice_mode=false`），新增 `files/web/console.html` + `.version=2.2.277-exp.4`（APK versionName 匹配）；备份 `aibot/backup_voice_mode_20261215/`；`config.default.json`、`config.example.json` 加 `voice_mode=false`；音色文案统一改为“日富美/Hifumi”。
+- 重启：只杀 `qq_bot.py`(24742→14651) 与 `webui.py`(10371→14487)，BotService 自动拉起；astrbot `main.py`(5495) 未动；QQ 在线（`online=true`、`napcat_ok=true`、3001 监听）。
+- 控制台 API（adb forward 18080→8080）：`GET /api/settings` 返回 `voice_mode`/`tts_server_url`；POST `voice_mode=true` 生效；POST `tts_server_url=ftp://bad` → `{"ok":false,"error":"TTS 地址需以 http:// 或 https:// 开头"}`；POST `http://<PC-IP>:9890/` 写入时去尾部 `/`。
+- 真机探针（app uid 10183，真 ws 3001 + 真实 TTS + `QQStream.feed/finish`，`aibot/_vm_e2e.py` 测完已删）：`voice_mode=true` 下发 1 条 2 句回复 → 切 2 段 → 2 条 QQ 语音均送达（`voice_mode: voice 1/2 sent`、`voice 2/2 sent`，`chunks=2`），无文字正文；`file://`/纯路径失败后 `base64://` 成功（retcode 0）。
+- 测完已通过控制台 API 把 `voice_mode` 设回 `false`（`GET /api/settings` → `"voice_mode": false`），留给用户自行开启；测试用 `_vm_e2e.py` 与本次生成的 `/sdcard/Download/arkstar_voice_*` 已清理。
+
+### V-2026-12-15-006 配置热加载：控制台保存白名单无需重启 qq_bot（实验源码，2.2.277-exp.4+）
+- 背景：21:39 启动的 `qq_bot` 仍持有空 `allowed_groups`；21:46 控制台把群 994114039 加白后，NapCat 日志已有 `P1 parsed`，但消息仍在白名单判断处被静默丢弃。
+- 改动：`qq_bot.py` 在 `_on_message_inner` 解析 JSON 后调用 `_maybe_reload_bot_cfg()`，按 `(mtime_ns, size, ino)` 检测 `config.json` 变化，热刷新 `owner_uid` / `allowed_private_uids` / `allowed_groups` / `safe_groups` / `adult_uids` / `adult_groups` / `r18_allowed_uids` / `r18_allowed_groups` / `r18_prefetch` / `watch_uids` / `bot_uin` 及 `_BOT_CFG`；保留运行期 `ALLOWED_GROUPS.add(gid)` 等追加；坏 JSON/非对象保留旧配置；日志 `config reloaded: ...` / `config reload skipped: ...`。连接类字段仍需重启。
+- 单测：`tools/test_voice.py` 扩展至 **106 项全过**（原 83 + 热加载 23：群/私聊白名单下一条消息生效、运行期加白保留、owner 更新与回落、safe/adult/r18/watch/bot_uin、r18_prefetch 开关、坏 JSON/非对象保留旧配置、修复后恢复、未变化不重复加载）。E 源码与 repo2 均 106/0。
+- 手机验证（<设备序列号>，备份 `aibot/backup_hot_reload_20261215_2155/`）：只 push `qq_bot.py` 并重启一次（16685→17662）；`online=true`、`napcat_ok=true`、3001 监听，webui 14487 / astrbot 5495 未动。控制台 API 保存 `allowed_groups=[994114039]` → 21:55:52 `config reloaded ... groups=[994114039]`；临时加 123456789 → 21:56:52 `config reloaded ... groups=[123456789, 994114039]`；改回 `[994114039]` → 21:57:22 `config reloaded ... groups=[994114039]`。全程 `qq_bot` pid 17662 未变，最终白名单与 `voice_mode=true` 保持原值。
+
 ## 2026-12-06
 
 ### V-2026-12-06-001 全内置版内置包扫描（2.2.170）
@@ -419,11 +481,11 @@ logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
 ### V-2026-12-07-013 协议端启动失败修复（2.2.260，真机通过）
 ```
 现象：App 顶栏长期显示「协议端未启动」，napcat-run.log 反复出现
-      账号不一致（上次 3997864440，这次 3943475153），为免频繁重登已中止
-根因：napcat 配置目录残留旧账号 onebot11_3943475153.json，
-      启动脚本按字母序取到旧账号，与 .bot_uin=3997864440 不一致 → exit 1
+      账号不一致（上次 <机器人QQ>，这次 <旧账号QQ>），为免频繁重登已中止
+根因：napcat 配置目录残留旧账号 onebot11_<旧账号QQ>.json，
+      启动脚本按字母序取到旧账号，与 .bot_uin=<机器人QQ> 不一致 → exit 1
 修复：
-1) 立即处理：把旧账号 3943475153 的 onebot11/napcat/napcat_protocol 配置改名 .stale
+1) 立即处理：把旧账号 <旧账号QQ> 的 onebot11/napcat/napcat_protocol 配置改名 .stale
 2) 代码修复（2.2.260）：UIN 优先取 .bot_uin；无锁时才用最新 onebot11 配置；
    不再因旧配置存在而中止
 验证：重启协议端后 QQ 进程拉起、6099 正常、二维码正常显示（等待扫码登录）；
@@ -449,19 +511,19 @@ logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
    已装/市场条目补 shareable/commands/installed_dir，console 显示「可共享·N 命令」/「无命令」/未装「装后检测」
 
 构建：preflight 全过（1 项 console 体积告警，正常）→ bump 2.2.273(440) → full 版 → zipalign+debug 签名
-产物：D:\buildtest\Arkstar-Host-2.2.273-full-debug.apk 571,527,233 B，sha256 f16a920e9775…
+产物：<构建目录>\Arkstar-Host-2.2.273-full-debug.apk 571,527,233 B，sha256 f16a920e9775…
       包内改动文件与源码 md5 一致（qq_bot.py 747f786c… / market_astrbot.py c7ab1ce5… /
       webui.py 0d0cd2bb… / console.html a3625c01…）
 安装：adb install -r 成功；设备原 2.2.271(438)，新旧包同为 debug 证书（A8:86:67…D1:62:16）
 
-设备验证（6e91d153，MI6）：
+设备验证（<设备序列号>，MI6）：
 1) dumpsys package com.botagent：versionName=2.2.273 versionCode=440；设备部署的 aibot 文件 md5 与源码一致
 2) 冷启动 am start -S 成功；GET /api/version → {"local":"1.1.1","app":"2.2.273"}
 3) GET /api/plugin_share?framework=astrbot → ok:true，4 个插件：livingmemory{true,1}、
    proactive_chat{true,9}、meme_manager{true,1}、arkstar_bridge{false,0}；
    refresh=1 重扫正常；framework=koishi → ok:false code=unsupported_framework（优雅降级）；
    GET /api/market/astrbot/installed 对应项含 shareable/commands/installed_dir
-4) /api/qq：online=true，nap_state=online，nap_phase=ready，port3001=true，uin=3997864440，
+4) /api/qq：online=true，nap_state=online，nap_phase=ready，port3001=true，uin=<机器人QQ>，
    ports=[3001,6099,8080]；启动初期短暂 waiting_qrcode（nap_state=logged_out），
    00:08:50 NapCat 日志「二维码已被扫描，等待确认…」后登录成功（非本代理操作，未主动扫码）
 5) 四框架 .state.json 均 stopped、无进程/无框架端口：astrbot(lastError=进程已退出,phase=failed)，
@@ -474,7 +536,7 @@ logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
 ### V-2026-12-08-016 v1.1.2 发布构建与发布资料同步（2.2.274 / versionCode 441）
 ```
 构建：bump 2.2.274（versionCode 441）→ full 版 + single 版（both）+ 框架包（frameworks.zip），debug 签名
-产物（D:\buildtest\release\upload112\）：
+产物（<构建目录>\release\upload112\）：
 1) full.apk        571,527,233 B  sha256 fd515061d1b4…
 2) single.apk      376,675,581 B  sha256 e1a32d7f4c7f…
 3) frameworks.zip  194,847,315 B  sha256 ee357693dabd…
@@ -492,7 +554,7 @@ logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
 构建：build-two-editions.ps1 -Edition both -PackFrameworkZip -Version 2.2.275
       → full 版 + single 版 + 框架包（frameworks.zip）；两 APK 以 debug 签名（构建时临时移走正式签名配置，
       确保回退 debug.keystore，与已装 2.2.275 同证书）
-产物（D:\buildtest\release\upload275\）：
+产物（<构建目录>\release\upload275\）：
 1) full.apk        571,552,161 B  sha256 f51511bf0f80c0ec9125528c81910e8c4b554648…
 2) single.apk      376,700,509 B  sha256 aeaadc6fd805a7050aace744ed0c18cd3c0bb7519…
 3) frameworks.zip  194,847,315 B  sha256 a5413af2b9fd00095a7b25123274c710a83e64fd4…
@@ -515,7 +577,7 @@ logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
 构建：build-two-editions.ps1 -Edition both -PackFrameworkZip -Version 2.2.276
       → full 版 + single 版 + 框架包（frameworks.zip）；两 APK 以 debug 签名（构建时临时移走正式签名配置，
       确保回退 debug.keystore，与已装 2.2.276 同证书）
-产物（D:\buildtest\release\upload276\）：
+产物（<构建目录>\release\upload276\）：
 1) full.apk        571,552,161 B  sha256 53fd42868fcec24d15ae3a00ff8439923258d23901b93718a32b83cbef0f472a
 2) single.apk      376,700,509 B  sha256 c369d8fb60a77d31958fe75a5d09eab2a4dfcc60e226e4d340284c7ef8627260
 3) frameworks.zip  194,847,316 B  sha256 75e8828e6f8ed94fc9e24a9b068c7e085e5b2afb6d552eaf5c1aa3f5969b001a
@@ -547,7 +609,7 @@ logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
   · ProtocolHeal.tick：need_qr 通知；10min 失败≥5 或 need_qr≥15min → TERM→3s→KILL 协议端组 + proto_guard 禁自愈
   · WebUI：GET /api/qq/qr（150s 新鲜度，404 兜底）；/api/qq 增加 need_qr/qr_url；restart 前清标记
   · console.html：概览掉线横幅 + 大图二维码 + 刷新/扫码按钮
-- 构建：D:\buildtest\Arkstar-Host-2.2.277-full.apk（debug 签名，SHA256 ea171e3379cc…）已装机。
+- 构建：<构建目录>\Arkstar-Host-2.2.277-full.apk（debug 签名，SHA256 ea171e3379cc…）已装机。
 - 验证：调试通知 id=2002 channel=arkstar_alerts importance=4 已投递（MIUI 通知横幅需人工放行）；
   /api/qq/qr 新鲜→200 PNG、过期→404；在线时横幅隐藏；四框架/QQ 自愈后正常。
 - 待验证：真实掉线路径端到端（等下一次 QQ 掉线观察通知可见性与重试限制生效）。
@@ -573,3 +635,68 @@ logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
   夜间无人扫码时离线 7~17 小时；通知/限流/扫码恢复链路实测有效。
 - 结论：宿主与框架层稳定；QQ 掉线为服务端会话回收，非本地 bug；企业/工作室场景应使用官方通道或企微/Webhook 兜底。
 - 报告：docs/longrun-2.2.277.md
+
+## V-2026-12-12-022 · 2.2.278 模式切换自动重启框架真机验证（exp.2）
+
+- 设备小米 6（LineageOS 18.1/Android 11/6GB），已安装 `2.2.277-exp.2`（versionCode 9002，
+  debug 签名 CN=Botagent）验证包；本轮发布代理只做构建/同步，**未 adb install、未改动设备**。
+- 切换实测（控制台「接管」卡片，四框架运行中）：
+  1) `builtin → framework`：**67.1 秒**完成（运行中框架全部停 → 按 takeover 重启 → 就绪）；
+  2) `framework → builtin`：**63.2 秒**完成（运行中框架全部按 capability 重启，AstrBot 关 aiocqhttp 平台）；
+  3) 切回 builtin 后同一条群消息**无双收**：修复前 AstrBot takeover 仍连 3001，会和内置机器人同时回复，
+     本版切回后只由内置机器人回复一次；
+  4) **能力桥 6198 正常**，四框架 capability 链路可用。
+- 日志：Java `MODE switch builtin<-framework restart frameworks: [...]` +
+  `MODE switch ... -> done ready=[...] queued=[] failed=[] elapsed=Ns`；Python `[mode] MODE switch ...`。
+- 结论：exp.2 模式切换修复合入 2.2.278 正式版；切换耗时 60~70 秒量级，无双收消息，能力桥正常。
+- 基线数据：68.4h 长稳（4049 采样、0 缺口、四框架异常 1 次、内存均值 3.23GB）见 V-2026-12-11-021；
+  协议端 900s 自愈死循环修复（2.2.276）见 V-2026-12-08-018。
+
+## V-2026-12-12-023 · 2.2.279 图片工具前缀门控真机验证（exp.3）
+
+- 设备小米 6（LineageOS 18.1 / Android 11 / 6GB），安装 `2.2.277-exp.3`（versionCode 9003，
+  debug 签名 CN=Botagent）验证包；本轮发布代理只做构建/同步，**未 adb install、未改动设备**。
+- 被测包与待合并源码一致性：APK 内 `assets/aibot/agent.py`（a77194a1…）、`capability.py`（9fa54f8c…）、
+  `plugin_broker.py`（08d56a04…）、`config.default.json`（3bf0b3d8…）SHA256 与源码逐字节一致（共 85 个 aibot 文件）。
+- 门控实测（POST /api/chat，主人身份，逐条发送；logcat 采集）：
+  1) `你好` → `IMGTOOL gate deny prefix=搜发|来张图|搜车牌号 text=你好`；SSE 无 tool 事件，
+     仅文本回复，**无图片上传**（本次修复目标）；
+  2) `晚上好` → `IMGTOOL gate deny ... text=晚上好`，同样仅文本回复、无 tool 事件；
+  3) `来张图` → `IMGTOOL gate allow prefix=来张图`，模型正常调用图片链路工具（random_local_image）；
+  4) `搜车牌号 测试` → `IMGTOOL gate allow prefix=搜车牌号`，正常放行；
+  5) `搜发 测试` → `IMGTOOL gate allow prefix=搜发`，正常放行。
+- 时间序列（logcat）：22:38:38 deny 你好；22:48:18 deny 你好；22:48:41 allow 来张图；
+  22:48:50 allow 搜车牌号；22:48:55 allow 搜发；22:49:05 deny 晚上好；22:49:19 allow 来张图；
+  22:49:42 deny 你好。
+- 附带观察：allow 回合图片链路已放行，但测试设备图库文件读取报 `Permission denied`
+  （`gallery/safe/*.jpg`，属测试环境图库权限问题，与门控判断无关）。
+- 结论：前缀门控「普通聊天 deny、图片请求 allow」在 exp.3 真机通过；合入 2.2.279 正式版
+  （替换 GitHub Release v1.1.2 资产）。
+
+## V-2026-12-12-024 · 2.2.279 IPv6 不可达 → IPv4 优先（模型调用 63.8s → 1.9s）
+
+- 现象：设备所在网络 IPv6 不可达，Python/requests 默认按 getaddrinfo 顺序先连 IPv6，
+  连接要等满默认超时才回退 IPv4；表现为软件内聊天长时间无响应（「卡死」），
+  实测 `/api/agent/chat`「你好」单次 **63.8 秒**。
+- 修复：`aibot/agent.py` 在 `socket.setdefaulttimeout(30)` 之后新增 `_prefer_ipv4()`：
+  包装 `socket.getaddrinfo`，对 `AF_UNSPEC` 查询把 `AF_INET` 结果排到 `AF_INET6` 之前；
+  异常静默（不改原有行为）。py_compile / pyflakes 通过，已随 2.2.279 重新构建进包。
+- 实测（同设备同网络，修复后）：`/api/agent/chat`「你好」**1.9 秒**（63.8s → 1.9s）。
+- 产物校验（重建后）：full/single APK 内 `assets/aibot/agent.py` SHA256
+  `9623052a6cc640b56fd28ad23f9a46fc6c55ab54f1b3e6c1baa48ee3d32e04f3`（152,973 B）与源码一致；
+  versionName=2.2.279 / versionCode=447，debug 签名 CN=Botagent。
+- 结论：IPv6 不可达网络的模型调用卡顿修复，已并入 2.2.279（替换 v1.1.2 资产）。
+
+## 2026-12-21
+
+### V-2026-12-21-025 2.2.280 / v1.1.3 合并发布（exp.4 + TTS、7 天长稳、构建校验）（✅）
+
+- **合并**：`<仓库目录>` 的 `main`（b820eee = 2.2.279）fast-forward 合并 `feat/tts-voice`（87a08b1，6 个 TTS 提交）；源码目录 `<源码目录>` 为 exp.4 + TTS 最新状态。以源码为准同步 `aibot/*`、`apk_src_v2/*`、`tools/*`、`docs/*` 及根文件（README / CHANGELOG / version.json / config.example.json / install_phone.sh）与 `.github` 工作流；保留 feat 的 `docs/voice-tts.md` 与验证记录（SHA-256 与源码一致），新增 `docs/longrun-7d.md`、`docs/releases/RELEASE-v1.1.3.md`、`tools/test_skill_events.py`；历史 release 文档保留。
+- **版本**：`version.json` → 2.2.280 / `code`=448 / `versionCode`=448，notes 更新（TTS + exp.4 + 7 天长稳）；`apk_src_v2/AndroidManifest.xml` 与 `<构建目录>\AndroidManifest.xml` 两处 448 / 2.2.280；`preflight.py --fix` 全过。
+- **7 天长稳**：`E:\Arkstar-Host个人端项目\7天在线长稳报告.md` → `docs/longrun-7d.md`（逐字）。窗口 2026-12-08 20:11 ~ 12-15 20:10；**9943 采样 / 0 缺口、在线率 43.5%、掉线 31 次、会话中位 1.85h、内存均值 3.15GB、AstrBot 10/9943、Yunzai 4/9943**；NoneBot2 自 12-14 起停用（12-21 21:19 已手动恢复监控并拉起）。
+- **TTS 验证**：`tools/test_voice.py` **112/112**（本次发布前复跑）；V-2026-12-15-001~006（离线单测、合成服务、发送回退、控制台 `/api/settings`、`voice_mode` 真机自动语音 2 条送达、配置热加载）；V-2026-12-19-001/002（听感修复 + 手机侧合成 A/B）。真实 QQ 语音端到端在 12-15 通过；12-19 合并分段后的版本当时 QQ 离线，只做手机侧合成与直连 NapCat 探针。
+- **exp.4 单测复跑**：`test_caps` 115、`test_broker` 108、`test_image_gate` 65、`test_agent_chat` 58、`test_skill_dispatch` 23、`test_skill_events` 66 全过；`test_mode_switch` PASS。
+- **构建**：`powershell -NoProfile -ExecutionPolicy Bypass -File <构建目录>\build-two-editions.ps1 -Edition both -PackFrameworkZip -Version 2.2.280`；构建前临时移走 `<构建目录>\release-keystore.properties` 与 `arkstar-release.keystore`（构建后已恢复），构建日志回退 debug 签名。输出 full 572,251,101 B（SHA-256 `c37aa86cd0f0…`）、single 377,399,449 B（`e15ad16d83c3…`）、frameworks.zip 194,846,197 B（`c428babf23bf…`）。
+- **校验**：`aapt dump badging`：full / single 均 `versionCode=448` / `versionName=2.2.280`；`apksigner verify --print-certs`：v1/v2/v3 通过，signer CN=**Botagent**（SHA-256 `A8:86:67…D1:62:16`）；`zipalign -c 4` 通过；full 内 `assets/aibot/{agent.py,qq_bot.py,webui.py,capability.py,config.default.json,…}`、`assets/{console.html,setup.html,runner.sh}` 与源码 SHA-256 一致；full 内 `assets/prebuilt_{astrbot,koishi,nonebot2,yunzai}.tar.gz` 与 `<构建目录>\assets\frameworks\*.fwpkg` SHA-256 一致，nonebot2/koishi/yunzai 含 `EXCLUDED_IN_CAPABILITY` / `capability_only` / `capabilityOnly` 标记。
+- **发布件**：`<构建目录>\release\upload280\`（full.apk / single.apk / frameworks.zip / SHA256SUMS-v1.1.3.txt / RELEASE-v1.1.3.md）。
+- **未做**：未 commit、未 push、未上传 GitHub、未 adb install；设备保持 exp.4 9004 不动。

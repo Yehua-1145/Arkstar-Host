@@ -27,11 +27,11 @@ preflight 覆盖：
 ## 1. 源码是唯一真相，buildtest 只是构建副本
 
 ```
-源码：C:\Users\Administrator\Desktop\qq机器人工程\源码\   ← 只在这里改
-副本：D:\buildtest\                                   ← 只由 preflight --fix 同步
+源码：<源码目录>\   ← 只在这里改
+副本：<构建目录>\                                   ← 只由 preflight --fix 同步
 ```
 
-**禁止**直接编辑 `D:\buildtest\*`。改完源码一律 `preflight --fix`。
+**禁止**直接编辑 `<构建目录>\*`。改完源码一律 `preflight --fix`。
 
 ## 2. Python：改了哪个函数，就要真的跑一次那个分支
 
@@ -72,7 +72,7 @@ console.html 由多人/多轮修改过，插代码前先 grep 锚点是否唯一
 
 ```
 1. 改源码
-2. python D:\BaiduNetdiskDownload\_probe\bump.py <code> <version>   ← 同时改 Manifest 与 version.json
+2. python <工具目录>\bump.py <code> <version>   ← 同时改 Manifest 与 version.json
 3. python tools\preflight.py --fix
 4. build.ps1 -Out ...            ← 内部会再跑一次 preflight
 5. 装机后必须验证：版本号 / webui 端口 / /api/qq online / 发一条消息
@@ -102,3 +102,10 @@ console.html 由多人/多轮修改过，插代码前先 grep 锚点是否唯一
 一次提交只做一件事，提交信息写"改了什么 + 为什么"
 改动涉及多文件时，提交前跑 preflight，避免"源码改了、构建副本没改"
 ```
+
+## 构建签名策略（2026-12-21 定稿）
+
+- **本项目只发布 debug 签名构建**（debug.keystore，CN=Botagent），不使用 release keystore 发布。
+- 所有 Release（v1.1.0 起，含 v1.1.3/2.2.280）均为 debug 签名；覆盖升级必须保持同一 debug 证书。
+- 构建时若检测到 release keystore 配置，临时移走以强制 debug 签名（构建后恢复），不要改成 release 签名发布。
+- 实验版（9000+ versionCode）同样只用 debug 签名，且不随正式 Release 发布。

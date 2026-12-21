@@ -9,6 +9,13 @@
   "model": "deepseek-chat",
   "napcat_ws": "ws://127.0.0.1:3001",
   "proto_backend": "napcat",
+  "official_bot": {
+    "enabled": false,
+    "app_id": "",
+    "client_secret": "",
+    "intents": 33554432,
+    "owner_openids": []
+  },
   "r18_prefetch": true,
   "rotate_enabled": true,
   "system_channel": false,
@@ -16,5 +23,14 @@
   "sys_private_only": true,
   "sys_max_per_hour": 10,
   "sys_no_retry": true,
-  "sys_use_ai": false
+  "sys_use_ai": false,
+  "image_tool_prefixes": ["/来张图", "/搜发", "/搜车牌号"],
+  "tts_server_url": "",
+  "voice_mode": false,
+  "caps": {
+    "enabled": false,
+    "priority": ["astrbot", "nonebot2", "koishi", "yunzai"],
+    "timeout": 3,
+    "dispatch_prefixes": ["/"]
+  }
 }

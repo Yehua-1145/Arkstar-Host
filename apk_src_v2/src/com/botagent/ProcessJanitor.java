@@ -71,6 +71,18 @@ final class ProcessJanitor {
         }
     }
 
+    /** webui /api/qq 的 nap_phase（qrcode_scanned / initializing / captcha / verification /
+     *  new_device ...），取不到返回空串。低速重试用它判断「用户正在扫码，别打断」。 */
+    static String napPhase(Context ctx) {
+        try {
+            org.json.JSONObject q = new org.json.JSONObject(
+                    new NativeApi(ctx).get("/api/qq"));
+            return q.optString("nap_phase", "");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     private static boolean napcatProcessAlive() {
         try {
             File[] ps = new File("/proc").listFiles();

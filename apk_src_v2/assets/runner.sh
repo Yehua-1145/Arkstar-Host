@@ -67,6 +67,13 @@ do_start() {
         exit 2
     fi
 
+    # 已监听 6099 时直接返回，避免重复拉 proot / 抢 Xvfb（App 正常模式下并不依赖本脚本）
+    if (ss -tln 2>/dev/null || netstat -tln 2>/dev/null) | grep -q ':6099 '; then
+        echo "already running (6099 listening)"
+        log "start: 6099 already listening, skip"
+        return 0
+    fi
+
     ROOTFS="$HOME_DIR/ubuntu"
     RT="$HOME_DIR/rt"
     PROOT="${PROOT_BIN:-$RT/usr/bin/proot}"
@@ -90,6 +97,11 @@ do_start() {
     if [ ! -f "$PROOT" ]; then
         echo "ERROR 找不到 proot: $PROOT"
         log "start: proot missing $PROOT"
+        exit 3
+    fi
+    if [ ! -f "$LOADER" ]; then
+        echo "ERROR 找不到 proot loader: $LOADER"
+        log "start: proot loader missing $LOADER"
         exit 3
     fi
     if [ ! -f "$NAP_SCRIPT" ]; then

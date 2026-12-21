@@ -443,6 +443,142 @@ def _r18_whitelist():
     return uids, groups
 
 
+# ---- 配置热加载：控制台保存的白名单/开关，下一条消息判定前生效（无需重启 qq_bot）----
+_BOT_CFG_PATH = _HOME_ROOT + "/aibot/config.json"
+_BOT_CFG_LOCK = threading.RLock()
+_BOT_CFG_SIG = None
+try:
+    _st = os.stat(_BOT_CFG_PATH)
+    _BOT_CFG_SIG = (_st.st_mtime_ns, _st.st_size, _st.st_ino)
+except Exception:
+    _BOT_CFG_SIG = None
+# 上次“配置派生”的白名单快照：用于识别运行期临时追加（ALLOWED_GROUPS.add(gid) 等）并在重载后保留
+_BOT_CFG_SNAP = {
+    "allowed_private_uids": set(ALLOWED_PRIVATE_UIDS),
+    "allowed_groups": set(ALLOWED_GROUPS),
+    "safe_groups": set(SAFE_GROUPS),
+    "adult_uids": set(ADULT_UIDS),
+    "adult_groups": set(ADULT_GROUPS),
+    "watch_uids": set(WATCH_UIDS),
+}
+
+
+def _int_set(vals):
+    out = set()
+    for x in (vals or []):
+        try:
+            out.add(int(x))
+        except Exception:
+            pass
+    return out
+
+
+def _bot_cfg_sig():
+    try:
+        st = os.stat(_BOT_CFG_PATH)
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
+    except Exception:
+        return None
+
+
+def _bot_cfg_watch_uids(cfg):
+    src = cfg.get("watch_uids")
+    if not src:
+        src = os.environ.get("PHONEAGENT_WATCH_UIDS") or ""
+    if isinstance(src, (list, tuple, set)):
+        src = ",".join(str(x) for x in src)
+    return set(int(x) for x in str(src).split(",") if str(x).strip().isdigit())
+
+
+def _maybe_reload_bot_cfg(force=False):
+    """config.json 变化时热刷新白名单等内存状态；返回 True 表示本次重载生效。
+
+    热更新字段：owner_uid / allowed_private_uids / allowed_groups / safe_groups /
+    adult_uids / adult_groups / r18_allowed_uids / r18_allowed_groups / r18_prefetch /
+    watch_uids，以及整体 _BOT_CFG（r18_prefetch、skills、caps 等实时读取项）。
+    连接类字段（proto_ws/proto_token/bot_uin/official_bot/proto_backend、NAPCAT_WS）仍需重启。
+    运行期临时追加（如 ALLOWED_GROUPS.add(gid)）会保留：生效集合 = 新配置集合 ∪ 运行期追加。
+    JSON 损坏/非对象时保留旧配置并写日志。
+    """
+    global _BOT_CFG, _BOT_CFG_SIG, _BOT_CFG_SNAP
+    global OWNER_UID, ALLOWED_UID, ALLOWED_PRIVATE_UIDS, ALLOWED_GROUPS, SAFE_GROUPS
+    global ADULT_UIDS, ADULT_GROUPS, WATCH_UIDS, BOT_UIN
+    sig = _bot_cfg_sig()
+    if sig is None:
+        return False
+    if not force and sig == _BOT_CFG_SIG:
+        return False
+    with _BOT_CFG_LOCK:
+        sig = _bot_cfg_sig()
+        if sig is None or (not force and sig == _BOT_CFG_SIG):
+            return False
+        try:
+            with open(_BOT_CFG_PATH, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except Exception as e:
+            _BOT_CFG_SIG = sig
+            log("config reload skipped: bad json (%s) — keep old config" % e)
+            return False
+        if not isinstance(cfg, dict):
+            _BOT_CFG_SIG = sig
+            log("config reload skipped: not a JSON object — keep old config")
+            return False
+        old = _BOT_CFG_SNAP
+        # 运行期追加 = 当前生效集合 - 上次配置派生集合
+        extra = {
+            "allowed_private_uids": set(ALLOWED_PRIVATE_UIDS) - old["allowed_private_uids"],
+            "allowed_groups": set(ALLOWED_GROUPS) - old["allowed_groups"],
+            "safe_groups": set(SAFE_GROUPS) - old["safe_groups"],
+            "adult_uids": set(ADULT_UIDS) - old["adult_uids"],
+            "adult_groups": set(ADULT_GROUPS) - old["adult_groups"],
+            "watch_uids": set(WATCH_UIDS) - old["watch_uids"],
+        }
+        new_owner = int(cfg.get("owner_uid") or os.environ.get("PHONEAGENT_OWNER_UID") or 0)
+        cfg_priv = _int_set(cfg.get("allowed_private_uids"))
+        if not cfg_priv:
+            cfg_priv = {new_owner}
+        cfg_groups = _int_set(cfg.get("allowed_groups"))
+        cfg_safe = _int_set(cfg.get("safe_groups"))
+        cfg_adult = _int_set(cfg.get("adult_uids"))
+        cfg_adult_g = _int_set(cfg.get("r18_allowed_groups"))
+        cfg_watch = _bot_cfg_watch_uids(cfg)
+        new_priv = cfg_priv | extra["allowed_private_uids"]
+        new_groups = cfg_groups | extra["allowed_groups"]
+        new_safe = cfg_safe | extra["safe_groups"]
+        new_adult = cfg_adult | extra["adult_uids"]
+        new_adult_g = cfg_adult_g | extra["adult_groups"]
+        new_watch = cfg_watch | extra["watch_uids"]
+        # 先更新快照（纯配置派生值），再应用内存状态
+        _BOT_CFG_SNAP = {
+            "allowed_private_uids": set(cfg_priv),
+            "allowed_groups": set(cfg_groups),
+            "safe_groups": set(cfg_safe),
+            "adult_uids": set(cfg_adult),
+            "adult_groups": set(cfg_adult_g),
+            "watch_uids": set(cfg_watch),
+        }
+        _BOT_CFG = cfg
+        OWNER_UID = new_owner
+        ALLOWED_UID = new_owner
+        BOT_UIN = int(cfg.get("bot_uin") or os.environ.get("PHONEAGENT_BOT_UIN") or 0)
+        ALLOWED_PRIVATE_UIDS = new_priv
+        ALLOWED_GROUPS = new_groups
+        SAFE_GROUPS = new_safe
+        ADULT_UIDS = new_adult
+        ADULT_GROUPS = new_adult_g
+        WATCH_UIDS = new_watch
+        _R18_WL_CACHE["ts"] = None  # 让 _r18_whitelist 下次重读
+        _BOT_CFG_SIG = sig
+        extras_txt = "".join(
+            " %s+%s" % (k, sorted(v)) for k, v in extra.items() if v)
+        log("config reloaded: owner=%s priv=%s groups=%s safe=%s adult=%s/%s r18_prefetch=%s"
+            " watch=%s%s" % (
+                OWNER_UID, sorted(ALLOWED_PRIVATE_UIDS), sorted(ALLOWED_GROUPS),
+                sorted(SAFE_GROUPS), sorted(ADULT_UIDS), sorted(ADULT_GROUPS),
+                _r18_master_on(), sorted(WATCH_UIDS), (" runtime_extra:" + extras_txt) if extras_txt else ""))
+        return True
+
+
 def _adult_uids():
     """能用成人图源的账号。深度抓图关着时恒为空集。"""
     if not _r18_master_on():
@@ -935,6 +1071,67 @@ def _caps_enabled():
         return False
 
 
+# ==================== 能力分发只处理命令消息（2.2.277-exp.4）====================
+# 普通聊天不再尝试能力分发：否则框架的 AI 插件（nonebot2 ai_chat / koishi
+# arkstar-ai / yunzai arkstar-ai）会把聊天截胡；能力模式下它们还会把消息再转回
+# 宿主 /api/agent/chat，形成「宿主 → 框架 → 宿主」递归。
+# 规则：只有（去 CQ 码 / @ / 首尾空白后）以命令前缀开头的消息才 dispatch。
+# config.json -> caps.dispatch_prefixes（热读取，默认 ["/"]，[] = 关闭能力分发）。
+DEFAULT_CAPS_DISPATCH_PREFIXES = ["/"]
+
+
+def caps_dispatch_prefixes():
+    """读 caps.dispatch_prefixes：缺省/非法回退 ["/"]；空列表 = 不尝试能力分发。"""
+    try:
+        raw = _caps_live_conf().get("dispatch_prefixes")
+    except Exception:
+        raw = None
+    if not isinstance(raw, (list, tuple)):
+        return list(DEFAULT_CAPS_DISPATCH_PREFIXES)
+    out = []
+    for p in raw:
+        if p is None:
+            continue
+        s = str(p).strip()
+        if s:
+            out.append(s)
+    return out
+
+
+def caps_command_text(text):
+    """命令前缀判断用的文本：去掉 CQ 码 / @昵称 / 首尾空白，但保留开头的 "/"。"""
+    try:
+        return agent.strip_command_text(text)
+    except Exception:
+        return str(text or "").strip()
+
+
+def caps_dispatch_allowed(text, prefixes=None):
+    """能力分发门禁：只有命令消息（默认 "/" 开头）才允许尝试 dispatch。"""
+    norm = caps_command_text(text)
+    if not norm:
+        return False
+    if prefixes is None:
+        prefixes = caps_dispatch_prefixes()
+    return any(norm.startswith(p) for p in (prefixes or []))
+
+
+# 框架返回「工具调用原文」而不是自然语言时的兜底：能力桥把回复原样带回宿主，
+# 宿主不能把 DeepSeek DSML 之类的东西当回答发出去，按 miss 继续走模型。
+_TOOL_CALL_RAW_MARKERS = ("<|tool", "<｜tool", "▁calls", "｜tool▁", "tool▁calls")
+
+
+def looks_like_tool_call_raw(text):
+    """回复是不是工具调用原文（DSML / <|tool▁...）而不是正常文本。"""
+    t = str(text or "")
+    if not t:
+        return False
+    low = t.lower()
+    if "dsml" in low and any(ch in t for ch in ("<", "|", "｜")):
+        return True
+    return any(m in low for m in _TOOL_CALL_RAW_MARKERS)
+
+
 def _caps_runtime():
     """懒加载能力路由；初始化失败只记日志，机器人照常跑。"""
     if _caps_lib is None or not _caps_enabled():
@@ -1278,8 +1475,10 @@ def agent_reply(text, ctx=None, timeout=_AGENT_TIMEOUT_DEFAULT, deferred=False):
         return _agent_result(True, res["reply"], "broker",
                              res.get("via") or "")
     # 3) 能力路由（和 qq_bot 一致：broker 开着时不再走老路径）
+    #    exp.4：只有命令消息才尝试能力分发，普通聊天直接跳过（防框架 AI 插件截胡/递归）
+    _broker_on = _broker_enabled()
     try:
-        if not _broker_enabled():
+        if not _broker_on and caps_dispatch_allowed(text):
             res = _caps_reply(text, info["mtype"], info["user_id"],
                               info["group_id"], info["at_me"],
                               source="agent_api",
@@ -1287,8 +1486,15 @@ def agent_reply(text, ctx=None, timeout=_AGENT_TIMEOUT_DEFAULT, deferred=False):
                               bot=info["bot"])
         else:
             res = None
+            if not _broker_on and _caps_enabled():
+                log("agent_reply caps skip: 非命令消息 text=%s"
+                    % str(text)[:40].replace("\n", " "))
     except Exception as e:
         log("agent_reply caps error: %s" % str(e)[:120])
+        res = None
+    if res and looks_like_tool_call_raw(res.get("reply")):
+        log("agent_reply caps 脏回复（工具调用原文），按 miss 继续走模型: %s"
+            % str(res.get("reply"))[:120].replace("\n", " "))
         res = None
     if res:
         return _agent_result(True, res["reply"], "capability",
@@ -1690,6 +1896,116 @@ def _pace():
                 pass
 
 
+# ---- 语音模式（voice_mode）：AI 最终回复自动转 QQ 语音 ----
+_VOICE_END_CHARS = "。！？!?；;\n"
+_VOICE_SOFT_CHARS = "，,、；;：:。.！？!?…）)】」』"
+
+
+def _voice_speakable(text):
+    """最终回复是否适合自动转语音；代码块/表格/明显内部错误等回退文字。"""
+    t = (text or "").strip()
+    if not t:
+        return False
+    if "```" in t or "~~~" in t:
+        return False
+    # Markdown 表格（一行里至少两个 |）
+    if any(line.count("|") >= 2 for line in t.splitlines()):
+        return False
+    if _looks_like_error(t):
+        return False
+    if t.startswith(("(收尾失败", "(没查到结果", "(空回复", "Traceback")):
+        return False
+    return True
+
+
+def _voice_clean_text(text):
+    """去掉 markdown 标记 / 链接 / URL 等，只留适合朗读的文本。"""
+    s = text or ""
+    s = re.sub(r"```.*?```", " ", s, flags=re.S)
+    s = re.sub(r"`([^`]*)`", r"\1", s)
+    s = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", s)
+    s = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", s)
+    s = re.sub(r"https?://[^\s<>()\[\]（）]+", " ", s)
+    s = re.sub(r"<[^>]+>", " ", s)
+    s = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", s)
+    s = re.sub(r"(?m)^\s{0,3}>\s?", "", s)
+    s = re.sub(r"(?m)^\s*[-*+]\s+", "", s)
+    s = re.sub(r"(?m)^\s*\d{1,2}[.)、]\s+", "", s)
+    s = s.replace("**", "").replace("__", "").replace("~~", "").replace("*", "")
+    s = re.sub(r"[ \t]+", " ", s)
+    s = re.sub(r"\n+", "，", s)
+    s = re.sub(r"[，,]{2,}", "，", s)
+    return s.strip().strip("，,、；;：: \t\n")
+
+
+def _voice_chunk_text(text, limit):
+    """把 cleaned 文本切成每段 ≤ limit 字，优先在软标点处断（不扩到 limit 之外）。"""
+    out = []
+    rest = (text or "").strip()
+    while len(rest) > limit:
+        cut = -1
+        for i in range(limit - 1, max(0, limit - 30) - 1, -1):
+            if rest[i] in _VOICE_SOFT_CHARS:
+                cut = i + 1
+                break
+        if cut <= 0:
+            cut = limit
+        piece = rest[:cut].strip("，,、；;：: \t\n")
+        if piece:
+            out.append(piece)
+        rest = rest[cut:].lstrip("，,、；;：: \t\n")
+    rest = rest.strip()
+    if rest:
+        out.append(rest)
+    return out
+
+
+def _voice_split_text(text):
+    """把原文切成语音段 [(raw_start, tts)]：相邻句子尽量合并成 ≤ agent.VOICE_MAX_CHARS 的一段，
+    减少 QQ 语音条数和每条首尾静音/重复起音（旧版按句一条，一句一条语音，容易缺句且生硬）；
+    超长单句再按软标点/硬切拆开。raw_start 是原文起始下标，失败时从该下标起补发剩余文字。
+    """
+    limit = int(getattr(agent, "VOICE_MAX_CHARS", 200) or 200)
+    units = []
+    start = 0
+    for i, ch in enumerate(text):
+        if ch in _VOICE_END_CHARS:
+            seg = text[start:i + 1]
+            if seg.strip():
+                units.append((start, seg))
+            start = i + 1
+    if start < len(text) and text[start:].strip():
+        units.append((start, text[start:]))
+    plan = []
+    cur_start = None
+    cur_tts = ""
+    for st, unit in units:
+        tts = _voice_clean_text(unit)
+        if not tts:
+            continue
+        sep = ""
+        if cur_tts and cur_tts[-1] not in "。！？!?…；;，,、：:":
+            sep = "，"
+        if len(cur_tts) + len(sep) + len(tts) <= limit:
+            if not cur_tts:
+                cur_start = st
+            cur_tts += sep + tts
+            continue
+        if cur_tts:
+            plan.append((cur_start, cur_tts))
+            cur_tts = ""
+            cur_start = None
+        if len(tts) <= limit:
+            cur_start = st
+            cur_tts = tts
+        else:
+            for piece in _voice_chunk_text(tts, limit):
+                plan.append((st, piece))
+    if cur_tts:
+        plan.append((cur_start, cur_tts))
+    return plan
+
+
 class QQStream:
     """把模型的流式输出切成几条 QQ 消息发出去。
 
@@ -1709,6 +2025,13 @@ class QQStream:
         self.chunks = 0
         self.last = 0.0
         self.t0 = time.time()
+        # 每个回复实时读 config.json：voice_mode=true 且配了 tts_server_url 才自动语音
+        try:
+            self.voice_raw = agent._voice_mode_raw()
+            self.voice_mode = agent._voice_mode()
+        except Exception:
+            self.voice_raw = False
+            self.voice_mode = False
 
     @classmethod
     def _cut_point(cls, body, target):
@@ -1729,6 +2052,9 @@ class QQStream:
         if not delta:
             return
         self.buf += delta
+        if self.voice_mode:
+            # 语音模式：先整段攒着，finish 时按句合成语音；不发文字气泡
+            return
         if self.chunks >= MAX_CHUNKS:
             return
         body = self.buf.strip()
@@ -1795,6 +2121,43 @@ class QQStream:
         """（已停用）以前会在本子信息尾部补一句"访客权限"提示，主人要求不再对外发。"""
         return
 
+    def _voice_reply(self, text):
+        """语音模式处理最终回复：按句合成语音发出；某段失败则从该段原文起补发文字。
+
+        返回 True=已处理（语音或已补发文字，调用方不要再发文字）；
+        返回 False=不适合语音（代码块/表格/内部错误/清洗后为空），交给普通文字路径。
+        """
+        if not _voice_speakable(text):
+            log("voice_mode: not speakable (code/table/error) -> text fallback")
+            return False
+        src = _sanitize_for(self.uid, text) if self.uid else text
+        if not (src or "").strip():
+            log("voice_mode: empty after sanitize -> text fallback")
+            return False
+        plan = _voice_split_text(src)
+        if not plan:
+            log("voice_mode: nothing speakable after cleaning -> text fallback")
+            return False
+        total = len(plan)
+        for i, (st, tts) in enumerate(plan):
+            try:
+                res = agent.t_send_voice(tts)
+            except Exception as e:
+                res = "(send_voice error: %s)" % e
+            if isinstance(res, str) and res.startswith("voice sent"):
+                self.chunks += 1
+                self.last = time.time()
+                log("voice_mode: voice %d/%d sent (%d chars)" % (i + 1, total, len(tts)))
+                continue
+            tail = src[st:].strip()
+            log("voice_mode: voice %d/%d failed (%s) -> text fallback (%d chars remaining)"
+                % (i + 1, total, str(res)[:120], len(tail)))
+            if tail:
+                self.flush_text(tail)
+            return True
+        log("voice_mode: all %d voice segment(s) sent" % total)
+        return True
+
     def finish(self, final_text):
         rest = self.buf.strip()
         self.buf = ""
@@ -1820,6 +2183,14 @@ class QQStream:
             log("replied (%d images, batched) to %s" % (n, self.uid))
             self._guest_notice()
             return
+        if text and self.voice_mode:
+            if getattr(self.ws, "official_shim", False):
+                log("voice_mode: official channel cannot send record -> text fallback")
+            elif self._voice_reply(text):
+                self._guest_notice()
+                return
+        elif text and self.voice_raw and not self.voice_mode:
+            log("voice_mode: enabled but tts_server_url missing -> text fallback")
         if text:
             self.flush_text(text)
         self._guest_notice()
@@ -2311,6 +2682,127 @@ def _image_file_sender(path):
 _BAN_LAST = {}
 
 
+# ---- 语音（CosyVoice2 TTS → OneBot record 段） ----
+_VOICE_DL_DIR = "/sdcard/Download"
+_VOICE_KEEP_DAYS = 7
+_VOICE_B64_MAX = 4 * 1024 * 1024  # 只有小 wav 才走 base64 回退，避免 OneBot 帧过大
+
+
+def _voice_su():
+    """找一个真能提权的 su（复用 agent 的探测；bot 的 PATH 里通常没有 su）。"""
+    try:
+        s = agent._find_su()
+        if s:
+            return s
+    except Exception:
+        pass
+    return "su"
+
+
+def _voice_cleanup():
+    """best-effort 清理超过 7 天的语音临时文件（/sdcard/Download 与 voice_tmp）。"""
+    now = time.time()
+    dirs = [os.path.join(_HOME_ROOT, "aibot", "voice_tmp")]
+    if os.path.isdir(_VOICE_DL_DIR):
+        # 应用没有存储权限时读不到 /sdcard，改用 root 清理
+        dirs.append(_VOICE_DL_DIR)
+    for d in dirs:
+        try:
+            for fn in os.listdir(d):
+                if not fn.endswith(".wav"):
+                    continue
+                if not (fn.startswith("arkstar_voice_") or fn.startswith("voice_")):
+                    continue
+                p = os.path.join(d, fn)
+                try:
+                    if now - os.path.getmtime(p) > _VOICE_KEEP_DAYS * 86400:
+                        os.unlink(p)
+                        log("voice cleanup: removed %s" % p)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+    # 应用无存储权限时 Python 侧删不掉，再用 root 兜底（best-effort）
+    try:
+        import subprocess as _sp
+        _sp.run([_voice_su(), "-c", "find %s -maxdepth 1 -name 'arkstar_voice_*.wav' -mtime +7 -delete"
+                 % _VOICE_DL_DIR], timeout=20)
+    except Exception:
+        pass
+
+
+def _voice_sender(path):
+    """把本地 WAV 作为 OneBot 语音（record 段）发到当前 QQ 会话。
+
+    NapCat 在容器里只认 /sdcard 或远端路径：先把 wav 放到 /sdcard/Download
+    （配了 PHONEAGENT_FILE_RELAY 则走 relay），再按
+    file:/// → 纯路径 → base64:// 的顺序尝试，任一成功即返回 "ok"。
+    失败抛 RuntimeError，由 agent.t_send_voice 转成状态字符串。
+    """
+    path = path or ""
+    if not os.path.isfile(path):
+        raise RuntimeError("voice file not found: %s" % path)
+    size = os.path.getsize(path)
+    if size <= 44:
+        raise RuntimeError("voice file too small: %s" % path)
+    t = _turn()
+    ws = t.get("ws")
+    if ws is None:
+        raise RuntimeError("no ws")
+    name = "arkstar_voice_%d.wav" % int(time.time())
+    try:
+        if FILE_RELAY:
+            container_path = _relay_upload(path)
+            log("voice relayed to protocol host: %s" % container_path)
+        else:
+            container_path = path if path.startswith("/sdcard/") else os.path.join(_VOICE_DL_DIR, name)
+            if container_path != path:
+                try:
+                    import shutil
+                    shutil.copyfile(path, container_path)
+                    os.chmod(container_path, 0o644)
+                    log("voice copied for upload: %s -> %s" % (path, container_path))
+                except Exception as e:
+                    log("voice copy failed: %s" % e)
+                    # 应用无 /sdcard 写权限（Android 11），沿用 _file_sender 的 root 兜底
+                    import subprocess as _sp
+                    r = _sp.run([_voice_su(), "-c", "cp '%s' '%s' && chmod 644 '%s'" % (
+                        path, container_path, container_path)], timeout=30)
+                    if r.returncode != 0:
+                        raise RuntimeError("root copy failed (rc=%s)" % r.returncode)
+                    log("voice copied via root: %s" % container_path)
+    except Exception as e:
+        raise RuntimeError("voice stage failed: %s" % e)
+    candidates = [("file", "file://" + container_path), ("path", container_path)]
+    if size <= _VOICE_B64_MAX:
+        try:
+            with open(path, "rb") as f:
+                candidates.append(("base64", "base64://" + base64.b64encode(f.read()).decode("ascii")))
+        except Exception as e:
+            log("voice base64 fallback unavailable: %s" % e)
+    if t.get("msg_type") == "group":
+        action, target = "send_group_msg", {"group_id": t.get("group_id")}
+    else:
+        action, target = "send_private_msg", {"user_id": t.get("user_id")}
+    if target.get("group_id") is None and target.get("user_id") is None:
+        raise RuntimeError("no session target")
+    last_err = ""
+    for kind, cand in candidates:
+        params = dict(target)
+        params["message"] = [{"type": "record", "data": {"file": cand}}]
+        try:
+            ok, msg = _call(ws, {"action": action, "params": params}, timeout=45)
+        except Exception as e:
+            ok, msg = False, str(e)
+        if ok:
+            log("voice sent: action=%s kind=%s file=%s bytes=%d" % (action, kind, name, size))
+            _voice_cleanup()
+            return "ok"
+        last_err = "%s: %s" % (kind, msg)
+        log("voice send failed (%s, %s): %s" % (action, kind, last_err))
+    raise RuntimeError("voice send failed: %s" % last_err)
+
+
 def _ban_handler(uid, secs):
     c = _turn()
     gid = c.get("group_id")
@@ -2339,6 +2831,7 @@ agent.set_image_ready(_image_file_sender)
 
 agent.set_image_sender(_image_sender)
 agent.set_file_sender(_file_sender)
+agent.set_voice_sender(_voice_sender)
 
 
 def _parse_cq(raw):
@@ -2434,6 +2927,12 @@ def _on_message_inner(ws, message):
         data = json.loads(message)
     except Exception:
         return
+
+    # 配置热加载：控制台保存的白名单/开关，在下一条消息判定前生效（无需重启 qq_bot）
+    try:
+        _maybe_reload_bot_cfg()
+    except Exception:
+        pass
 
     # 诊断：任何非 echo 帧都记一行（排查"收到消息但机器人没反应"）
     if not data.get("echo"):

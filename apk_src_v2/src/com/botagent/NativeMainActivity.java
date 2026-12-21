@@ -879,13 +879,20 @@ class ModeTask implements Runnable {
     @Override
     public void run() {
         String err = "";
+        boolean changed = false;
         try {
-            act.api().post("/api/settings", "{\"bot_mode\":\"" + mode + "\"}");
+            String resp = act.api().post("/api/settings", "{\"bot_mode\":\"" + mode + "\"}");
+            try {
+                JSONObject o = new JSONObject(resp == null ? "" : resp);
+                changed = o.optBoolean("bot_mode_changed", false);
+            } catch (Throwable ignored) {
+            }
         } catch (Throwable t) {
             err = "切换失败：" + t;
         }
         final String e = err;
-        act.runOnUiThread(new ModeDone(act, mode, e));
+        final boolean ch = changed;
+        act.runOnUiThread(new ModeDone(act, mode, e, ch));
     }
 }
 
@@ -895,17 +902,26 @@ class ModeDone implements Runnable {
     private final NativeMainActivity act;
     private final String mode;
     private final String error;
+    private final boolean changed;
 
-    ModeDone(NativeMainActivity a, String m, String e) {
+    ModeDone(NativeMainActivity a, String m, String e, boolean changed) {
         this.act = a;
         this.mode = m;
         this.error = e;
+        this.changed = changed;
     }
 
     @Override
     public void run() {
-        act.toast(error.length() > 0 ? error : "已切换到"
-                + ("framework".equals(mode) ? "框架接管" : "内置机器人"));
+        if (error.length() > 0) {
+            act.toast(error);
+        } else if (changed) {
+            act.toast("已切换到" + ("framework".equals(mode) ? "框架接管" : "内置机器人")
+                    + "，正在重启框架…");
+        } else {
+            act.toast("当前已是"
+                    + ("framework".equals(mode) ? "框架接管" : "内置机器人"));
+        }
         act.loadControl();
     }
 }

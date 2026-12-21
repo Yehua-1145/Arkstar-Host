@@ -35,6 +35,12 @@ import urllib.parse
 import agent
 import shared_files as _sf
 
+# 模式切换判断（纯逻辑，单独文件方便单测；缺失时下面有内置兜底）
+try:
+    import mode_switch as _mode_switch
+except Exception:  # pragma: no cover
+    _mode_switch = None
+
 # P0/P1 审计修复：协议端彻底重启 + /data/local/tmp 脚本补装（旧包缺模块时降级不影响主流程）
 try:
     import proto_restart
@@ -2113,6 +2119,14 @@ def _restart_qq_bot_process():
 
 
 
+def _bot_mode_normalize(mode):
+    """builtin | framework（旧值 astrbot 兼容映射为 framework）。"""
+    if _mode_switch is not None:
+        return _mode_switch.normalize(mode)
+    v = str(mode or "").strip().lower()
+    return "framework" if v in ("astrbot", "framework") else "builtin"
+
+
 def _bot_mode_read():
     """当前机器人接管模式：builtin（内置，默认）| framework（任意框架）。
     旧值 astrbot 兼容映射为 framework。"""
@@ -2120,17 +2134,85 @@ def _bot_mode_read():
         p = _HOME_ROOT + "/aibot/bot_mode.txt"
         with open(p, encoding="utf-8") as f:
             v = f.read().strip().lower()
-        return "framework" if v in ("astrbot", "framework") else "builtin"
+        return _bot_mode_normalize(v)
     except Exception:
         return "builtin"
 
 
 def _bot_mode_write(mode):
-    mode = str(mode).strip().lower()
-    mode = "framework" if mode in ("astrbot", "framework") else "builtin"
-    with open(_HOME_ROOT + "/aibot/bot_mode.txt", "w", encoding="utf-8") as f:
+    mode = _bot_mode_normalize(mode)
+    # 原子写：Java 侧每 2 秒读这个文件，避免读到半截内容
+    p = _HOME_ROOT + "/aibot/bot_mode.txt"
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         f.write(mode)
+        f.flush()
+        try:
+            _os_paths.fsync(f.fileno())
+        except Exception:
+            pass
+    _os_paths.replace(tmp, p)
     return mode
+
+
+def _mode_log(msg):
+    """模式切换日志：走 stdout（App 会收进 logcat），失败不影响主流程。"""
+    try:
+        print("[mode] %s" % msg, flush=True)
+    except Exception:
+        pass
+
+
+def _mode_framework_states():
+    """读 files/frameworks/<id>/.state.json → {id: state}；只看已安装框架的落盘状态。"""
+    out = {}
+    try:
+        base = _os_paths.path.join(_HOME_ROOT, "frameworks")
+        for name in sorted(_os_paths.listdir(base)):
+            try:
+                p = _os_paths.path.join(base, name, ".state.json")
+                with open(p, encoding="utf-8") as f:
+                    st = json.load(f)
+                if isinstance(st, dict):
+                    out[name] = st
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return out
+
+
+def _mode_running_frameworks():
+    """运行中的框架 id（仅用于日志；真正重启由 Java 侧决定）。"""
+    if _mode_switch is not None:
+        return _mode_switch.running_ids(_mode_framework_states())
+    return [k for k, v in _mode_framework_states().items()
+            if isinstance(v, dict) and str(v.get("status") or "") == "running"]
+
+
+def _mode_switch_request(old, new):
+    """写模式切换请求给 Java（files/aibot/mode_switch_req.json），返回请求时间戳(ms)。
+
+    Java 侧 ModeSwitchManager 轮询到后：先停全部运行中的框架，再按新模式的启动参数
+    全部拉起，等待就绪（有超时）。这里只写请求，不阻塞 HTTP 响应。
+    """
+    try:
+        ts = int(time.time() * 1000)
+        payload = ({"from": _bot_mode_normalize(old), "to": _bot_mode_normalize(new),
+                    "ts": ts}
+                   if _mode_switch is None
+                   else _mode_switch.request_payload(old, new, ts))
+        d = _os_paths.path.join(_HOME_ROOT, "aibot")
+        _os_paths.makedirs(d, exist_ok=True)
+        p = _os_paths.path.join(d, "mode_switch_req.json")
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f)
+        _os_paths.replace(tmp, p)
+        return ts
+    except Exception as e:
+        _mode_log("ERROR 写 mode_switch_req 失败: %s" % e)
+        return 0
 
 
 def _model_status():
@@ -3414,6 +3496,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "allowed_groups": list(cfg.get("allowed_groups") or []),
                 "safe_groups": list(cfg.get("safe_groups") or []),
                 "bot_mode": _bot_mode_read(),
+                "tts_server_url": str(cfg.get("tts_server_url") or ""),
+                "voice_mode": bool(cfg.get("voice_mode")),
             })
             return
 
@@ -4088,6 +4172,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/agent/chat":
             # 轻量 Agent 接口：给各框架插件（Koishi/NoneBot2…）做 AI 聊天用。
             # 复用 qq_bot.agent_reply（技能→broker→能力路由→宿主模型），不发 QQ 消息。
+            # exp.4：能力路由只处理命令消息（caps.dispatch_prefixes，默认 "/" 开头），
+            # 普通聊天跳过 dispatch 直接走宿主的技能/模型；门禁在 agent_reply 里。
             if not self._guard_dangerous():
                 return
             import json as _j
@@ -4172,6 +4258,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": "解析失败: %s" % e})
                 return
             cfg = _cfg_read()
+            _mode_extra = {}
             if "mode" in body:
                 _mv = str(body.get("mode") or "").strip().lower()
                 if _mv in ("normal", "r18", "j", "e", "auto"):
@@ -4183,11 +4270,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return
             if "bot_mode" in body:
                 try:
+                    _old_mode = _bot_mode_read()
                     _mv = _bot_mode_write(body.get("bot_mode"))
                     cfg["bot_mode"] = _mv
-                    if _mv != "builtin":
-                        # framework（含旧值 astrbot）：立刻停掉内置机器人，避免双回复
-                        _restart_qq_bot_process()
+                    _changed = (_old_mode != _mv)
+                    _mode_extra = {"bot_mode": _mv, "bot_mode_changed": _changed}
+                    if _changed:
+                        # 模式真正变化才触发：默认值/同值重设都不重启框架
+                        _running = _mode_running_frameworks()
+                        _mode_log("MODE switch %s<-%s restart frameworks: %s"
+                                  % (_mv, _old_mode, _running))
+                        _ts = _mode_switch_request(_old_mode, _mv)
+                        _mode_extra["bot_mode_switch_ts"] = _ts
+                        _mode_extra["bot_mode_switch_frameworks"] = _running
+                        if _mv != "builtin":
+                            # framework（含旧值 astrbot）：立刻停掉内置机器人，避免双回复
+                            _restart_qq_bot_process()
                 except Exception as e:
                     self._json({"ok": False, "error": "写 bot_mode 失败: %s" % e})
                     return
@@ -4233,9 +4331,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 cfg["rotate_hours"] = max(1, int(body["rotate_hours"]))
             if "rotate_count" in body:
                 cfg["rotate_count"] = max(0, int(body["rotate_count"]))
+            if "voice_mode" in body:
+                cfg["voice_mode"] = bool(body["voice_mode"])
+            if "tts_server_url" in body:
+                _tu = str(body["tts_server_url"] or "").strip().rstrip("/")
+                if _tu and not re.match(r"^https?://[^\s/]+", _tu):
+                    self._json({"ok": False, "error": "TTS 地址需以 http:// 或 https:// 开头"})
+                    return
+                cfg["tts_server_url"] = _tu
             try:
                 _cfg_write(cfg)
-                self._json({"ok": True, "r18_prefetch": bool(cfg.get("r18_prefetch"))})
+                _resp = {"ok": True, "r18_prefetch": bool(cfg.get("r18_prefetch")),
+                         "voice_mode": bool(cfg.get("voice_mode")),
+                         "tts_server_url": str(cfg.get("tts_server_url") or "")}
+                _resp.update(_mode_extra)
+                self._json(_resp)
             except Exception as e:
                 self._json({"ok": False, "error": str(e)})
             return
@@ -5368,12 +5478,13 @@ nav div b{display:block;font-size:17px;font-weight:400;margin-bottom:2px}
     <div class="card" style="margin:0 0 12px">
       <h2>怎么让它发图</h2>
       <div class="mini">
-        在消息里带上这些词就会触发找图：<br>
-        「来张图」「来点图」「发图」「搜图」「整本」「打包」「预览」「色图」「涩图」「本子」「图片」「一张图」「cos图」「插画」<br><br>
+        图片工具要用<b>命令形式</b>才触发（消息以这些前缀开头）：<br>
+        「/来张图」「/搜发」「/搜车牌号」<br><br>
         例子：<br>
-        · @它 来张 cos 图<br>
-        · @它 帮我搜 二次元 插画<br>
-        · @它 随机整本<br><br>
+        · @它 /来张图 cos<br>
+        · @它 /搜发 二次元 插画<br>
+        · @它 /搜车牌号 粤B12345<br><br>
+        <b>不带 / 的普通聊天不会发图</b>（防止聊天被误判成要图）。<br>
         <b>访客有冷却</b>：非主人每 10~15 秒才能要一次图，主人不受限。<br>
         <b>来源</b>：优先用手机里预抓的图库；没有合适的才去网上搜。<br>
         <b>成人图源</b>：需要主人单独授权，默认关闭。

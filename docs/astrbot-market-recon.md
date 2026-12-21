@@ -1,6 +1,6 @@
 # AstrBot 插件市场 / 安装机制调研（源码实证）
 
-> 对象：`D:\buildtest\assets\frameworks\astrbot.fwpkg` → 解压得 AstrBot **4.26.7**（`manifest.json`、`astrbot/__init__.py:3`、`pyproject.toml:3`）。以下路径均相对解压根。
+> 对象：`<构建目录>\assets\frameworks\astrbot.fwpkg` → 解压得 AstrBot **4.26.7**（`manifest.json`、`astrbot/__init__.py:3`、`pyproject.toml:3`）。以下路径均相对解压根。
 
 ## 1. 结论：能直接装（有条件）
 - **能**。4.26.7 自带 `/api/v1` REST，可按「市场插件 id」安装：宿主 Python 直接 `POST /api/v1/plugins/install/github` 并带 `install_method:"market"`，无需 git、无需改 AstrBot。

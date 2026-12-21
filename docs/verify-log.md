@@ -117,7 +117,7 @@ qq_bot: connected to NapCat，QQ online state -> True
 把 149 个提交信息里的敏感词替换为中性说法（成人图源→分级开关、图源→图片、
 禁漫/jmcomic→站点A、e-hentai→站点B、r18→受限），tag 注解一并处理。
 main 已强制覆盖为新历史（9f3784a），远端校验无敏感词。
-备份：D:\repo2\backup-before-rewrite.bundle（3.1 MB）
+备份：<仓库目录>ackup-before-rewrite.bundle（3.1 MB）
 仓库已改名：https://github.com/Yehua-1145/Arkstar-Host
 ```
 

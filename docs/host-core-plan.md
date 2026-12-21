@@ -1,7 +1,7 @@
 # 跨端宿主（Host Core）规划
 
 > 状态：**后续计划（未排期）** —— 2026-12-05 定稿为规划稿；第 7 节 5 项决策待定，未决定前不动实现。
-> 基线代码在 `D:\buildtest\desktop_host\`，手机端 `assets/frameworks` 与 APK 源码未动。
+> 基线代码在 `<构建目录>\desktop_host\`，手机端 `assets/frameworks` 与 APK 源码未动。
 > 依据：本机 Docker 实测数据（见第 2 节）与 `源码/docs/host-core.md` 架构说明。
 
 ## 1. 目标与边界

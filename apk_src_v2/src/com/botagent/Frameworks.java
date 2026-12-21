@@ -807,7 +807,19 @@ public final class Frameworks {
         }
     }
 
-    /** 设置单框架模式；运行中只写配置并返回需重启提示。 */
+    /**
+     * 运行时「生效」的框架模式：内置机器人接管时一律 capability（不接 OneBot、关平台），
+     * 避免框架和内置机器人抢消息；框架接管时用单框架配置（默认 takeover）。
+     * 模式切换后由 ModeSwitchManager 停/起框架来应用这个变化。
+     */
+    static String effectiveMode(Context ctx, String id) {
+        if (RuntimeManager.builtinEnabled(ctx)) {
+            return MODE_CAPABILITY;
+        }
+        return frameworkMode(ctx, id);
+    }
+
+    /** 设置单框架模式；运行中只写配置，是否需要重启由调用方（MainActivity）决定。 */
     public static JSONObject frameworkModeSet(Context ctx, String id, String mode) {
         JSONObject res = new JSONObject();
         try {
@@ -829,6 +841,7 @@ public final class Frameworks {
                 all = new JSONObject();
             }
             String old = all.optString(id, MODE_TAKEOVER);
+            res.put("previous", old);
             all.put(id, mode);
             if (!mode.equals(old) || !f.isFile()) {
                 File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
@@ -840,7 +853,10 @@ public final class Frameworks {
                 res.put("changed", true);
             }
             JSONObject st = readState(ctx, id);
-            if ("running".equals(normalizeStatus(st)) && livePid(ctx, id, st) > 0) {
+            boolean running = "running".equals(normalizeStatus(st))
+                    && livePid(ctx, id, st) > 0;
+            res.put("running", running);
+            if (running) {
                 res.put("needRestart", true);
                 res.put("message", "已保存，需重启框架生效");
             }
@@ -2995,7 +3011,12 @@ public final class Frameworks {
             android.util.Log.i("botagent", "FW astrbotbridge 已写入 " + target);
 
             if (ui == null) {
-                res.put("error", "配置已更新，但缺少界面上下文，无法自动重启协议端");
+                // 无界面上下文（服务/后台线程/模式切换自动重启）：
+                // 配置已写入但本路径不主动重启协议端，避免「切框架模式把协议端一起重启」。
+                res.put("ok", true);
+                res.put("reason", "no-ui-skip-protocol-restart");
+                android.util.Log.i("botagent",
+                        "FW astrbotbridge 配置已更新；无界面上下文，跳过协议端重启");
                 return res;
             }
             try {
@@ -3091,7 +3112,7 @@ public final class Frameworks {
                     failed.put(id);
                     continue;
                 }
-                boolean capMode = MODE_CAPABILITY.equals(frameworkMode(ctx, id));
+                boolean capMode = MODE_CAPABILITY.equals(effectiveMode(ctx, id));
                 boolean ready = waitFrameworkReady(ctx, id,
                         capMode ? capabilityTimeoutMs(ctx, id) : 120000L);
                 if (ready) {
@@ -3129,7 +3150,7 @@ public final class Frameworks {
     static boolean waitFrameworkReady(Context ctx, String id, long timeoutMs) {
         long deadline = System.currentTimeMillis() + timeoutMs;
         long started = System.currentTimeMillis();
-        boolean capMode = MODE_CAPABILITY.equals(frameworkMode(ctx, id));
+        boolean capMode = MODE_CAPABILITY.equals(effectiveMode(ctx, id));
         long lastLog = 0L;
         while (System.currentTimeMillis() < deadline) {
             try {
@@ -3306,7 +3327,7 @@ public final class Frameworks {
             }
             // 协议端未就绪（3001/6099/进程任一不满足）：排队，不直接失败。
             // capability 模式不接 OneBot，不依赖 3001，直接启动进程。
-            String fwMode = frameworkMode(ctx, id);
+            String fwMode = effectiveMode(ctx, id);
             // 无论 takeover/capability，都先把当前宿主 host/token 注入框架配置
             ensureFrameworkHostConfig(ctx, id, ui);
             if (!MODE_CAPABILITY.equals(fwMode) && !ProtocolHeal.ready(ctx)) {
@@ -3510,6 +3531,7 @@ public final class Frameworks {
             JSONObject mf = readJson(manifestFile(ctx, id));
             JSONObject st = readState(ctx, id);
             out.put("mode", frameworkMode(ctx, id));
+            out.put("effectiveMode", effectiveMode(ctx, id));
             out.put("capEndpoint", st.optString("capEndpoint", ""));
             String status = normalizeStatus(st);
             long pid = st.optLong("pid", 0);
@@ -3586,7 +3608,7 @@ public final class Frameworks {
                 out.put("status", lp.optString("status", out.optString("status")));
             }
             // capability 模式下，进程存活且桥 /health 通即可视为 running
-            if (MODE_CAPABILITY.equals(frameworkMode(ctx, id))
+            if (MODE_CAPABILITY.equals(effectiveMode(ctx, id))
                     && !"running".equals(out.optString("status", ""))
                     && livePid(ctx, id, st) > 0) {
                 String ep = capsEndpoint(ctx, id);
@@ -3610,7 +3632,7 @@ public final class Frameworks {
             // P1 审计修复：takeover 模式（如 AstrBot）启动时若端口迟迟没监听会被标成 failed，
             // 但进程随后其实起来了。这里在「进程存活 + 健康检查通过」后把 phase 回写 running，
             // 否则 .state.json 会永久卡在「启动失败」，四框架检查一直不过。
-            if (!MODE_CAPABILITY.equals(frameworkMode(ctx, id))
+            if (!MODE_CAPABILITY.equals(effectiveMode(ctx, id))
                     && "running".equals(status)) {
                 String curPhase = out.optString("phase", "");
                 if (!"running".equals(curPhase) && !"installed".equals(curPhase)
@@ -4111,7 +4133,7 @@ public final class Frameworks {
 
         @Override
         public void run() {
-            if (!MODE_CAPABILITY.equals(frameworkMode(ctx, id))) {
+            if (!MODE_CAPABILITY.equals(effectiveMode(ctx, id))) {
                 return;
             }
             try {
@@ -4188,6 +4210,12 @@ public final class Frameworks {
             } catch (InterruptedException ie) {
                 return;
             }
+            // 模式可能在 4 秒内又被切换（模式切换自动重启）：已不是 capability 就别关平台
+            if (!MODE_CAPABILITY.equals(effectiveMode(ctx, "astrbot"))) {
+                android.util.Log.i("botagent",
+                        "FW astrbot platform watch：模式已变化，跳过 enable=false 复查");
+                return;
+            }
             setAstrBotPlatformEnabled(ctx, false, ui, true);
             boolean fileOn = isAstrBotPlatformEnabled(ctx);
             boolean portOn = ProcessJanitor.portAlive(6199);
@@ -4222,7 +4250,7 @@ public final class Frameworks {
 
         @Override
         public void run() {
-            String mode = frameworkMode(ctx, id);
+            String mode = effectiveMode(ctx, id);
             if (MODE_CAPABILITY.equals(mode)) {
                 runCapability();
             } else {

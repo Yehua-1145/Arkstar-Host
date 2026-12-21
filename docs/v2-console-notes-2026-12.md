@@ -19,7 +19,7 @@ APK 内置的 assets/aibot/*.py 解压覆盖到 files/aibot/
 
 **约定**：
 
-1. 改完 `源码/aibot/*.py` 后，**必须**同步到 `D:\buildtest\aibot_assets\`
+1. 改完 `源码/aibot/*.py` 后，**必须**同步到 `<构建目录>\aibot_assets\`
    （打 APK 时从这里注入 `assets/aibot`）。
 2. 只推文件不重打 APK，只能撑到下次安装为止。
 3. 判断"当前跑的代码是哪一版"：直接看 `files/aibot/*.py` 的 mtime 与内容特征。

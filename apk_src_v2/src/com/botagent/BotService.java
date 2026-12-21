@@ -302,6 +302,8 @@ class Supervisor implements Runnable {
             ProcessJanitor.cleanupStale(svc);
             ProcessJanitor.staleQqBotPid(svc);
             IdleManager.start(svc);
+            // 2.2.277-exp.2：接管模式真正变化时自动停/起运行中的框架（builtin 时按仅能力跑）
+            ModeSwitchManager.start(svc);
             // 协议端优先挂到外部运行器（root / Shizuku），这样 App 被冻结/回收也不影响 QQ
             try {
                 String ext = RunnerKit.ensureExternal(svc);

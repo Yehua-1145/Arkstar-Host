@@ -90,14 +90,26 @@ qb._SKILL_RT["rt"] = rt
 print("已加载技能:", [s["id"] for s in rt.list_skills()])
 check("技能加载成功", {s["id"] for s in rt.list_skills()} >= {"reminder", "dice"})
 
-# ---- 1. 挂载顺序：技能先于模型 ----
+# ---- 1. 挂载顺序：共用 agent_reply 链路先于模型 ----
 src_proc = inspect.getsource(qb._process_one)
-i_dispatch = src_proc.find("_skill_dispatch(ws, mtype, uid")
+i_chain = src_proc.find("agent_reply(")
 i_agent = src_proc.find("agent.run_agent(")
-check("_process_one 调用了技能分发", i_dispatch > 0, i_dispatch)
-check("技能分发在模型调用之前",
-      i_dispatch > 0 and i_agent > 0 and i_dispatch < i_agent,
-      (i_dispatch, i_agent))
+check("_process_one 调用共用链路 agent_reply", i_chain > 0, i_chain)
+check("共用链路在模型调用之前",
+      i_chain > 0 and i_agent > 0 and i_chain < i_agent,
+      (i_chain, i_agent))
+check("_process_one 不再自己重复技能/中间人/能力分发",
+      "_skill_dispatch(" not in src_proc
+      and "_broker_dispatch(" not in src_proc
+      and "_caps_dispatch(" not in src_proc,
+      src_proc.count("_dispatch("))
+src_chain = inspect.getsource(qb.agent_reply)
+i_sk = src_chain.find("_skill_reply(")
+i_br = src_chain.find("_broker_reply(")
+i_cp = src_chain.find("_caps_reply(")
+i_md = src_chain.find("_agent_model_reply(")
+check("agent_reply 链路顺序：技能→中间人→能力→模型",
+      0 < i_sk < i_br < i_cp < i_md, (i_sk, i_br, i_cp, i_md))
 src_main = inspect.getsource(qb.main)
 check("main() 启动技能定时线程", "_skill_timer_loop" in src_main)
 check("技能定时函数存在", callable(getattr(qb, "_skill_timer_loop", None)))
