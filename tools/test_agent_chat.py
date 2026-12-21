@@ -8,20 +8,26 @@
 覆盖：
   1. 技能命中（skills，不调模型）
   2. 插件中间人命中（broker）
-  3. 能力路由命中（capability）
-  4. 模型命中（model，纯文本、无工具、无历史）
-  5. 全失败 / 模型不可用 / 模型超时 -> 结构化失败，不抛异常
-  6. 非法参数（空文本/超长/is_group 无 group_id/ctx 非 dict）
-  7. 全程不发 QQ 消息、不写 QQ 历史
-  8. qq_bot 收消息路径与 API 共用 agent_reply（源码顺序 + 不重复分发）
+  3. 能力路由命中（capability，仅命令消息）
+  4. exp.4：能力分发只处理命令消息（默认 "/" 开头 / caps.dispatch_prefixes 可配），
+     普通聊天跳过 dispatch 直接走模型；框架返回 DSML 工具调用原文按 miss 回退模型
+  5. 模型命中（model，纯文本、无工具、无历史）
+  6. 全失败 / 模型不可用 / 模型超时 -> 结构化失败，不抛异常
+  7. 非法参数（空文本/超长/is_group 无 group_id/ctx 非 dict）
+  8. 全程不发 QQ 消息、不写 QQ 历史
+  9. qq_bot 收消息路径与 API 共用 agent_reply（源码顺序 + 不重复分发）
 """
 
 import inspect
+import os
 import sys
+import tempfile
 import time
 
-SRC = r"C:\Users\Administrator\Desktop\qq机器人工程\源码"
-AIBOT = SRC + r"\aibot"
+SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+AIBOT = os.path.join(SRC, "aibot")
+# 隔离宿主配置目录：不让测试读写真实 config.json（能力分发前缀走默认值 "/"）
+os.environ.setdefault("BOTAGENT_HOME_ROOT", tempfile.mkdtemp(prefix="arkstar_agent_test_"))
 sys.path.insert(0, AIBOT)
 
 import qq_bot as qb  # noqa: E402
@@ -58,14 +64,14 @@ def _patch(skill=None, broker=None, caps=None, broker_enabled=False, model=None)
                              "group_id": group_id, "role": role}
         return skill
 
-    def _broker(text, mtype, uid, group_id, at_me):
+    def _broker(text, mtype, uid, group_id, at_me, **kw):
         COUNTS["broker"] += 1
-        CAPTURED["broker"] = {"at_me": at_me, "group_id": group_id}
+        CAPTURED["broker"] = {"at_me": at_me, "group_id": group_id, "ctx": kw}
         return broker
 
-    def _caps(text, mtype, uid, group_id, at_me, source="builtin"):
+    def _caps(text, mtype, uid, group_id, at_me, source="builtin", **kw):
         COUNTS["caps"] += 1
-        CAPTURED["caps"] = {"at_me": at_me, "source": source}
+        CAPTURED["caps"] = {"at_me": at_me, "source": source, "ctx": kw}
         return caps
 
     def _model_fn(task=None, **kw):
@@ -165,14 +171,17 @@ try:
           COUNTS["caps"] == 0 and COUNTS.get("model", 0) == 0, COUNTS)
     check("broker 收到 at_me 参数", CAPTURED["broker"]["at_me"] is False,
           CAPTURED.get("broker"))
+    check("broker 收到 v1 sender（name/role=member）",
+          CAPTURED["broker"]["ctx"].get("sender")
+          == {"name": "张三", "role": "member"}, CAPTURED.get("broker"))
 
     # ------------------------------------------------------------------
-    # 4. 能力路由命中（broker 关闭时才走）
+    # 4. 能力路由命中（broker 关闭时才走；exp.4 起只有命令消息才会尝试）
     # ------------------------------------------------------------------
     _patch(caps={"reply": "来自 NoneBot2 的能力", "via": "nonebot2",
                  "handled_by": "nonebot2"}, broker_enabled=False)
-    out = qb.agent_reply("执行某个能力", CTX)
-    check("caps 命中 handled_by=capability / via=nonebot2",
+    out = qb.agent_reply("/执行某个能力", CTX)
+    check("命令消息 caps 命中 handled_by=capability / via=nonebot2",
           out.get("ok") is True and out.get("handled_by") == "capability"
           and out.get("via") == "nonebot2", out)
     check("caps 命中不再调模型", COUNTS.get("model", 0) == 0, COUNTS)
@@ -181,9 +190,62 @@ try:
 
     _patch(caps={"reply": "不该被调用", "via": "x"}, broker_enabled=True,
            model="模型兜底")
-    out = qb.agent_reply("某能力", CTX)
+    out = qb.agent_reply("/某能力", CTX)
     check("broker 开启时不走 caps（与 qq_bot 一致）",
           COUNTS["caps"] == 0 and out.get("handled_by") == "model", (COUNTS, out))
+
+    # ------------------------------------------------------------------
+    # 4b. exp.4：能力分发只处理命令消息 + DSML 脏回复回退
+    # ------------------------------------------------------------------
+    _patch(caps={"reply": "不该被调用", "via": "nonebot2"},
+           broker_enabled=False, model="普通聊天走模型")
+    out = qb.agent_reply("晚上好呀", CTX)
+    check("普通聊天（无命令前缀）不触发能力分发",
+          COUNTS["caps"] == 0 and out.get("handled_by") == "model"
+          and out.get("reply") == "普通聊天走模型", (COUNTS, out))
+    check("默认命令前缀是 '/'",
+          qb.DEFAULT_CAPS_DISPATCH_PREFIXES == ["/"]
+          and qb.caps_dispatch_prefixes() == ["/"], qb.caps_dispatch_prefixes())
+    check("caps_dispatch_allowed：/ 开头命中", qb.caps_dispatch_allowed("/帮助"))
+    check("caps_dispatch_allowed：@机器人 + / 开头命中",
+          qb.caps_dispatch_allowed("[CQ:at,qq=1] /帮助"))
+    check("caps_dispatch_allowed：全角 ／ 开头命中",
+          qb.caps_dispatch_allowed("／帮助"))
+    check("caps_dispatch_allowed：普通聊天不命中",
+          not qb.caps_dispatch_allowed("晚上好呀"))
+    check("caps_dispatch_allowed：skill 文本不命中",
+          not qb.caps_dispatch_allowed("来张图"))
+
+    _orig_live = qb._caps_live_conf
+    try:
+        qb._caps_live_conf = lambda: {"enabled": True,
+                                      "dispatch_prefixes": ["!", "＃"]}
+        check("caps.dispatch_prefixes 可自定义（! 开头）",
+              qb.caps_dispatch_prefixes() == ["!", "＃"]
+              and qb.caps_dispatch_allowed("!ping")
+              and not qb.caps_dispatch_allowed("/help"),
+              qb.caps_dispatch_prefixes())
+        qb._caps_live_conf = lambda: {"enabled": True, "dispatch_prefixes": []}
+        check("caps.dispatch_prefixes=[] 关闭能力分发",
+              qb.caps_dispatch_prefixes() == []
+              and not qb.caps_dispatch_allowed("/help"), qb.caps_dispatch_prefixes())
+    finally:
+        qb._caps_live_conf = _orig_live
+    check("前缀配置非法值回退默认 /",
+          qb.caps_dispatch_prefixes() == ["/"], qb.caps_dispatch_prefixes())
+
+    # DSML：dispatch 命中但框架把工具调用原文当回复 -> 视为 miss，继续走模型
+    for marker in ("<||DSML||>tool_calls", "｜｜DSML｜｜参数", "<|DSML|>x"):
+        check("looks_like_tool_call_raw 识别 %r" % marker,
+              qb.looks_like_tool_call_raw(marker))
+    check("正常中文回复不是工具调用原文",
+          not qb.looks_like_tool_call_raw("今天天气不错，出去走走吧"))
+    _patch(caps={"reply": "<||DSML||>调用工具 send_image", "via": "nonebot2"},
+           broker_enabled=False, model="模型兜底回复")
+    out = qb.agent_reply("/来张图 猫", CTX)
+    check("DSML 脏回复按 miss 继续走模型",
+          COUNTS["caps"] == 1 and out.get("handled_by") == "model"
+          and out.get("reply") == "模型兜底回复", (COUNTS, out))
 
     # ------------------------------------------------------------------
     # 5. 模型命中：纯文本、无工具、无历史
@@ -209,6 +271,14 @@ try:
     check("主人角色 restricted=False",
           CAPTURED["model"]["kwargs"].get("restricted") is False,
           CAPTURED["model"]["kwargs"])
+
+    _patch(broker={"reply": "主人命令", "via": "astrbot",
+                   "handled_by": "astrbot"})
+    qb.agent_reply("管理命令", {"user_id": 424242,
+                               "sender": {"role": "owner"}})
+    check("主人角色 owner 透传给 broker（AstrBot 桥据此给管理员权限）",
+          CAPTURED["broker"]["ctx"].get("sender", {}).get("role") == "owner",
+          CAPTURED.get("broker"))
 
     # ------------------------------------------------------------------
     # 6. 全失败 / 模型不可用 / 超时
@@ -281,6 +351,26 @@ try:
     check("no_tools=True 时工具执行被拒",
           "不开放工具" in ag.execute_tool("run_shell", {"cmd": "id"}))
     ag._TLS.no_tools = False
+
+    # ------------------------------------------------------------------
+    # 10. 模型并发上限：满了快速失败（防止超时后线程堆积）
+    # ------------------------------------------------------------------
+    _patch(model="并发测试")
+    qb._AGENT_MODEL_INFLIGHT[0] = qb._AGENT_MODEL_MAX
+    try:
+        out = qb.agent_reply("你好", CTX)
+        check("模型并发满了 -> ok=false 且提示繁忙",
+              out.get("ok") is False and "繁忙" in out.get("error", ""), out)
+    finally:
+        qb._AGENT_MODEL_INFLIGHT[0] = 0
+    out = qb.agent_reply("你好", CTX)
+    check("并发空位恢复后正常返回",
+          out.get("ok") is True and out.get("handled_by") == "model", out)
+    deadline = time.time() + 2
+    while time.time() < deadline and qb._AGENT_MODEL_INFLIGHT[0] != 0:
+        time.sleep(0.02)
+    check("模型返回后并发计数回落", qb._AGENT_MODEL_INFLIGHT[0] == 0,
+          qb._AGENT_MODEL_INFLIGHT[0])
 
 finally:
     _restore()

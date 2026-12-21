@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""搜图类工具前缀门控单测（2.2.277-exp.3 实验特性）。
+"""搜图类工具前缀门控单测（2.2.277-exp.3 引入 / exp.4 改为带 "/" 的命令前缀）。
 
 用法：
     D:\\py\\python.exe -X utf8 tools\\test_image_gate.py
 
 覆盖：
-  1. 前缀列表匹配（默认三前缀 / 自定义 / 空列表=全禁用 / 非法值回退默认）
-  2. 去 @机器人、@昵称、开头 "/"（含全角）与首尾空白
+  1. 前缀列表匹配（默认三前缀都带 "/" / 自定义 / 空列表=全禁用 / 非法值回退默认）
+  2. 去 @机器人、@昵称、首尾空白；全角 "／" 归一为 "/"；不带 "/" 自然说法拒绝
   3. 门控未放行时：搜图工具不下发、分发层硬校验返回 ok=false 的 JSON
   4. 门控放行时：搜图工具正常下发（NORMAL/E/J/AUTO 模式逻辑不变）
   5. 非图片工具（shell / 文件 / 截图 / 短信 / 音量 / 打开应用 / 聊天记忆…）不受影响
@@ -29,7 +29,7 @@ import agent as ag  # noqa: E402
 PASS = 0
 FAIL = 0
 
-DEFAULT_PREFIXES = ["搜发", "来张图", "搜车牌号"]
+DEFAULT_PREFIXES = ["/来张图", "/搜发", "/搜车牌号"]
 
 
 def check(name, cond, detail=""):
@@ -63,16 +63,16 @@ def _cleanup():
 # ===========================================================================
 # 1. 前缀匹配 / 文本清洗
 # ===========================================================================
-print("\n[1] 前缀匹配与 @/斜杠清洗")
-check("默认前缀三个", ag.DEFAULT_IMAGE_TOOL_PREFIXES == DEFAULT_PREFIXES,
+print("\n[1] 前缀匹配与 @/斜杠清洗（默认前缀都带斜杠）")
+check("默认前缀三个（带 /）", ag.DEFAULT_IMAGE_TOOL_PREFIXES == DEFAULT_PREFIXES,
       ag.DEFAULT_IMAGE_TOOL_PREFIXES)
 
 cases_ok = [
-    ("搜发猫猫", "搜发"),
-    ("搜发 猫猫", "搜发"),
-    ("来张图", "来张图"),
-    ("来张图 二次元", "来张图"),
-    ("搜车牌号 ABC123", "搜车牌号"),
+    ("/搜发猫猫", "/搜发"),
+    ("/搜发 猫猫", "/搜发"),
+    ("/来张图", "/来张图"),
+    ("/来张图 二次元", "/来张图"),
+    ("/搜车牌号 ABC123", "/搜车牌号"),
 ]
 for text, want in cases_ok:
     st = ag.image_gate_state(text)
@@ -81,8 +81,10 @@ for text, want in cases_ok:
 
 cases_deny = [
     "晚上好",
-    "搜 猫猫",            # 单字"搜"不在默认配置里
-    "来点图",             # 只有"来张图"
+    "来张图",             # exp.4：不带 "/" 的自然说法一律拒绝
+    "搜发猫猫",           # 同上（没有命令前缀）
+    "来点图",             # 只有 "/来张图"
+    "来张图 二次元",      # 前缀必须在开头且带 "/"
     "我想搜发图",         # 前缀必须在开头
     "发表情",
     "",
@@ -92,12 +94,12 @@ for text in cases_deny:
     check("拒绝 %r" % text, (not st["allowed"]) and st["matched"] == "", st)
 
 norm_cases = [
-    ("[CQ:at,qq=12345] 搜发猫猫", "搜发猫猫"),
-    ("[CQ:at,qq=12345][CQ:at,qq=678] /来张图 猫", "来张图 猫"),
-    ("@本鱼 搜发猫猫", "搜发猫猫"),
-    ("@本鱼 @小助手 @群友 搜车牌号 123", "搜车牌号 123"),
-    ("  /  搜发 猫猫  ", "搜发 猫猫"),
-    ("／搜发猫猫", "搜发猫猫"),       # 全角斜杠
+    ("[CQ:at,qq=12345] /搜发猫猫", "/搜发猫猫"),
+    ("[CQ:at,qq=12345][CQ:at,qq=678] /来张图 猫", "/来张图 猫"),
+    ("@本鱼 /搜发猫猫", "/搜发猫猫"),
+    ("@本鱼 @小助手 @群友 /搜车牌号 123", "/搜车牌号 123"),
+    ("  /  搜发 猫猫  ", "/搜发 猫猫"),     # 斜杠保留，斜杠后的空格去掉
+    ("／来张图", "/来张图"),                # 全角斜杠归一
     ("  晚上好  ", "晚上好"),
     (None, ""),
 ]
@@ -159,8 +161,8 @@ check("定稿 8 个工具都在门控集合里",
 d = json.loads(ag.execute_tool("gallery_preview", {"query": "x"}))
 check("硬校验：gallery_preview 返回 ok=false",
       d.get("ok") is False and "当前消息不是图片请求" in (d.get("error") or ""), d)
-check("硬校验：错误文案带默认前缀",
-      d.get("error") == "当前消息不是图片请求（需以 搜发/来张图/搜车牌号 开头）", d)
+check("硬校验：错误文案带默认前缀（带 /、顿号分隔）",
+      d.get("error") == "当前消息不是图片请求（需以 /来张图、/搜发、/搜车牌号 开头）", d)
 for name in ("eh_search", "jm_search", "web_search", "send_image",
              "send_image_file", "zip_files", "send_file",
              "safe_preview", "random_local_image"):
@@ -194,10 +196,10 @@ check("门控集合里没有表情/贴纸类工具",
 # ===========================================================================
 # 4. 放行：工具列表与放行前一致
 # ===========================================================================
-print("\n[4] 门控放行（「搜发猫猫」）")
+print("\n[4] 门控放行（「/搜发猫猫」）")
 _cleanup()
 base_names = _tools()          # 未设门控（None）时的全量工具
-ag.set_turn_image_gate("搜发猫猫")
+ag.set_turn_image_gate("/搜发猫猫")
 allow_names = _tools()
 check("放行后工具列表 = 未门控全量",
       allow_names == base_names, (len(allow_names), len(base_names)))
@@ -207,8 +209,13 @@ check("放行后搜图工具都在",
       <= set(allow_names))
 check("放行后硬校验不拦截（非门控工具直通）",
       ag.execute_tool("__not_a_tool__", {}) == "(unknown tool: __not_a_tool__)")
-st = ag.set_turn_image_gate("/来张图 猫")
-check("带斜杠的前缀也能放行", st["allowed"] and st["matched"] == "来张图", st)
+st = ag.set_turn_image_gate("／来张图 猫")
+check("全角斜杠归一后放行", st["allowed"] and st["matched"] == "/来张图", st)
+st = ag.set_turn_image_gate("@本鱼 /搜车牌号 粤B12345")
+check("@昵称 + 命令前缀放行", st["allowed"] and st["matched"] == "/搜车牌号", st)
+st = ag.set_turn_image_gate("来张图 猫")
+check("不带 / 的「来张图」拒绝（exp.4 核心）",
+      not st["allowed"] and st["matched"] == "", st)
 
 # 访客权限裁剪仍然生效，且与门控叠加
 _cleanup()
@@ -220,7 +227,7 @@ ag.set_turn_image_gate("晚上好")
 guest_chat = _tools()
 check("访客普通聊天：搜图工具也被门控掉",
       not (set(guest_chat) & ag.IMAGE_GATE_TOOLS), guest_chat)
-ag.set_turn_image_gate("搜发图")
+ag.set_turn_image_gate("/搜发图")
 guest_img = _tools()
 check("访客图片请求：搜图工具放行",
       "send_image" in guest_img and "gallery_preview" not in guest_img, guest_img)
@@ -238,12 +245,12 @@ finally:
 # 5. 日志格式
 # ===========================================================================
 print("\n[5] 日志")
-st, log = _gate_log("搜发猫猫")
-check("allow 日志：IMGTOOL gate allow prefix=搜发",
-      log == "IMGTOOL gate allow prefix=搜发", log)
+st, log = _gate_log("/搜发猫猫")
+check("allow 日志：IMGTOOL gate allow prefix=/搜发",
+      log == "IMGTOOL gate allow prefix=/搜发", log)
 st, log = _gate_log("晚上好，" + "今天天气不错，出去走走吧，晚上一起吃个饭好吗朋友们" * 2)
 check("deny 日志：IMGTOOL gate deny prefix=... text=...",
-      log.startswith("IMGTOOL gate deny prefix=搜发|来张图|搜车牌号 text="), log)
+      log.startswith("IMGTOOL gate deny prefix=/来张图|/搜发|/搜车牌号 text="), log)
 check("deny 日志文字截断 30 字",
       len(log.split("text=", 1)[1]) == 30, log)
 

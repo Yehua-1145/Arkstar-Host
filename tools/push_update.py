@@ -25,7 +25,7 @@ import zipfile
 
 ADB = r"D:\platform-tools\adb.exe"
 SER = "6e91d153"
-SRC = r"C:\Users\Administrator\Desktop\qq机器人工程\源码\aibot"
+SRC = r"E:\Arkstar-Host个人端项目\源码\aibot"
 
 
 def sh(cmd, timeout=300):

@@ -16,10 +16,11 @@
   "bili_url": "https://space.bilibili.com/你的UID",
   "allow_remote": false,
   "caps": {
-    "_说明": "能力桥（可选，默认关）：开启后技能没命中的消息会按 priority 依次问其它框架；timeout=单能力 HTTP 超时秒数（默认 3，2.2.277-exp.3 从 8s 下调）",
+    "_说明": "能力桥（可选，默认关）：开启后只有命令消息（caps.dispatch_prefixes 开头，默认 /）才会按 priority 依次问其它框架；普通聊天直接走宿主的技能/模型。dispatch_prefixes=[] 关闭能力分发；timeout=单能力 HTTP 超时秒数（默认 3，2.2.277-exp.3 从 8s 下调）",
     "enabled": false,
     "priority": ["astrbot", "nonebot2", "koishi", "yunzai"],
-    "timeout": 3
+    "timeout": 3,
+    "dispatch_prefixes": ["/"]
   },
   "broker": {
     "_说明": "插件中间人（可选，默认关）：按 chain 依次尝试 astrbot / 宿主能力 / 本地技能；timeout=单节点超时秒数（默认 3，2.2.277-exp.3 从 8s 下调）",
@@ -29,9 +30,9 @@
     "failure_threshold": 3,
     "cooldown": 60
   },
-  "_image_tool_prefixes说明": "搜图类工具（gallery_preview / eh_search / jm_search / web_search / send_image / send_image_file / zip_files / send_file）只有用户消息以这些前缀开头才可用；[] = 禁用全部搜图工具；详见 docs/image-tool-gate.md",
-  "image_tool_prefixes": ["搜发", "来张图", "搜车牌号"],
-  "_tts_server_url说明": "PC 端 CosyVoice2 TTS 服务地址（语音回复，默认空=关闭自动语音/send_voice 工具）：填 http://PC的局域网IP:9890；也可用环境变量 ARKSTAR_TTS_URL；详见 docs/voice-tts.md",
+  "_image_tool_prefixes说明": "搜图类工具（gallery_preview / eh_search / jm_search / web_search / send_image / send_image_file / zip_files / send_file）只有用户消息以这些前缀开头才可用；2.2.277-exp.4 起默认带 /（命令形式），不带 / 的自然说法不会再触发；[] = 禁用全部搜图工具；详见 docs/image-tool-gate.md",
+  "image_tool_prefixes": ["/来张图", "/搜发", "/搜车牌号"],
+  "_tts_server_url说明": "PC 端 CosyVoice2 TTS 服务地址（实验版语音回复，默认空=关闭 send_voice 工具/自动语音）：填 http://PC的局域网IP:9890；也可用环境变量 ARKSTAR_TTS_URL；详见 docs/voice-tts.md",
   "tts_server_url": "",
   "_voice_mode说明": "语音模式（默认 false）：true=机器人每轮 AI 最终回复自动转 QQ 语音发送，不再发文字正文（失败自动回落文字），同时收起 send_voice 工具；false=保持普通文字回复 + 模型按需调用 send_voice。需 tts_server_url 非空；每次回复实时读取，控制台切换即时生效；命令/心跳/定时推送始终文字",
   "voice_mode": false,

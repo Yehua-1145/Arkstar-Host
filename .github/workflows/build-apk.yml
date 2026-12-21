@@ -61,39 +61,53 @@ jobs:
           "ANDROID_HOME=$sdk"     | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Get-ChildItem (Join-Path $sdk "build-tools") | Select-Object Name
 
-      - name: 下载二进制资源（runtime.zip / NapCat.Shell.zip）
+      - name: 下载二进制资源（runtime / NapCat / rootfs / prefetch）
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # 不能只看"最新的一条 release"：新打的 tag 会创建一条空 release，
-          # 里面还没有资产。所以这里找「最近一条同时含这两个资产的 release」。
+          # 说明：
+          #   runtime.zip、NapCat.Shell.zip  必需
+          #   rootfs.tar.gz                 必需（容器底包，没有它容器起不来）
+          #   prefetch.bin                  可选（加密后的抓图模块，缺了就不带该功能）
           $rels = gh api "repos/${{ github.repository }}/releases?per_page=20" | ConvertFrom-Json
-          $need = @("runtime.zip", "NapCat.Shell.zip")
+          $required = @("runtime.zip", "NapCat.Shell.zip", "rootfs.tar.gz")
+          $optional = @("prefetch.bin")
           $pick = $null
           foreach ($r in $rels) {
             $names = @($r.assets | ForEach-Object { $_.name })
-            if (($need | Where-Object { $names -notcontains $_ }).Count -eq 0) {
+            if (($required | Where-Object { $names -notcontains $_ }).Count -eq 0) {
               $pick = $r
               break
             }
           }
           if (-not $pick) {
-            Write-Host "::error::没有任何 release 同时包含 runtime.zip 和 NapCat.Shell.zip"
+            Write-Host "::error::没有任何 release 同时包含 runtime.zip / NapCat.Shell.zip / rootfs.tar.gz"
+            Write-Host "::error::请先在一个 release 里上传这三个文件"
             exit 1
           }
           Write-Host "资产来源: $($pick.tag_name)"
 
           $want = @{
-            "runtime.zip"      = "apk_src_v2/assets/runtime.zip"
-            "NapCat.Shell.zip" = "apk_src_v2/napcat_assets/NapCat.Shell.zip"
+            "runtime.zip"      = @{ dst = "apk_src_v2/assets/runtime.zip";                 opt = $false }
+            "NapCat.Shell.zip" = @{ dst = "apk_src_v2/napcat_assets/NapCat.Shell.zip";     opt = $false }
+            "rootfs.tar.gz"    = @{ dst = "apk_src_v2/assets/rootfs.tar.gz";               opt = $false }
+            "prefetch.bin"     = @{ dst = "apk_src_v2/aibot_assets/prefetch.bin";          opt = $true  }
           }
           foreach ($k in $want.Keys) {
-            $dst = $want[$k]
+            $dst = $want[$k].dst
+            $opt = $want[$k].opt
             New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
-            gh release download $($pick.tag_name) --repo ${{ github.repository }} --pattern $k --output $dst --clobber
-            $mb = [math]::Round((Get-Item $dst).Length / 1MB, 1)
-            Write-Host "已下载 $k ($mb MB)"
+            gh release download $($pick.tag_name) --repo ${{ github.repository }} --pattern $k --output $dst --clobber 2>$null
+            if (Test-Path $dst) {
+              $mb = [math]::Round((Get-Item $dst).Length / 1MB, 1)
+              Write-Host "已下载 $k ($mb MB)"
+            } elseif ($opt) {
+              Write-Host "::warning::release 里没有 $k，本次构建不带该功能"
+            } else {
+              Write-Host "::error::缺少必需资产 $k"
+              exit 1
+            }
           }
 
       - name: 注入机器人代码
@@ -101,37 +115,28 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force apk_src_v2/aibot_assets | Out-Null
           Copy-Item aibot/*.py apk_src_v2/aibot_assets/ -Force
-          Get-ChildItem apk_src_v2/aibot_assets | Select-Object Name
-
-      - name: 还原签名 keystore（保证与历史版本同一签名，能覆盖升级）
-        shell: pwsh
-        env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
-        run: |
-          $ks = "apk_src_v2/debug.keystore"
-          if (-not $env:KEYSTORE_B64) {
-            Write-Host "::warning::没有配置 KEYSTORE_B64，本次会用临时生成的密钥签名（不能覆盖升级旧版本）"
-            exit 0
+          # 加密后的抓图模块：已在上一步下载到 aibot_assets，存在就一起打进去
+          if (Test-Path apk_src_v2/aibot_assets/prefetch.bin) {
+            Write-Host "prefetch.bin 已就位"
+          } else {
+            Write-Host "::warning::没有 prefetch.bin，抓图功能不可用（加载器会抛 RuntimeError）"
           }
-          $bytes = [Convert]::FromBase64String($env:KEYSTORE_B64)
-          [IO.File]::WriteAllBytes((Join-Path $PWD $ks), $bytes)
-          Write-Host "keystore 已还原: $ks ($($bytes.Length) 字节)"
-          if (-not (Test-Path $ks)) { throw "keystore 写入失败" }
+          Get-ChildItem apk_src_v2/aibot_assets | Select-Object Name
 
       - name: 构建 APK
         shell: pwsh
         run: |
           Push-Location apk_src_v2
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Out "$env:GITHUB_WORKSPACE\Botagent-ci.apk"
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Out "$env:GITHUB_WORKSPACE\ArkstarHost-ci.apk"
           Pop-Location
-          if (-not (Test-Path "$env:GITHUB_WORKSPACE\Botagent-ci.apk")) { throw "没有产出 APK" }
-          Get-Item "$env:GITHUB_WORKSPACE\Botagent-ci.apk" | Select-Object Name, Length
+          if (-not (Test-Path "$env:GITHUB_WORKSPACE\ArkstarHost-ci.apk")) { throw "没有产出 APK" }
+          Get-Item "$env:GITHUB_WORKSPACE\ArkstarHost-ci.apk" | Select-Object Name, Length
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
-          name: Botagent-apk
-          path: Botagent-ci.apk
+          name: ArkstarHost-apk
+          path: ArkstarHost-ci.apk
           retention-days: 14
 
       - name: 挂到 Release（仅 tag 触发）
@@ -140,4 +145,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload ${{ github.ref_name }} .\Botagent-ci.apk --repo ${{ github.repository }} --clobber
+          gh release upload ${{ github.ref_name }} .\ArkstarHost-ci.apk --repo ${{ github.repository }} --clobber

@@ -4,7 +4,7 @@
 
 用法（root）：
     python3 send_qq.py --to 10003 --text "在吗"
-    python3 send_qq.py --to "（群名略）" --text "来了" --type group
+    python3 send_qq.py --to "基沃托斯核电站" --text "来了" --type group
     python3 send_qq.py --to 10003 --text "..." --dry-run
 
 行为尽量像人：

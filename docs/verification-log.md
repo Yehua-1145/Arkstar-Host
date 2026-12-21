@@ -25,7 +25,6 @@
 - A/B（base_063/speed1.25/pause0.40/seed1234；r2/r3/r4）：旧基座 8.52/9.00/25.98s，ASR 0.964/1.000/1.000，SV(base_063) 0.860/0.784/0.803；flow SFT 8.52/8.88/25.98s，ASR 0.964/1.000/1.000，SV 0.818/0.779/0.787（无增益）；LLM LoRA 9.98/8.82/26.68s，ASR 0.964/1.000/0.962（念糊变多、变慢）；flow+LLM ASR 0.929/0.963/0.962；GPT-SoVITS v4 8.20/12.60/37.20s，ASR 0.964/0.963/0.992，kivo 质心 SV **0.877/0.851/0.917**（最像日富美但更慢）。
 - 结论：默认保持旧基座 + base_063 + speed1.25/pause0.40/seed1234（`/health model_dir=base`）；flow SFT 仅作听感候选（`COSY_MODEL_DIR=...-hifumi-flow`）；LLM LoRA 不推荐；GPT-SoVITS 声纹最像，是否切/双引擎待用户听后决定。试听：`tts_finetune\listen\`（19 wav + README）。
 - 服务：已用基座重启并验证 `/health`、手机经 adb reverse 9890 可达；手机/QQ/NapCat 未动。
-
 ## 2026-12-15
 
 ### V-2026-12-15-001 语音回复离线单测（实验源码，2.2.277-exp.4+）
@@ -687,3 +686,17 @@ logcat: chromium [INFO:CONSOLE(1)] "ARKUI=2.2.241"
   `9623052a6cc640b56fd28ad23f9a46fc6c55ab54f1b3e6c1baa48ee3d32e04f3`（152,973 B）与源码一致；
   versionName=2.2.279 / versionCode=447，debug 签名 CN=Botagent。
 - 结论：IPv6 不可达网络的模型调用卡顿修复，已并入 2.2.279（替换 v1.1.2 资产）。
+
+## 2026-12-21
+
+### V-2026-12-21-025 2.2.280 / v1.1.3 合并发布（exp.4 + TTS、7 天长稳、构建校验）（✅）
+
+- **合并**：`D:\repo2\phone-botagent` 的 `main`（b820eee = 2.2.279）fast-forward 合并 `feat/tts-voice`（87a08b1，6 个 TTS 提交）；源码目录 `E:\Arkstar-Host个人端项目\源码` 为 exp.4 + TTS 最新状态。以源码为准同步 `aibot/*`、`apk_src_v2/*`、`tools/*`、`docs/*` 及根文件（README / CHANGELOG / version.json / config.example.json / install_phone.sh）与 `.github` 工作流；保留 feat 的 `docs/voice-tts.md` 与验证记录（SHA-256 与源码一致），新增 `docs/longrun-7d.md`、`docs/releases/RELEASE-v1.1.3.md`、`tools/test_skill_events.py`；历史 release 文档保留。
+- **版本**：`version.json` → 2.2.280 / `code`=448 / `versionCode`=448，notes 更新（TTS + exp.4 + 7 天长稳）；`apk_src_v2/AndroidManifest.xml` 与 `D:\buildtest\AndroidManifest.xml` 两处 448 / 2.2.280；`preflight.py --fix` 全过。
+- **7 天长稳**：`E:\Arkstar-Host个人端项目\7天在线长稳报告.md` → `docs/longrun-7d.md`（逐字）。窗口 2026-12-08 20:11 ~ 12-15 20:10；**9943 采样 / 0 缺口、在线率 43.5%、掉线 31 次、会话中位 1.85h、内存均值 3.15GB、AstrBot 10/9943、Yunzai 4/9943**；NoneBot2 自 12-14 起停用（12-21 21:19 已手动恢复监控并拉起）。
+- **TTS 验证**：`tools/test_voice.py` **112/112**（本次发布前复跑）；V-2026-12-15-001~006（离线单测、合成服务、发送回退、控制台 `/api/settings`、`voice_mode` 真机自动语音 2 条送达、配置热加载）；V-2026-12-19-001/002（听感修复 + 手机侧合成 A/B）。真实 QQ 语音端到端在 12-15 通过；12-19 合并分段后的版本当时 QQ 离线，只做手机侧合成与直连 NapCat 探针。
+- **exp.4 单测复跑**：`test_caps` 115、`test_broker` 108、`test_image_gate` 65、`test_agent_chat` 58、`test_skill_dispatch` 23、`test_skill_events` 66 全过；`test_mode_switch` PASS。
+- **构建**：`powershell -NoProfile -ExecutionPolicy Bypass -File D:\buildtest\build-two-editions.ps1 -Edition both -PackFrameworkZip -Version 2.2.280`；构建前临时移走 `D:\buildtest\release-keystore.properties` 与 `arkstar-release.keystore`（构建后已恢复），构建日志回退 debug 签名。输出 full 572,251,101 B（SHA-256 `c37aa86cd0f0…`）、single 377,399,449 B（`e15ad16d83c3…`）、frameworks.zip 194,846,197 B（`c428babf23bf…`）。
+- **校验**：`aapt dump badging`：full / single 均 `versionCode=448` / `versionName=2.2.280`；`apksigner verify --print-certs`：v1/v2/v3 通过，signer CN=**Botagent**（SHA-256 `A8:86:67…D1:62:16`）；`zipalign -c 4` 通过；full 内 `assets/aibot/{agent.py,qq_bot.py,webui.py,capability.py,config.default.json,…}`、`assets/{console.html,setup.html,runner.sh}` 与源码 SHA-256 一致；full 内 `assets/prebuilt_{astrbot,koishi,nonebot2,yunzai}.tar.gz` 与 `D:\buildtest\assets\frameworks\*.fwpkg` SHA-256 一致，nonebot2/koishi/yunzai 含 `EXCLUDED_IN_CAPABILITY` / `capability_only` / `capabilityOnly` 标记。
+- **发布件**：`D:\buildtest\release\upload280\`（full.apk / single.apk / frameworks.zip / SHA256SUMS-v1.1.3.txt / RELEASE-v1.1.3.md）。
+- **未做**：未 commit、未 push、未上传 GitHub、未 adb install；设备保持 exp.4 9004 不动。

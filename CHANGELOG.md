@@ -1,5 +1,102 @@
 # 变更记录（CHANGELOG）
 
+## 2.2.280（2026-12-21，v1.1.3 正式版）
+
+> 正式版：versionName=2.2.280 / versionCode=448，对应 Release **v1.1.3**（upload280：full.apk / single.apk / frameworks.zip / SHA256SUMS-v1.1.3.txt / RELEASE-v1.1.3.md）。
+> 本版 = `feat/tts-voice` 分支 6 个 TTS 提交 + 源码目录中的 `2.2.277-exp.4` 聊天路由修复合并；`2.2.279` 全部内容保留。
+> 发布包使用 debug 签名（CN=Botagent）；框架包重建为 exp.4 模板。未 adb install / 未 push / 未上传 GitHub。
+
+### 一、TTS 语音回复（CosyVoice2 → QQ 语音）
+
+- **`send_voice(text)`**：Agent 把回复转成 QQ 语音（≤200 字，仅主人；受限会话不下发；`tts_server_url` 为空不注册该工具）；
+- **`voice_mode` 自动语音回复**：`true` 且 `tts_server_url` 非空时，对 QQ 的 AI 最终回复自动合成语音发出；命令、心跳/通知、定时推送仍走文字；代码块、Markdown 表格、含待发图片、内部错误、TTS/发送失败均自动回退文字；
+- **控制台语音设置**：设置页「语音回复（CosyVoice2）」卡片（`voice_mode`、`tts_server_url`，校验 `http(s)://` 并去尾部 `/`）；`/api/settings` 新增两项；保存热生效；
+- **配置热加载**：白名单、安全群、r18 名单、语音开关、TTS 地址等下一条消息/心跳即用，无需重启 `qq_bot`；
+- **PC 端 CosyVoice2 本地 TTS 服务**（不随仓库/APK 分发）：`POST /tts`、`GET /tts`、`GET /health`，24kHz 单声道 WAV；默认 `base_063` 参考音色 + `speed=1.25` + 停顿 0.40s + 整段合成 + 固定 `seed=1234`；
+- **发送链路**：`qq_bot._voice_sender` 依次回退 `file://` → 纯路径 → `base64://`（本机 NapCat 实测只认 `base64://`）；带成功/失败回执与临时 wav 7 天清理；
+- **听感修复**（2026-12-19）：相邻句合并为 ≤200 字一段（通常整条回复只发 1 条语音）、省略号 `……` 不拆句、超长单句硬切；flow SFT / LLM LoRA 微调未切默认（可用 `COSY_MODEL_DIR` 试听，见 `docs/voice-tts.md` 第 8/9 节）；
+- **验证**：`tools/test_voice.py` 112/112；V-2026-12-15-001~006（含真机 `voice_mode` 自动语音 2 条送达、控制台 API 校验、热加载）；V-2026-12-19-001/002（听感修复 + 手机侧合成 A/B）；真实 QQ 语音端到端在 12-15 通过，12-19 合并分段后的版本当时 QQ 离线，仅做手机侧合成与直连 NapCat 探针。详见 `docs/voice-tts.md`、`docs/verification-log.md`。
+
+### 二、exp.4 聊天路由修复（`2.2.277-exp.4` / 9004 并入）
+
+- **能力分发只处理命令消息**：`aibot/qq_bot.py` 新增 `caps.dispatch_prefixes` 门禁（默认 `["/"]`，热读取）；只有以命令前缀开头的消息才尝试 `capability.dispatch`，普通聊天继续走宿主技能/中间人/模型路径；`[]` = 关闭能力分发；`/api/agent/chat` 复用同一条 `agent_reply`；
+- **框架 AI 聊天能力模式禁用**：NoneBot2 `EXCLUDED_IN_CAPABILITY = {"ai_chat"}` + `plugins/ai_chat.py` 双保险（不注册普通聊天 matcher，`decide()` 返回 None，只保留 `/ping` `/ai` 命令）；Koishi、Yunzai 的 `plugins/arkstar-ai/index.js` 在 `ARKSTAR_FW_MODE=capability` / `capability_only` 下用 `capabilityOnly()` 停用整个插件；takeover 模式不变；AstrBot 不涉及；
+- **DSML 误回复兜底**：能力分发命中但框架回复含工具调用原文（`<||DSML||`、`｜｜DSML`、`<|tool▁…` 等）时视为 miss，记日志后继续走宿主模型，绝不把工具调用原文发给用户（`qq_bot.looks_like_tool_call_raw`）；
+- **图片工具门控前缀带 `/`**：`image_tool_prefixes = ["/来张图", "/搜发", "/搜车牌号"]`（全角 `／` 归一为 `/`，保留开头 `/`）；不带 `/` 的「来张图」「搜发猫猫」一律拒绝；双层拦截（不下发工具 + 分发层硬拒绝）不变；
+- **验证**：`test_image_gate` 65/65、`test_agent_chat` 58/58、NoneBot2 `test_capability_guard` 17/17、Koishi/Yunzai 能力模式 node 冒烟 PASS；详见 `docs/image-tool-gate.md`。
+
+### 三、保留 2.2.279 全部内容
+
+IPv4 优先网络修复、模式切换自动重启、掉线通知 / 远程二维码 / 重试限流、协议端自愈、官方通道默认关，以及 `2.2.278` 全部修复。
+
+### 四、实测数据与发布校验
+
+- **7 天长稳**（基线 2.2.279 + exp.4 源码；2026-12-08 20:11 ~ 12-15 20:10，168 小时，60 秒采样）：采样 **9943 条、0 缺口**；在线率 **43.5%**；QQ 掉线 **31 次**；会话中位 **1.85 小时**；内存可用均值 **3.15GB**；AstrBot **10/9943**、Yunzai **4/9943**；**NoneBot2 自 12-14 起停用**（窗口后半段不计入；12-21 21:19 已手动恢复监控并拉起）。完整报告：`docs/longrun-7d.md`；
+- **发布前复跑**（2026-12-21）：`test_voice` 112、`test_caps` 115、`test_broker` 108、`test_image_gate` 65、`test_agent_chat` 58、`test_skill_dispatch` 23、`test_skill_events` 66 全过；`test_mode_switch` PASS；
+- **构建产物**：full 572,251,101 B（SHA-256 `c37aa86cd0f0…`）、single 377,399,449 B（`e15ad16d83c3…`）、frameworks 194,846,197 B（`c428babf23bf…`）；`aapt` 确认 versionName **2.2.280** / versionCode **448**；`apksigner` v1/v2/v3 通过、CN=**Botagent**；zipalign 通过；APK 内关键文件与源码 SHA-256 一致；full 内框架包含 `EXCLUDED_IN_CAPABILITY` / `capability_only` / `capabilityOnly` 标记；
+- 详见 `docs/releases/RELEASE-v1.1.3.md`、`docs/verification-log.md` V-2026-12-21-025、`docs/release-checklist.md`。
+
+
+## 2.2.277-exp.4（2026-12-13，实验版 9004 · 未发布）
+
+> 实验版：versionName=2.2.277-exp.4 / versionCode=9004，只做构建机自测，不发布、不进更新通道。
+> 本版修两个「聊天被能力/框架截胡」的问题，并把图片工具门控前缀改成带 `/` 的命令形式。
+
+### 一、能力分发只处理命令消息（修「普通聊天被能力分发截胡」）
+
+- **问题**：`agent_reply`（`/api/agent/chat` 与 qq_bot 收消息共用）对任何文本都先问能力桥；
+  `caps.enabled=true` 时普通聊天（「晚上好」）会被框架的能力分发接走，甚至答非所问。
+- **改法**：`aibot/qq_bot.py` 新增 `caps.dispatch_prefixes` 门禁（默认 `["/"]`，热读取）：
+  - 消息去 `[CQ:...]` / 开头 `@昵称` / 首尾空白后，**只有以命令前缀开头**才尝试 `capability.dispatch`；
+  - 普通文本直接跳过能力分发，继续走宿主的技能/中间人/模型路径；
+  - `caps.dispatch_prefixes=[]` = 关闭能力分发（`caps.enabled` 仍为总开关）；
+  - `webui.py` 的 `/api/agent/chat` 复用同一条 `qq_bot.agent_reply`，因此自动生效。
+- **DSML 脏回复防御**：dispatch 命中但框架回复里含工具调用原文
+  （`<||DSML||`、`｜｜DSML`、`<|tool▁…` 等）时视为 miss，记一条日志后继续走宿主模型，
+  绝不把工具调用原文发给用户（`qq_bot.looks_like_tool_call_raw`）。
+- **配置**：`aibot/config.default.json`、`config.example.json` 的 `caps` 段新增
+  `"dispatch_prefixes": ["/"]` 与说明。
+
+### 二、框架侧能力模式禁用普通聊天转发（修「宿主 ↔ 框架」递归）
+
+- **问题**：宿主以 `ARKSTAR_FW_MODE=capability` 启动框架时，框架的 AI 聊天插件仍会把
+  普通聊天转回宿主 `/api/agent/chat`，与能力分发叠加形成「宿主 → 框架 → 宿主」递归/双回复。
+- **改法**（能力模式不转发；正常 takeover 模式行为不变）：
+  - **NoneBot2** `bot.py`：`EXCLUDED_IN_CAPABILITY = {"ai_chat"}`，能力模式不加载 `ai_chat`；
+    `plugins/ai_chat.py` 双保险：`capability_mode()` 命中时**不注册普通聊天 matcher**
+    （只保留 `/ping`、`/ai` 命令），`decide()` 也直接返回 None；
+  - **Koishi** `plugins/arkstar-ai/index.js`：`capabilityOnly()` 命中 `ARKSTAR_FW_MODE=capability`
+    或配置 `capability_only` 时整个插件禁用（不注册聊天中间件，只保留命令）；
+    `index.js` 在能力模式加载该插件时自动注入 `capability_only: true`；
+  - **Yunzai** `plugins/arkstar-ai/index.js`：同样的 `capabilityOnly()`；能力模式 `init()`
+    返回 `"return"` 跳过插件，`decide()` 恒返回 null；takeover 模式仍正常转发聊天。
+  - AstrBot 无「普通聊天转宿主」逻辑，不涉及。
+- **框架包**：重打 `nonebot2.fwpkg`、`koishi.fwpkg`、`yunzai.fwpkg` 并更新
+  `D:\buildtest\assets\frameworks\`；`nonebot2/PATCHES.md`、`VERIFY.md`、`koishi/PATCHES.md`、
+  `yunzai/PATCHES.md` 记录改法与验证；新增 `nonebot2/test_capability_guard.py`（解包校验，17/17）。
+
+### 三、图片工具门控前缀改为带 `/` 的命令（修「自然说法误触发」）
+
+- 默认前缀：`image_tool_prefixes = ["/来张图", "/搜发", "/搜车牌号"]`（exp.3 是不带 `/` 的三词）；
+- 清洗规则：去 CQ 码/@昵称/首尾空白，全角 `／` 归一为 `/`，**保留**开头 `/`；
+  放行仍要求 `startswith(前缀)`，双层拦截（不下发工具 + 分发层硬拒绝）不变；
+- 拒绝文案：`当前消息不是图片请求（需以 /来张图、/搜发、/搜车牌号 开头）`；
+- **不带 `/` 的「来张图」「搜发猫猫」现在一律拒绝**（单测覆盖）；
+- 同步：`aibot/agent.py`、`aibot/config.default.json`、`config.example.json`、
+  `tools/test_image_gate.py`（61 → **65** 条）、`docs/image-tool-gate.md`、控制台使用说明
+  （webui 内置指南改成 `/来张图` 等）。
+
+### 四、验证与产物
+
+- 单测：`tools/test_image_gate.py` **65/65**；`tools/test_agent_chat.py` **58/58**
+  （新增命令前缀门禁、`caps.dispatch_prefixes` 热配置、全角 `/`、DSML 回退用例；
+  顺手修了该测试里写死的旧 `SRC` 路径与临时 HOME 隔离）；
+  `nonebot2/test_capability_guard.py` **17/17**（解包 fwpkg 校验包内改动 + 行为）；
+  koishi/yunzai 能力模式 `node` 冒烟 PASS；`tools/preflight.py --fix` 全过。
+- 产物：`D:\buildtest\exp\Arkstar-Host-2.2.277-exp.4-full.apk`（full + 内置框架包，debug 签名，
+  versionCode 9004）；`D:\buildtest\exp\Arkstar-Frameworks-2.2.277-exp.4.zip`（重建，含新模板）。
+  未 adb install / 未动设备（设备侧 ai_chat 由用户临时禁用，装机另行安排）。
+
 ## 2.2.279（2026-12-12，v1.1.2 正式版 · 替换 v1.1.2 资产）
 
 > 本版 = `2.2.278` 正式版 + `2.2.277-exp.3`（图片工具前缀门控 + 能力分发超时 8s→3s）真机验证后并入，

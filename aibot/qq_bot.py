@@ -1071,6 +1071,67 @@ def _caps_enabled():
         return False
 
 
+# ==================== 能力分发只处理命令消息（2.2.277-exp.4）====================
+# 普通聊天不再尝试能力分发：否则框架的 AI 插件（nonebot2 ai_chat / koishi
+# arkstar-ai / yunzai arkstar-ai）会把聊天截胡；能力模式下它们还会把消息再转回
+# 宿主 /api/agent/chat，形成「宿主 → 框架 → 宿主」递归。
+# 规则：只有（去 CQ 码 / @ / 首尾空白后）以命令前缀开头的消息才 dispatch。
+# config.json -> caps.dispatch_prefixes（热读取，默认 ["/"]，[] = 关闭能力分发）。
+DEFAULT_CAPS_DISPATCH_PREFIXES = ["/"]
+
+
+def caps_dispatch_prefixes():
+    """读 caps.dispatch_prefixes：缺省/非法回退 ["/"]；空列表 = 不尝试能力分发。"""
+    try:
+        raw = _caps_live_conf().get("dispatch_prefixes")
+    except Exception:
+        raw = None
+    if not isinstance(raw, (list, tuple)):
+        return list(DEFAULT_CAPS_DISPATCH_PREFIXES)
+    out = []
+    for p in raw:
+        if p is None:
+            continue
+        s = str(p).strip()
+        if s:
+            out.append(s)
+    return out
+
+
+def caps_command_text(text):
+    """命令前缀判断用的文本：去掉 CQ 码 / @昵称 / 首尾空白，但保留开头的 "/"。"""
+    try:
+        return agent.strip_command_text(text)
+    except Exception:
+        return str(text or "").strip()
+
+
+def caps_dispatch_allowed(text, prefixes=None):
+    """能力分发门禁：只有命令消息（默认 "/" 开头）才允许尝试 dispatch。"""
+    norm = caps_command_text(text)
+    if not norm:
+        return False
+    if prefixes is None:
+        prefixes = caps_dispatch_prefixes()
+    return any(norm.startswith(p) for p in (prefixes or []))
+
+
+# 框架返回「工具调用原文」而不是自然语言时的兜底：能力桥把回复原样带回宿主，
+# 宿主不能把 DeepSeek DSML 之类的东西当回答发出去，按 miss 继续走模型。
+_TOOL_CALL_RAW_MARKERS = ("<|tool", "<｜tool", "▁calls", "｜tool▁", "tool▁calls")
+
+
+def looks_like_tool_call_raw(text):
+    """回复是不是工具调用原文（DSML / <|tool▁...）而不是正常文本。"""
+    t = str(text or "")
+    if not t:
+        return False
+    low = t.lower()
+    if "dsml" in low and any(ch in t for ch in ("<", "|", "｜")):
+        return True
+    return any(m in low for m in _TOOL_CALL_RAW_MARKERS)
+
+
 def _caps_runtime():
     """懒加载能力路由；初始化失败只记日志，机器人照常跑。"""
     if _caps_lib is None or not _caps_enabled():
@@ -1414,8 +1475,10 @@ def agent_reply(text, ctx=None, timeout=_AGENT_TIMEOUT_DEFAULT, deferred=False):
         return _agent_result(True, res["reply"], "broker",
                              res.get("via") or "")
     # 3) 能力路由（和 qq_bot 一致：broker 开着时不再走老路径）
+    #    exp.4：只有命令消息才尝试能力分发，普通聊天直接跳过（防框架 AI 插件截胡/递归）
+    _broker_on = _broker_enabled()
     try:
-        if not _broker_enabled():
+        if not _broker_on and caps_dispatch_allowed(text):
             res = _caps_reply(text, info["mtype"], info["user_id"],
                               info["group_id"], info["at_me"],
                               source="agent_api",
@@ -1423,8 +1486,15 @@ def agent_reply(text, ctx=None, timeout=_AGENT_TIMEOUT_DEFAULT, deferred=False):
                               bot=info["bot"])
         else:
             res = None
+            if not _broker_on and _caps_enabled():
+                log("agent_reply caps skip: 非命令消息 text=%s"
+                    % str(text)[:40].replace("\n", " "))
     except Exception as e:
         log("agent_reply caps error: %s" % str(e)[:120])
+        res = None
+    if res and looks_like_tool_call_raw(res.get("reply")):
+        log("agent_reply caps 脏回复（工具调用原文），按 miss 继续走模型: %s"
+            % str(res.get("reply"))[:120].replace("\n", " "))
         res = None
     if res:
         return _agent_result(True, res["reply"], "capability",
@@ -1838,6 +1908,7 @@ def _voice_speakable(text):
         return False
     if "```" in t or "~~~" in t:
         return False
+    # Markdown 表格（一行里至少两个 |）
     if any(line.count("|") >= 2 for line in t.splitlines()):
         return False
     if _looks_like_error(t):

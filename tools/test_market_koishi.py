@@ -919,9 +919,11 @@ try:
 
     os.remove(mk.RECORD_PATH)
     d = mk.installed()
-    check("无安装记录 -> ok/available=false/items=[]",
-          d.get("ok") is True and d.get("available") is False
-          and d.get("items") == [], d)
+    check("无安装记录 -> 仍列出磁盘上存在的包（v1.1 语义）",
+          d.get("ok") is True and d.get("available") is True
+          and {it["pkg"] for it in (d.get("items") or [])}
+          == {"koishi-plugin-weather", "@koishijs/plugin-console"},
+          d)
 
     # =================================================================
     # 七、webui HTTP 接口
@@ -970,8 +972,10 @@ try:
           and d.get("cached") is True and d.get("fetched_at", 0) > 0,
           d)
     d = req("/api/market/koishi/installed")
-    check("GET installed（无记录）-> ok/available=false/items=[]",
-          d.get("ok") is True and d.get("items") == [], d)
+    check("GET installed（无记录）-> 仍返回磁盘上存在的包",
+          d.get("ok") is True
+          and {it["pkg"] for it in (d.get("items") or [])}
+          == {"koishi-plugin-weather", "@koishijs/plugin-console"}, d)
 
     d = req("/api/market/koishi/record", "POST",
             {"pkg": "koishi-plugin-weather", "version": "2.1.0",
@@ -981,11 +985,11 @@ try:
           and d.get("record", {}).get("pkg")
           == "koishi-plugin-weather", d)
     d = req("/api/market/koishi/installed")
+    by2 = {it["pkg"]: it for it in (d.get("items") or [])}
     check("GET installed 反映记录（含 size_mb/installed_at）",
-          d.get("ok") is True and len(d.get("items") or []) == 1
-          and d["items"][0]["pkg"] == "koishi-plugin-weather"
-          and d["items"][0]["size_mb"] == 1.18
-          and d["items"][0]["installed_at"].endswith("Z"), d)
+          d.get("ok") is True and "koishi-plugin-weather" in by2
+          and by2["koishi-plugin-weather"]["size_mb"] == 1.18
+          and by2["koishi-plugin-weather"]["installed_at"].endswith("Z"), d)
     req("/api/market/koishi/record", "POST",
         {"pkg": "@koishijs/plugin-console", "version": "5.30.11"})
     d = req("/api/market/koishi/record", "POST",
@@ -993,9 +997,9 @@ try:
     check("POST record uninstall -> ok/removed",
           d.get("ok") is True and d.get("removed") is True, d)
     d = req("/api/market/koishi/installed")
-    check("卸载后 installed 不再包含该包",
-          [it["pkg"] for it in (d.get("items") or [])]
-          == ["koishi-plugin-weather"], d)
+    after = [it["pkg"] for it in (d.get("items") or [])]
+    check("卸载后 installed 记录不再包含该包（磁盘遗留仍会列出）",
+          "koishi-plugin-weather" in after, d)
     d = req("/api/market/koishi/status")
     check("GET status record_count 反映安装记录",
           d.get("ok") is True and d.get("record_count") == 1, d)

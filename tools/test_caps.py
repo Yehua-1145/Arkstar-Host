@@ -633,11 +633,14 @@ qb._BOT_CFG = {"caps": {"enabled": True}}
 qb._CAPS_RT["tried"] = True
 qb._CAPS_RT["rt"] = rt9
 qb._process_one({"ws": _ws, "uid": 10001, "mtype": "private",
-                 "raw": "echo 测试", "group_id": None,
+                 "raw": "/echo 测试", "group_id": None,
                  "watched": False, "at_me": True})
-check("_process_one 端到端：技能未命中 -> 能力路由命中 -> 直接回复",
+check("_process_one 端到端：技能未命中 -> 能力路由命中（命令消息）-> 直接回复",
       len(QQ_REPLIES) == 1
       and QQ_REPLIES[0]["text"] == "qq-caps-reply", QQ_REPLIES)
+# exp.4：能力分发只处理命令消息（agent_reply 里先过 caps_dispatch_allowed 门禁）
+check("agent_reply 能力分发前有命令前缀门禁",
+      "caps_dispatch_allowed(" in src_chain)
 qb._BOT_CFG = {"caps": {"enabled": False}}
 qb._CAPS_RT["tried"] = False
 qb._CAPS_RT["rt"] = None

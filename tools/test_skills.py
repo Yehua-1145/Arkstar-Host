@@ -218,7 +218,8 @@ check("坏技能文件只记录不崩溃", len(RT.load_errors) == 1, RT.load_err
 shape = {s["id"]: s for s in RT.list_skills()}
 check("列表字段齐全",
       all(set(s) == {"id", "name", "version", "desc", "requires", "enabled",
-                     "hits", "last_error"} for s in RT.list_skills()))
+                     "hits", "last_error", "trigger_type", "trigger_types",
+                     "event_kinds"} for s in RT.list_skills()))
 
 # ---------------------------------------------------------------------------
 # 2. 「提醒 5分钟 喝水」
@@ -415,12 +416,15 @@ check("test 未命中返回 ok=False",
 check("test 未知技能", rt_dry.test("nope", "x").get("ok") is False)
 
 # ---------------------------------------------------------------------------
-# 13. skills.py 里的兜底副本 与 skills/*.skill.json 保持同步
+# 13. skills.py 里的兜底副本 与 skills/*.skill.json 保持同步（P1：覆盖全部内置）
 # ---------------------------------------------------------------------------
 builtin_raw = {r["id"]: r for r in sk.BUILTIN_SKILLS}
-for sid in ("reminder", "dice"):
-    with open(os.path.join(SKILLS_SRC, sid + ".skill.json"), "r",
-              encoding="utf-8") as f:
+for sid in sorted(builtin_raw):
+    disk_path = os.path.join(SKILLS_SRC, sid + ".skill.json")
+    check("%s.skill.json 存在" % sid, os.path.isfile(disk_path), disk_path)
+    if not os.path.isfile(disk_path):
+        continue
+    with open(disk_path, "r", encoding="utf-8") as f:
         disk_raw = json.load(f)
     a = sk._norm_skill(builtin_raw[sid])
     b = sk._norm_skill(disk_raw)
@@ -428,9 +432,37 @@ for sid in ("reminder", "dice"):
             and a["description"] == b["description"]
             and a["requires"] == b["requires"]
             and a["reply"] == b["reply"] and a["on_error"] == b["on_error"]
+            and a["enabled"] == b["enabled"]
             and [t["type"] for t in a["triggers"]]
             == [t["type"] for t in b["triggers"]])
     check("内置兜底副本与 %s.skill.json 同步" % sid, same)
+
+# ---------------------------------------------------------------------------
+# 14. 跨进程状态合并：qq_bot（统计）与 webui（启停）共写 _state.json
+#     修复前：一端落盘会整份覆盖，把另一端刚改的 enabled / hits 冲掉
+# ---------------------------------------------------------------------------
+_xdir = os.path.join(TMP, "data_xproc")
+rt_bot = sk.SkillRuntime(skills_dir=SKILLS_DIR, data_dir=_xdir,
+                         logger=lambda m: LOGS.append(str(m)))
+rt_web = sk.SkillRuntime(skills_dir=SKILLS_DIR, data_dir=_xdir,
+                         logger=lambda m: LOGS.append(str(m)))
+check("跨进程：WebUI 关闭 dice", rt_web.set_enabled("dice", False) is True)
+rt_bot._state_record("dice", hit=True)      # bot 进程记一次命中并落盘
+rt_bot._save_state(force=True)
+rt_m = sk.SkillRuntime(skills_dir=SKILLS_DIR, data_dir=_xdir,
+                       logger=lambda m: LOGS.append(str(m)))
+merged = {s["id"]: s for s in rt_m.list_skills()}
+check("跨进程：统计落盘不覆盖 WebUI 的 toggle",
+      merged["dice"]["enabled"] is False, merged.get("dice"))
+check("跨进程：toggle 落盘不覆盖 bot 的命中统计",
+      int(merged["dice"]["hits"]) >= 1, merged.get("dice"))
+check("跨进程：反向 toggle 后仍能保留统计",
+      rt_web.set_enabled("dice", True) is True
+      and int({s["id"]: s for s in sk.SkillRuntime(
+          skills_dir=SKILLS_DIR, data_dir=_xdir,
+          logger=lambda m: None).list_skills()}["dice"]["hits"]) >= 1)
+check("跨进程：状态文件可被再次读取且无损坏", os.path.isfile(
+    os.path.join(_xdir, "_state.json")))
 
 # ---------------------------------------------------------------------------
 # 收尾

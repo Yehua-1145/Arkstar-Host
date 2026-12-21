@@ -1,13 +1,13 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # ============================================================
-#  Botagent 手机直装（不需要电脑）
+#  Arkstar 手机直装（不需要电脑）
 #
 #  在你的手机 Termux 里执行：
 #    pkg install -y curl && bash -c "$(curl -sL https://cdn.jsdelivr.net/gh/Yehua-1145/-QQbot-@main/install_phone.sh)"
 #
 #  它会做的事：
 #    1. 换国内源、装 python / curl / unzip
-#    2. 下载 Botagent 程序
+#    2. 下载 Arkstar 程序
 #    3. 问几个问题（QQ 号、API Key）写入配置
 #    4. 生成 start.sh / stop.sh / status.sh
 #    5. 启动控制台（8080）
@@ -58,7 +58,7 @@ pkg install -y python curl unzip >/dev/null 2>&1 || warn "依赖安装有报错�
 command -v python >/dev/null 2>&1 || die "python 没装上，请手动执行： pkg install python"
 
 # ---------- 2) 下载程序 ----------
-say "下载 Botagent 程序（$VERSION）"
+say "下载 Arkstar 程序（$VERSION）"
 # TMPDIR 兜底：有些环境（su / 非交互 shell）没设，mktemp 会失败
 TMPDIR="${TMPDIR:-$PREFIX/tmp}"
 mkdir -p "$TMPDIR" 2>/dev/null
@@ -70,9 +70,9 @@ if [ -z "${TMPD:-}" ] || [ ! -d "$TMPD" ]; then
 fi
 ZIP="$TMPD/botagent.zip"
 URLS="
-https://github.com/${REPO}/releases/download/${VERSION}/Botagent-${VERSION}.zip
-https://gh-proxy.com/https://github.com/${REPO}/releases/download/${VERSION}/Botagent-${VERSION}.zip
-https://ghproxy.cc/https://github.com/${REPO}/releases/download/${VERSION}/Botagent-${VERSION}.zip
+https://github.com/${REPO}/releases/download/${VERSION}/Arkstar-${VERSION}.zip
+https://gh-proxy.com/https://github.com/${REPO}/releases/download/${VERSION}/Arkstar-${VERSION}.zip
+https://ghproxy.cc/https://github.com/${REPO}/releases/download/${VERSION}/Arkstar-${VERSION}.zip
 "
 ok=0
 if [ -n "$LOCAL_ZIP" ] && [ -f "$LOCAL_ZIP" ]; then
@@ -85,7 +85,7 @@ for u in $URLS; do
   if curl -fsSL --connect-timeout 12 --max-time 300 -o "$ZIP" "$u"; then ok=1; break; fi
 done
 fi
-[ "$ok" = "1" ] || die "下载失败（临时目录 $TMPD）。可以手动下载 zip 放到 /sdcard/Download/ 再跑： bash install_phone.sh --zip /sdcard/Download/Botagent-${VERSION}.zip"
+[ "$ok" = "1" ] || die "下载失败（临时目录 $TMPD）。可以手动下载 zip 放到 /sdcard/Download/ 再跑： bash install_phone.sh --zip /sdcard/Download/Arkstar-${VERSION}.zip"
 
 say "解压"
 unzip -oq "$ZIP" -d "$TMPD/x" || die "解压失败"
@@ -234,5 +234,5 @@ ${C_WARN}还差一步：QQ 那半边${C_0}
 
   然后手机浏览器打开 http://127.0.0.1:8080/app 管理（token 见上面）。
 
-${C_DIM}（控制台 App 想装的话，解压包里 手机端手动部署/Botagent.apk，装上开无障碍就能让 AI 点屏幕）${C_0}
+${C_DIM}（控制台 App 想装的话，解压包里 手机端手动部署/Arkstar.apk，装上开无障碍就能让 AI 点屏幕）${C_0}
 EOF

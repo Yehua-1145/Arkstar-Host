@@ -766,14 +766,14 @@ src = inspect.getsource(qb._process_one)
 src_chain = inspect.getsource(qb.agent_reply)
 i_skill = src_chain.find("_skill_reply(")
 i_broker = src_chain.find("_broker_reply(")
-i_caps_guard = src_chain.find("not _broker_enabled()")
+i_caps_guard = src_chain.find("caps_dispatch_allowed(")
 i_caps = src_chain.find("_caps_reply(")
 i_model = src_chain.find("_agent_model_reply(")
 check("_process_one 走共用 agent_reply 链路", "agent_reply(" in src)
 check("agent_reply 顺序：技能 -> broker -> 旧能力路由 -> 模型",
       0 < i_skill < i_broker < i_caps < i_model,
       (i_skill, i_broker, i_caps, i_model))
-check("旧能力路由只在 broker 关闭时走",
+check("旧能力路由只在 broker 关闭且是命令消息时走（exp.4 门禁）",
       0 < i_caps_guard < i_caps, (i_caps_guard, i_caps))
 check("qq_bot 成功导入 plugin_broker",
       qb._broker_lib is not None)
@@ -849,9 +849,9 @@ qb._BOT_CFG = {}
 QQ_REPLIES.clear()
 qb._process_one({"ws": type("_WS", (), {"send": lambda self, *a: None})(),
                  "uid": 10001, "mtype": "private",
-                 "raw": "caps e2e 测试", "group_id": None,
+                 "raw": "/caps e2e 测试", "group_id": None,
                  "watched": False, "at_me": True})
-check("broker 关闭时旧能力路由端到端照常工作",
+check("broker 关闭时旧能力路由端到端照常工作（命令消息）",
       len(QQ_REPLIES) == 1 and QQ_REPLIES[0]["text"] == "caps-legacy",
       QQ_REPLIES)
 cap_rt.unregister("koishi")

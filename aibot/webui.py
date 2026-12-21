@@ -4172,6 +4172,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/agent/chat":
             # 轻量 Agent 接口：给各框架插件（Koishi/NoneBot2…）做 AI 聊天用。
             # 复用 qq_bot.agent_reply（技能→broker→能力路由→宿主模型），不发 QQ 消息。
+            # exp.4：能力路由只处理命令消息（caps.dispatch_prefixes，默认 "/" 开头），
+            # 普通聊天跳过 dispatch 直接走宿主的技能/模型；门禁在 agent_reply 里。
             if not self._guard_dangerous():
                 return
             import json as _j
@@ -5476,12 +5478,13 @@ nav div b{display:block;font-size:17px;font-weight:400;margin-bottom:2px}
     <div class="card" style="margin:0 0 12px">
       <h2>怎么让它发图</h2>
       <div class="mini">
-        在消息里带上这些词就会触发找图：<br>
-        「来张图」「来点图」「发图」「搜图」「整本」「打包」「预览」「色图」「涩图」「本子」「图片」「一张图」「cos图」「插画」<br><br>
+        图片工具要用<b>命令形式</b>才触发（消息以这些前缀开头）：<br>
+        「/来张图」「/搜发」「/搜车牌号」<br><br>
         例子：<br>
-        · @它 来张 cos 图<br>
-        · @它 帮我搜 二次元 插画<br>
-        · @它 随机整本<br><br>
+        · @它 /来张图 cos<br>
+        · @它 /搜发 二次元 插画<br>
+        · @它 /搜车牌号 粤B12345<br><br>
+        <b>不带 / 的普通聊天不会发图</b>（防止聊天被误判成要图）。<br>
         <b>访客有冷却</b>：非主人每 10~15 秒才能要一次图，主人不受限。<br>
         <b>来源</b>：优先用手机里预抓的图库；没有合适的才去网上搜。<br>
         <b>成人图源</b>：需要主人单独授权，默认关闭。

@@ -1,6 +1,6 @@
-# 语音回复：CosyVoice2 TTS → QQ 语音（实验 🧪）
+# 语音回复：CosyVoice2 TTS → QQ 语音（2.2.280 / v1.1.3 起随正式版）
 
-> 状态：实验版源码新增（`2.2.277-exp.4` 之后，尚未随 APK 发版）。
+> 状态：**2.2.280 / v1.1.3 起随正式版发布**（原为 `2.2.277-exp.4` 之后的实验源码；`experimental` 分支未动）。
 > 音色：**日富美 / Hifumi（阿慈谷日富美）**；kivo 数据 manifest 已确认（文件名 hifumi）。**服务端默认参考音色为 `base_063`**（用户听感：有日富美角色声线；`hifumi_027` 自然但像通用短剧声线）；可选 `base_063_norm` / `base_063_064` / `base_062_063` / `base_056_057` / `base_063_071` / `hifumi_016` / `hifumi_027` / `hifumi_039` / `gsv_ref`。默认 speed 1.25、max_pause 0.40s、seed 1234。
 > 两种用法（`config.json` 独立开关，实时生效）：
 > - **语音模式 `voice_mode=true`**：机器人每轮 AI 最终回复自动转成 QQ 语音发送，不再发文字正文（失败才回落文字）；模型工具里不再下发 `send_voice`。
@@ -65,7 +65,7 @@ QQ 消息 → agent 决策 → send_voice(text)
   - **含 `pending_images`**：维持现有“文字+图片”行为，不自动语音（图片分支先于语音分支）。
   - 模型工具列表：语音模式下 `_tools_for_session()` 不再下发 `send_voice`（避免重复语音）；`send_file` 等其它工具不受影响。关闭后恢复原有 `send_voice` 门控。
 - **控制台**：设置页「语音回复（CosyVoice2）」卡片——语音模式状态 + 开关按钮、TTS 服务地址输入框 + 保存按钮（校验 `http(s)://` 或空）。`webui.py` 的 `/api/settings` GET 增加 `voice_mode`、`tts_server_url`，POST 接受并写 `config.json`。设置页打开时即可切换，下一次回复生效。
-- **控制台热加载**：`MainActivity.pageUrl` 仅当 `files/web/.version` 等于当前 APK `versionName`（本机 `2.2.277-exp.4`）时才加载 `files/web/console.html`。部署时把新 `console.html` 放 `files/web/` 并写 `.version=2.2.277-exp.4`（`apk_src_v2/assets/console.html` 同步更新，供无热更新时兜底）；重开控制台页面即可看到新卡片。
+- **控制台热加载**：`MainActivity.pageUrl` 仅当 `files/web/.version` 等于当前 APK `versionName`（本版 `2.2.280`）时才加载 `files/web/console.html`。部署时把新 `console.html` 放 `files/web/` 并写 `.version=2.2.280`（`apk_src_v2/assets/console.html` 同步更新，供无热更新时兜底）；重开控制台页面即可看到新卡片。
 
 ## 3. PC 端 TTS 服务（CosyVoice2-0.5B）
 
