@@ -10,6 +10,19 @@
 [![Platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/Yehua-1145/Arkstar-Host)
 [![License](https://img.shields.io/badge/license-NonCommercial-orange?style=flat-square)](LICENSE)
 
+## 7×24h 在线情况报告（2026-12-21，已脱敏）
+
+> 数据截止 2026-12-21 21:09:05 · 来源：设备端 `stability.log` · 有效观测 176.62 小时
+
+| 指标 | 结果 |
+|---|---|
+| 累计在线 | 81.83 小时 |
+| 在线率（有效观测内） | **46.33%** |
+| 在线段数 | 16 段（最长 23 小时 25 分，平均 5 小时 07 分） |
+| 无日志断档 | 17.91 小时（12-18 04:24 ~ 22:19，按无数据处理） |
+
+📄 完整报告：[在线情况报告（Markdown）](docs/online-report-2026-12-21.md) · [在线情况报告（DOCX）](docs/online-report-2026-12-21.docx)
+
 ## 我们解决什么问题
 
 ```
