@@ -102,3 +102,10 @@ console.html 由多人/多轮修改过，插代码前先 grep 锚点是否唯一
 一次提交只做一件事，提交信息写"改了什么 + 为什么"
 改动涉及多文件时，提交前跑 preflight，避免"源码改了、构建副本没改"
 ```
+
+## 构建签名策略（2026-12-21 定稿）
+
+- **本项目只发布 debug 签名构建**（debug.keystore，CN=Botagent），不使用 release keystore 发布。
+- 所有 Release（v1.1.0 起，含 v1.1.3/2.2.280）均为 debug 签名；覆盖升级必须保持同一 debug 证书。
+- 构建时若检测到 release keystore 配置，临时移走以强制 debug 签名（构建后恢复），不要改成 release 签名发布。
+- 实验版（9000+ versionCode）同样只用 debug 签名，且不随正式 Release 发布。
