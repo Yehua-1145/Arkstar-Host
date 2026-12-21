@@ -4,6 +4,7 @@
 
 > 正式版：versionName=2.2.280 / versionCode=448，对应 Release **v1.1.3**（upload280：full.apk / single.apk / frameworks.zip / SHA256SUMS-v1.1.3.txt / RELEASE-v1.1.3.md）。
 > 本版 = `feat/tts-voice` 分支 6 个 TTS 提交 + 源码目录中的 `2.2.277-exp.4` 聊天路由修复合并；`2.2.279` 全部内容保留。
+> **TTS 语音为预览功能（Preview）**：默认关闭（`voice_mode=false`、`tts_server_url` 为空）；后续 TTS 新功能只在 `experimental` 分支开发，稳定线只修 bug。
 > 发布包使用 debug 签名（CN=Botagent）；框架包重建为 exp.4 模板。未 adb install / 未 push / 未上传 GitHub。
 
 ### 一、TTS 语音回复（CosyVoice2 → QQ 语音）

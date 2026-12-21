@@ -7,8 +7,10 @@
 > 发布方式：新开 Release **v1.1.3**，三件套 + `SHA256SUMS-v1.1.3.txt` + 本文件。
 > 本版 = `feat/tts-voice`（6 个 TTS 提交）+ 源码目录中的 `2.2.277-exp.4`（聊天路由修复）合并，
 > 并保留 `2.2.279` 全部内容。发布包仍为 **debug 签名（CN=Botagent）**；框架包已重建为 exp.4 模板。
+>
+> **TTS 语音为预览功能（Preview）**：默认关闭（`voice_mode=false`、`tts_server_url` 为空，不配置不启用）；后续 TTS 新功能只在 `experimental` 分支开发，稳定线只修 bug。
 
-## 一、TTS 语音回复（CosyVoice2 → QQ 语音）
+## 一、TTS 语音回复（预览功能 Preview，默认关闭；CosyVoice2 → QQ 语音）
 
 内置机器人可以把回复用 **日富美 / Hifumi** 的声音发成 QQ 语音。两种用法共用同一个 `tts_server_url`：
 

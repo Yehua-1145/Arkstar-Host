@@ -1,6 +1,7 @@
-# 语音回复：CosyVoice2 TTS → QQ 语音（2.2.280 / v1.1.3 起随正式版）
+# 语音回复：CosyVoice2 TTS → QQ 语音（预览版 / Preview）
 
-> 状态：**2.2.280 / v1.1.3 起随正式版发布**（原为 `2.2.277-exp.4` 之后的实验源码；`experimental` 分支未动）。
+> 状态：**预览版（Preview）**：2.2.280 / v1.1.3 起随包提供，但**默认关闭**（`voice_mode=false`、`tts_server_url` 为空，不配置就不会启用）；后续 TTS 新功能只在 `experimental` 分支开发，稳定线只修 bug。
+> 原为 `2.2.277-exp.4` 之后的实验源码；本次按「预览特性」随 v1.1.3 附带，不计入稳定版核心承诺。
 > 音色：**日富美 / Hifumi（阿慈谷日富美）**；kivo 数据 manifest 已确认（文件名 hifumi）。**服务端默认参考音色为 `base_063`**（用户听感：有日富美角色声线；`hifumi_027` 自然但像通用短剧声线）；可选 `base_063_norm` / `base_063_064` / `base_062_063` / `base_056_057` / `base_063_071` / `hifumi_016` / `hifumi_027` / `hifumi_039` / `gsv_ref`。默认 speed 1.25、max_pause 0.40s、seed 1234。
 > 两种用法（`config.json` 独立开关，实时生效）：
 > - **语音模式 `voice_mode=true`**：机器人每轮 AI 最终回复自动转成 QQ 语音发送，不再发文字正文（失败才回落文字）；模型工具里不再下发 `send_voice`。
