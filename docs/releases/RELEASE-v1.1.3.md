@@ -112,3 +112,9 @@ c428babf23bff724e2fd3ca379b7f4327a9c60608b3e578b16201c30f57be755  frameworks.zip
 - `docs/image-tool-gate.md`：图片工具门控（带 `/` 版本）。
 
 > 数据说明：`2.2.280` 正式包为本次在构建机（Windows）上编译并校验，**未 adb install**、未上设备、未 push、未上传 GitHub；真机验证数据来自 `2.2.279`、`2.2.277-exp.4` 与 TTS 实验源码。
+
+## 附：7×24h 在线情况报告（2026-12-21，已脱敏）
+
+- 摘要与完整报告见 README「7×24h 在线情况报告」章节。
+- 文件：docs/online-report-2026-12-21.md / docs/online-report-2026-12-21.docx（Release 资产 Arkstar-7x24h-online-report-2026-12-21.docx）。
+- 关键数据：有效观测 176.62h、在线 81.83h、在线率 46.33%、16 段在线、最长 23h25m、平均 5h07m。
