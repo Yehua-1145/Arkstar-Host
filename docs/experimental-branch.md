@@ -69,3 +69,9 @@ git merge main
 git checkout main
 git branch -D experimental
 ```
+
+## TTS 预览特性（2026-12-21）
+
+- TTS 语音（CosyVoice2 / send_voice / voice_mode）定位为**预览功能**：2.2.280/v1.1.3 随包附带但默认关闭。
+- 后续 TTS 新功能（听感优化、服务化、多音色、自动语音策略等）只在 experimental 分支开发与构建实验包，不直接进稳定线。
+- 稳定线 main 只修 bug；TTS 相关修复如影响默认关闭路径需按常规验证后合入。
