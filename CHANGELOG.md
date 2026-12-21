@@ -72,7 +72,7 @@ IPv4 优先网络修复、模式切换自动重启、掉线通知 / 远程二维
     返回 `"return"` 跳过插件，`decide()` 恒返回 null；takeover 模式仍正常转发聊天。
   - AstrBot 无「普通聊天转宿主」逻辑，不涉及。
 - **框架包**：重打 `nonebot2.fwpkg`、`koishi.fwpkg`、`yunzai.fwpkg` 并更新
-  `D:\buildtest\assets\frameworks\`；`nonebot2/PATCHES.md`、`VERIFY.md`、`koishi/PATCHES.md`、
+  `<构建目录>\assets\frameworks\`；`nonebot2/PATCHES.md`、`VERIFY.md`、`koishi/PATCHES.md`、
   `yunzai/PATCHES.md` 记录改法与验证；新增 `nonebot2/test_capability_guard.py`（解包校验，17/17）。
 
 ### 三、图片工具门控前缀改为带 `/` 的命令（修「自然说法误触发」）
@@ -93,8 +93,8 @@ IPv4 优先网络修复、模式切换自动重启、掉线通知 / 远程二维
   顺手修了该测试里写死的旧 `SRC` 路径与临时 HOME 隔离）；
   `nonebot2/test_capability_guard.py` **17/17**（解包 fwpkg 校验包内改动 + 行为）；
   koishi/yunzai 能力模式 `node` 冒烟 PASS；`tools/preflight.py --fix` 全过。
-- 产物：`D:\buildtest\exp\Arkstar-Host-2.2.277-exp.4-full.apk`（full + 内置框架包，debug 签名，
-  versionCode 9004）；`D:\buildtest\exp\Arkstar-Frameworks-2.2.277-exp.4.zip`（重建，含新模板）。
+- 产物：`<构建目录>\exp\Arkstar-Host-2.2.277-exp.4-full.apk`（full + 内置框架包，debug 签名，
+  versionCode 9004）；`<构建目录>\exp\Arkstar-Frameworks-2.2.277-exp.4.zip`（重建，含新模板）。
   未 adb install / 未动设备（设备侧 ai_chat 由用户临时禁用，装机另行安排）。
 
 ## 2.2.279（2026-12-12，v1.1.2 正式版 · 替换 v1.1.2 资产）
@@ -160,7 +160,7 @@ IPv4 优先网络修复、模式切换自动重启、掉线通知 / 远程二维
 - 构建机自测：`tools/test_image_gate.py` **61/61**、`tools/test_broker.py` **108/108**、
   `tools/test_caps.py` **114/114**；`tools/preflight.py --fix` 全部通过（1 项 console.html 体积告警，正常）。
 
-### 五、发布产物（D:\buildtest\release\upload279\）
+### 五、发布产物（<构建目录>\release\upload279\）
 
 - 构建：`build-two-editions.ps1 -Edition both -PackFrameworkZip -Version 2.2.279`
   （构建时临时移走 `release-keystore.properties` 强制 debug 签名，构建后恢复）；
@@ -217,7 +217,7 @@ IPv4 优先网络修复、模式切换自动重启、掉线通知 / 远程二维
 - `tools/preflight.py --fix` 全过（Python 语法+未定义名、JS、javac、密钥、assets、同步、版本）；
   同时修了 preflight 同步遗漏：`aibot/*.json`（如 `config.default.json`）之前不同步进
   buildtest，导致 APK 内默认配置长期停在旧版；现在与 `.py` 一起同步；
-- 构建产物：`D:\buildtest\exp\Arkstar-Host-2.2.277-exp.3-full.apk`
+- 构建产物：`<构建目录>\exp\Arkstar-Host-2.2.277-exp.3-full.apk`
   - 大小 **572,226,525 B**（545.7 MB），SHA256
     `fcb18bfe5b0810a12fe73e6c1c17b12a88844ec83537881b68529c6f4bb33028`；
   - versionName=`2.2.277-exp.3` / versionCode=`9003`；APK 内框架包
@@ -226,9 +226,9 @@ IPv4 优先网络修复、模式切换自动重启、掉线通知 / 远程二维
     `a886674ee71b265062a53175f3d33c3fa3435c65b6e12257776cc45751d16216`（与 debug.keystore 一致）；
   - APK 内 `assets/aibot/{agent,capability,plugin_broker}.py`、`config.default.json`
     解包 SHA256 与源码一致（门控代码与默认前缀已进包）；
-  - 构建前临时移走 `D:\buildtest\release-keystore.properties` 强制 debug 签名，构建后已恢复；
+  - 构建前临时移走 `<构建目录>\release-keystore.properties` 强制 debug 签名，构建后已恢复；
 - 版本元数据：`version.json`、`apk_src_v2/AndroidManifest.xml`、
-  `D:\buildtest\AndroidManifest.xml` 均为 `2.2.277-exp.3` / `9003`；
+  `<构建目录>\AndroidManifest.xml` 均为 `2.2.277-exp.3` / `9003`；
 - **未 push、未 adb install、未动设备**（设备保持 exp.2 验证版本）。
 
 ## 2.2.278（2026-12-12，v1.1.2 正式版）
@@ -286,7 +286,7 @@ IPv4 优先网络修复、模式切换自动重启、掉线通知 / 远程二维
 
 ### 五、构建产物（2.2.278 / versionCode 446，debug 签名 CN=Botagent）
 
-- 发布目录：`D:\buildtest\release\upload278\`（full.apk / single.apk / frameworks.zip /
+- 发布目录：`<构建目录>\release\upload278\`（full.apk / single.apk / frameworks.zip /
   SHA256SUMS-v1.1.2.txt / RELEASE-v1.1.2.md）；
 - full.apk：572,218,188 B（545.7 MB），SHA256
   `1d062d54e02173a5940dce5e80d1790dbdd58eda7daadeeac7a309358b71a642`，APK 内框架包
@@ -348,7 +348,7 @@ IPv4 优先网络修复、模式切换自动重启、掉线通知 / 远程二维
   - `tools/preflight.py --fix` 全过（含源码→buildtest 同步）
 - 版本元数据：version.json（version=2.2.277-exp.2 / versionCode=9002）；
   apk_src_v2/AndroidManifest.xml（versionName=2.2.277-exp.2 / versionCode=9002）
-- 构建产物（实验版，不进发布通道）：`D:\buildtest\exp\Arkstar-Host-2.2.277-exp.2-full.apk`，
+- 构建产物（实验版，不进发布通道）：`<构建目录>\exp\Arkstar-Host-2.2.277-exp.2-full.apk`，
   572,218,188 B（545.7 MB），SHA256
   `86e25e2f5bc6bd9b4c6f6395714d5b24f03198591453f9c30067d51afcbae97a`；
   full 版（APK 内框架包 astrbot/demo/koishi/nonebot2/yunzai），
@@ -402,7 +402,7 @@ IPv4 优先网络修复、模式切换自动重启、掉线通知 / 远程二维
     （**Python 侧零改动，NapCat 在线路径零变化**）
 - 版本元数据：version.json（version=2.2.277-exp.1 / versionCode=9001）；
   apk_src_v2/AndroidManifest.xml（versionName=2.2.277-exp.1 / versionCode=9001）
-- 构建产物（实验版，不进发布通道）：`D:\buildtest\exp\Arkstar-Host-2.2.277-exp.1-full.apk`，
+- 构建产物（实验版，不进发布通道）：`<构建目录>\exp\Arkstar-Host-2.2.277-exp.1-full.apk`，
   572,205,729 B（545.7 MB），SHA256 `e4d6fb46dd6a6dce05765015ed63b8e30bab5480a8f22f54b208201ca08907f2`；
   full 版（APK 内框架包 astrbot/demo/koishi/nonebot2/yunzai），debug 签名
 - 未验证（本轮明确不做，设备正做 NapCat 参数实验）：真机「掉线→guard→30 分钟一次快速登录」
@@ -446,7 +446,7 @@ IPv4 优先网络修复、模式切换自动重启、掉线通知 / 远程二维
 - 版本元数据：version.json（version=2.2.278 / code=445 / versionCode=445）；
   apk_src_v2/AndroidManifest.xml（versionName=2.2.278 / versionCode=445）
 - 构建：full 版 debug 签名 APK（CN=Botagent，与 2.2.276/2.2.277 发布包同证书，可覆盖升级）：
-  `D:\buildtest\Arkstar-Host-2.2.278-full.apk`，572,201,633 B（545.7 MB），
+  `<构建目录>\Arkstar-Host-2.2.278-full.apk`，572,201,633 B（545.7 MB），
   SHA256 `50835d2eb5ab412ac09c20e42f5a0a2ac949a0b05f1b49199856e1c7cb4f4514`；
   APK 内 `assets/aibot/official_channel.py` / `qq_bot.py` / `webui.py` / `console.html`
   与源码一致；versionCode=445 / versionName=2.2.278；**未 adb install、未动设备**
@@ -475,7 +475,7 @@ IPv4 优先网络修复、模式切换自动重启、掉线通知 / 远程二维
   新增 `ProtocolHeal.clearNeedQrForRestart`（Java 扫码重启路径）+ `webui._clear_need_qr`（Python 动作/重登路径）
 - 版本元数据：version.json（version=2.2.277 / code=444 / versionCode=444）；
   apk_src_v2/AndroidManifest.xml（versionName=2.2.277 / versionCode=444）
-- 真机验证（6e91d153 / Android 11 / MIUI）：安装 2.2.277(444) 后 QQ 恢复在线、四框架 running、
+- 真机验证（<设备序列号> / Android 11 / MIUI）：安装 2.2.277(444) 后 QQ 恢复在线、四框架 running、
   长稳监控未被中断；`notify_test` 实测 `arkstar_alerts` importance=4 通知已投递；
   `/api/qq` 字段与 `/api/qq/qr` 404/200 分支、控制台横幅+二维码显示/自动隐藏均截图验证
 
@@ -493,7 +493,7 @@ IPv4 优先网络修复、模式切换自动重启、掉线通知 / 远程二维
   apk_src_v2/AndroidManifest.xml（versionName=2.2.276 / versionCode=443）
 - v1.1.2 最终发布构建：full.apk / single.apk / frameworks.zip 三件套，debug 签名（CN=Botagent），
   与 v1.1.1 发布包同证书，可覆盖升级（versionCode 443 > 442，不卸载、不清用户数据）；
-  产物在 `D:\buildtest\release\upload276\`（full 571,552,161 B / single 376,700,509 B / frameworks 194,847,316 B）
+  产物在 `<构建目录>\release\upload276\`（full 571,552,161 B / single 376,700,509 B / frameworks 194,847,316 B）
 - 仓库 apk_src_v2 Java 源码同步到 2.2.276：Container / ProtocolHeal / BotService / ProcessJanitor /
   MainActivity / Frameworks / RuntimeManager（QqNotifyService 按 .gitignore 系统级通道不入库）
 - 真机长稳验证（2.2.276）：1000s+ 连续观察，19/19 次采样 3001 在线、0 掉线、协议端进程未变、

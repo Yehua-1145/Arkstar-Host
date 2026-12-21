@@ -145,12 +145,12 @@ phase: `stopping/starting/waiting/done`；给控制台轮询，崩溃残留不�
 - Python `py_compile`、pyflakes（无新增未定义名）、console.html JS 语法 `node --check` 通过；
 - `javac -source 8 -target 8` + android-34 全部 Java 编译通过；
 - preflight 全过；APK versionName/versionCode、debug 签名、assets 与源码 SHA256 一致；
-- 实验 APK：`D:\buildtest\exp\Arkstar-Host-2.2.277-exp.2-full.apk`，
+- 实验 APK：`<构建目录>\exp\Arkstar-Host-2.2.277-exp.2-full.apk`，
   572,218,188 B，SHA256
   `86e25e2f5bc6bd9b4c6f6395714d5b24f03198591453f9c30067d51afcbae97a`
   （versionCode=9002，debug 签名）；dex 含 `ModeSwitchManager` / `MODE switch ` /
   `restart frameworks` / `modeSwitchState` 符号；上一版 exp.1 APK 备份在
-  `D:\buildtest\exp\_prev\`。
+  `<构建目录>\exp\_prev\`。
 
 ### 7.2 真机验证（2026-12-12，exp.2 已装机版本，小米 6 / Android 11 / 6GB）
 

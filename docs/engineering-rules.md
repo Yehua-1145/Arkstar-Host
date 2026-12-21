@@ -27,11 +27,11 @@ preflight 覆盖：
 ## 1. 源码是唯一真相，buildtest 只是构建副本
 
 ```
-源码：C:\Users\Administrator\Desktop\qq机器人工程\源码\   ← 只在这里改
-副本：D:\buildtest\                                   ← 只由 preflight --fix 同步
+源码：<源码目录>\   ← 只在这里改
+副本：<构建目录>\                                   ← 只由 preflight --fix 同步
 ```
 
-**禁止**直接编辑 `D:\buildtest\*`。改完源码一律 `preflight --fix`。
+**禁止**直接编辑 `<构建目录>\*`。改完源码一律 `preflight --fix`。
 
 ## 2. Python：改了哪个函数，就要真的跑一次那个分支
 
@@ -72,7 +72,7 @@ console.html 由多人/多轮修改过，插代码前先 grep 锚点是否唯一
 
 ```
 1. 改源码
-2. python D:\BaiduNetdiskDownload\_probe\bump.py <code> <version>   ← 同时改 Manifest 与 version.json
+2. python <工具目录>\bump.py <code> <version>   ← 同时改 Manifest 与 version.json
 3. python tools\preflight.py --fix
 4. build.ps1 -Out ...            ← 内部会再跑一次 preflight
 5. 装机后必须验证：版本号 / webui 端口 / /api/qq online / 发一条消息

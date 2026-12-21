@@ -75,7 +75,7 @@ ui_wait  等结果出现再走下一步
 
 ```
 shell 任务  → task done: shellA -> 命令已执行（rc=0）
-AI  任务   → sent 10 chars to 3372387921，1 秒完成
+AI  任务   → sent 10 chars to <主人QQ>，1 秒完成
 ```
 
 命令类还可以勾「把输出发给我」，结果直接发到 QQ。

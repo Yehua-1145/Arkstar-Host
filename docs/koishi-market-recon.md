@@ -1,6 +1,6 @@
 # Koishi 插件市场接入 / 安装机制调研（源码实证）
 
-> 对象：`D:\buildtest\assets\frameworks\koishi.fwpkg`（tar.gz 解压）= Koishi **4.18.11** + `koishi-plugin-adapter-onebot@6.9.5` + Node **v24.11.1**；run 阶段包根 bind 到 `/opt/koishi`。fwpkg 内文件行号稳定；`apk_src_v2` 的 Java 正被其他任务改动，按符号名引用。
+> 对象：`<构建目录>\assets\frameworks\koishi.fwpkg`（tar.gz 解压）= Koishi **4.18.11** + `koishi-plugin-adapter-onebot@6.9.5` + Node **v24.11.1**；run 阶段包根 bind 到 `/opt/koishi`。fwpkg 内文件行号稳定；`apk_src_v2` 的 Java 正被其他任务改动，按符号名引用。
 
 ## 1. 结论：不能开箱直装，但补两处 + 自举 npm 后可装（有条件）
 - 三个硬卡点：① 容器**没有 npm**（`install-node.sh:41-43` 装完 Node 后删掉 `lib/node_modules/npm`、`bin/npm|npx|corepack`）；② `index.js` **写死 require**，市场新装包不会被加载；③ `data/arkstar.json` 只有 help/admin/echo/schedule 四个开关，改它引入不了新包。

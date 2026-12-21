@@ -4,7 +4,7 @@
 
 > 设备：小米 6（LineageOS 18.1 / Android 11 / 6GB，root），全程插电、四框架 + NapCat + 监控
 
-> 数据：`/sdcard/arkstar_monitor/monitor.csv`；PC 备份 `D:\BaiduNetdiskDownload\_probe\monitor\monitor.csv`
+> 数据：`/sdcard/arkstar_monitor/monitor.csv`；PC 备份 `<工具目录>\monitor\monitor.csv`
 
 ## 一、7 天窗口核心数据
 

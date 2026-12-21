@@ -30,11 +30,11 @@
 | 框架包 | ✅ `frameworks.zip` **194,846,197 B / 185.8 MB** / SHA-256 `c428babf23bf…`（`…f57be755`）；2.2.280 exp.4 模板（astrbot/koishi/nonebot2/yunzai + manifests + README + SHA256SUMS） |
 | 版本 | ✅ `aapt dump badging`：full / single 均 `versionCode=448`、`versionName=2.2.280`；`AndroidManifest.xml` 两处、`version.json`（`code=versionCode=448`）一致 |
 | 签名 | ✅ debug 签名（CN=Botagent，SHA-256 `A8:86:67…D1:62:16`）；`apksigner verify` v1/v2/v3 通过；与 v1.1.2 同证书 |
-| 签名密钥备份 | ⚠️ 正式签名 keystore 仍在构建机：`D:\buildtest\arkstar-release.keystore` + `release-keystore.properties`；构建时临时移走强制 debug，构建后已恢复，本期发布包未使用 |
+| 签名密钥备份 | ⚠️ 正式签名 keystore 仍在构建机：`<构建目录>\arkstar-release.keystore` + `release-keystore.properties`；构建时临时移走强制 debug，构建后已恢复，本期发布包未使用 |
 | 对齐 | ✅ `zipalign -c 4` full / single 通过 |
-| 版本一致性 | ✅ source/repo `version.json`、`apk_src_v2/AndroidManifest.xml`、`D:\buildtest\AndroidManifest.xml` 均为 2.2.280 / 448；preflight `--fix` 全过 |
+| 版本一致性 | ✅ source/repo `version.json`、`apk_src_v2/AndroidManifest.xml`、`<构建目录>\AndroidManifest.xml` 均为 2.2.280 / 448；preflight `--fix` 全过 |
 | APK 内容一致性 | ✅ `assets/aibot/{agent.py,qq_bot.py,webui.py,capability.py,config.default.json,…}`、`assets/{console.html,setup.html,runner.sh}` 与源码逐字节 SHA-256 一致；full 85 个 aibot 文件 |
-| 框架包内容 | ✅ full 内 `assets/prebuilt_{astrbot,koishi,nonebot2,yunzai}.tar.gz` 与 `D:\buildtest\assets\frameworks\*.fwpkg` SHA-256 一致；nonebot2/koishi/yunzai 含 `EXCLUDED_IN_CAPABILITY` / `capability_only` / `capabilityOnly`；astrbot 不涉及 |
+| 框架包内容 | ✅ full 内 `assets/prebuilt_{astrbot,koishi,nonebot2,yunzai}.tar.gz` 与 `<构建目录>\assets\frameworks\*.fwpkg` SHA-256 一致；nonebot2/koishi/yunzai 含 `EXCLUDED_IN_CAPABILITY` / `capability_only` / `capabilityOnly`；astrbot 不涉及 |
 | CHANGELOG | ✅ 顶部 `## 2.2.280（2026-12-21，v1.1.3 正式版）` |
 | 验证记录 | ✅ `docs/verification-log.md` 追加 `V-2026-12-21-025` |
 | 7 天报告 | ✅ `docs/longrun-7d.md`（与 `E:\Arkstar-Host个人端项目\7天在线长稳报告.md` 逐字） |
@@ -62,11 +62,11 @@
 
 ```
 GitHub Release：v1.1.3（2.2.280）—— 待发布负责人上传（本代理按要求不上传、不 push）
-本期发布件：D:\buildtest\release\upload280\
+本期发布件：<构建目录>\release\upload280\
   full.apk / single.apk / frameworks.zip / SHA256SUMS-v1.1.3.txt / RELEASE-v1.1.3.md
   SHA-256：full c37aa86cd0f0… / single e15ad16d83c3… / frameworks c428babf23bf…
 仓库副本：docs/releases/RELEASE-v1.1.3.md
-构建日志：D:\buildtest\release\_build280.log；单测日志：_tests280.log；校验脚本：_verify280.py
+构建日志：<构建目录>\release\_build280.log；单测日志：_tests280.log；校验脚本：_verify280.py
 ```
 
 ## 五、发布后待办

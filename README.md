@@ -341,7 +341,7 @@ App 会自动识别 SoC / 核心数 / 内存 / ABI，在 `设置 → 关于 → 
 
 内置机器人支持用日富美 / Hifumi 的声音发 QQ 语音，2.2.280 / v1.1.3 起随正式版发布（需 PC 端 CosyVoice2/TTS 服务开机；不配 TTS 时功能自动关闭）：
 
-- PC 上跑 CosyVoice2 TTS 服务（`E:\CosyVoice2\tts_server.py`，监听 `0.0.0.0:9890`，不随仓库分发）；
+- PC 上跑 CosyVoice2 TTS 服务（`<TTS服务目录>\tts_server.py`，监听 `0.0.0.0:9890`，不随仓库分发）；
 - 手机 `config.json` 填 `"tts_server_url": "http://<PC局域网IP>:9890"`；另有独立开关 `"voice_mode": false`（默认）：
   - **语音模式开**：机器人每轮 AI 最终回复自动转语音发出（不再发文字正文；失败/图片/代码块/表格/内部错误回退文字；命令、心跳、定时推送仍文字），模型工具里不再下发 `send_voice`；
   - **语音模式关**：正常文字回复，模型在用户明确想听语音时才调 `send_voice(text)`（≤200 字，仅主人可用）；

@@ -4,7 +4,7 @@
 > **同一份宿主核心、多端实现外壳** 的架构，第一个落地端是 Linux / Docker（PC / NAS），
 > 之后复用到 Windows，再把通用语义回灌 Android。
 >
-> 本文对应本版代码：`D:\buildtest\desktop_host\`（`host_core.py` / `run_host.py` /
+> 本文对应本版代码：`<构建目录>\desktop_host\`（`host_core.py` / `run_host.py` /
 > `host_bridge.js` / `Dockerfile` / `docker-compose.yml`），Android 侧参考实现：
 > `apk_src_v2/src/com/botagent/Frameworks.java`。
 

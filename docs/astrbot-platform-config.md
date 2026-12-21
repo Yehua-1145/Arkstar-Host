@@ -61,6 +61,6 @@
 ## 6. 复现
 
 ```powershell
-%TEMP%\astrbot-bridge-venv\Scripts\python D:\buildtest\fw_pkgs\astrbot\test\platform_test.py --src D:\buildtest\fw_pkgs\_work\astrbot-src
-# 证据：D:\buildtest\fw_pkgs\astrbot\test\logs\platform-test.txt（23 PASS / 0 FAIL）
+%TEMP%\astrbot-bridge-venv\Scripts\python <构建目录>\fw_pkgs\astrbot\test\platform_test.py --src <构建目录>\fw_pkgs\_work\astrbot-src
+# 证据：<构建目录>\fw_pkgs\astrbot\test\logs\platform-test.txt（23 PASS / 0 FAIL）
 ```

@@ -35,7 +35,7 @@ QQ 消息 → agent 决策 → send_voice(text)
 
 ```json
 {
-  "tts_server_url": "http://192.168.0.17:9890"
+  "tts_server_url": "http://<PC-IP>:9890"
 }
 ```
 
@@ -49,7 +49,7 @@ QQ 消息 → agent 决策 → send_voice(text)
 
 ```json
 {
-  "tts_server_url": "http://192.168.0.17:9890",
+  "tts_server_url": "http://<PC-IP>:9890",
   "voice_mode": false
 }
 ```
@@ -71,8 +71,8 @@ QQ 消息 → agent 决策 → send_voice(text)
 
 服务脚本与模型**不在本仓库**，位于 PC：
 
-- 脚本：`E:\CosyVoice2\tts_server.py`
-- 运行环境：复用 `E:\GPT-SoVITS\runtime\python.exe`，依赖在 `E:\CosyVoice2\pydeps39`（脚本内已 `sys.path.insert`）
+- 脚本：`<TTS服务目录>\tts_server.py`
+- 运行环境：复用 `<语音模型目录>\runtime\python.exe`，依赖在 `<TTS服务目录>\pydeps39`（脚本内已 `sys.path.insert`）
 - 参考音色：`base_063`（默认；可选 `base_063_norm` / `base_063_064` / `base_062_063` / `base_056_057` / `base_063_071` / `hifumi_016` / `hifumi_027` / `hifumi_039` / `gsv_ref`，`ref` 参数或环境变量 `COSY_REF` 切换）
 - 语速：`speed` 默认 **1.25**（模型原生 mel 插值，0.70–1.60 可调；环境变量 `COSY_SPEED`）
 - 停顿：超过 **0.40s** 的静音停顿压缩到 0.40s（`max_pause` 可覆盖，0.15–0.80；环境变量 `COSY_MAX_PAUSE`）；首尾静音裁到 0.04s / 0.10s
@@ -82,10 +82,10 @@ QQ 消息 → agent 决策 → send_voice(text)
 启动（PowerShell，前台运行，关掉窗口即停）：
 
 ```powershell
-& "E:\GPT-SoVITS\runtime\python.exe" -u "E:\CosyVoice2\tts_server.py"
+& "<语音模型目录>\runtime\python.exe" -u "<TTS服务目录>\tts_server.py"
 ```
 
-- 默认监听 `0.0.0.0:9890`（环境变量 `COSY_HOST` / `COSY_PORT` 可改）；日志默认 `E:\CosyVoice2\tts_server.log`。
+- 默认监听 `0.0.0.0:9890`（环境变量 `COSY_HOST` / `COSY_PORT` 可改）；日志默认 `<TTS服务目录>\tts_server.log`。
 - 首次启动要加载模型 + 预热，约 20–50 秒；`GET /health` 里 `status` 变 `ok` 才可用。
 - 接口：
   - `GET /health`
@@ -99,7 +99,7 @@ QQ 消息 → agent 决策 → send_voice(text)
 自检（PC 上）：
 
 ```powershell
-Invoke-WebRequest http://192.168.0.17:9890/health -UseBasicParsing | Select-Object -Expand Content
+Invoke-WebRequest http://<PC-IP>:9890/health -UseBasicParsing | Select-Object -Expand Content
 ```
 
 ## 4. 手机端改动与部署
@@ -127,7 +127,7 @@ Invoke-WebRequest http://192.168.0.17:9890/health -UseBasicParsing | Select-Obje
 ## 5. 验证记录（2026-12-15）
 
 - **PC 离线单测**：`D:\py\python.exe -X utf8 tools\test_voice.py` → **112 项全部 PASS**（2026-12-19：原 106 项 + 200 字上限/相邻句合并/省略号不拆段/列表合并不丢行/超 200 字才拆多条/超长单句硬切 ≤200 共 6 项；106 = 原 46 + voice_mode 37 + 配置热加载 23）。回归：`test_image_gate.py` 65/0、`test_agent_chat.py` 58/0。
-- **PC → 真实 TTS**：`E:\CosyVoice2\tts_server.py` `/health` 正常；PC 侧 `t_send_voice("老师，今天也要一起加油哦。")` 约 3–4s 返回 24kHz WAV（约 195KB）。
+- **PC → 真实 TTS**：`<TTS服务目录>\tts_server.py` `/health` 正常；PC 侧 `t_send_voice("老师，今天也要一起加油哦。")` 约 3–4s 返回 24kHz WAV（约 195KB）。
 - **手机 → 真实 TTS**：手机（app uid 10183）POST `/tts` 成功，耗时约 4.3s，得到 224,684 字节、24kHz/单声道/16bit WAV。
 - **手机端自测（app uid + bot 真实 PATH）**：真实 `t_send_voice` → `voice_tmp` WAV；`_voice_sender` 在无存储权限下经 `/system_ext/bin/su` 成功落到 `/sdcard/Download/arkstar_voice_<ts>.wav`；mock OneBot 捕获到 `send_private_msg` / `send_group_msg` 与 `[{"type":"record","data":{"file":"file:///sdcard/Download/..."}}]`；7 天清理生效；全部 PASS。
 - **真实 QQ 发送：通过（2026-12-15 21:24）**。用户扫码恢复 QQ 后（`online=true`，`napcat_ok=true`，3001 监听）：
@@ -153,14 +153,14 @@ Invoke-WebRequest http://192.168.0.17:9890/health -UseBasicParsing | Select-Obje
 
   ```powershell
   D:\py\python.exe -X utf8 tools\test_voice.py
-  adb -s 6e91d153 shell "curl -s -m 5 http://192.168.0.17:9890/health"
+  adb -s <设备序列号> shell "curl -s -m 5 http://<PC-IP>:9890/health"
   ```
 
 - **手机发 TTS 请求**（注意中文 JSON 要 UTF-8 文件，别用 adb shell 里转义的中文）：
 
   ```powershell
-  adb -s 6e91d153 push req.json /sdcard/Download/tts_req.json
-  adb -s 6e91d153 shell "curl -s -m 40 -X POST http://192.168.0.17:9890/tts -H 'Content-Type: application/json' --data-binary @/sdcard/Download/tts_req.json -o /sdcard/Download/out.wav -w '%{http_code} %{time_total}s %{size_download}\n'"
+  adb -s <设备序列号> push req.json /sdcard/Download/tts_req.json
+  adb -s <设备序列号> shell "curl -s -m 40 -X POST http://<PC-IP>:9890/tts -H 'Content-Type: application/json' --data-binary @/sdcard/Download/tts_req.json -o /sdcard/Download/out.wav -w '%{http_code} %{time_total}s %{size_download}\n'"
   ```
 
 - **`send_voice` 不出现在工具列表**：检查 `config.json` 的 `tts_server_url` 是否为空、当前会话是否被 `set_restricted(True)` 判为访客、是否在搜图门控下（`send_voice` 不属于搜图工具，门控不影响它）。
@@ -187,16 +187,16 @@ Invoke-WebRequest http://192.168.0.17:9890/health -UseBasicParsing | Select-Obje
 - **"语速过慢"主因是长停顿 + 无 speed**：改前 `t2` 33 字 9.52s（语音 6.60s + 停顿 2.92s，最长单次停顿 1.22s）、`t3` 61 字 14.20s、`t4` 147 字 37.56s；有效语音段速率 4.5–6.0 字/s 正常，但停顿占 24%–42%。服务端 `split_text` 每 120 字预切 + `frontend` 再切 + 0.18s 间隔进一步增加停顿；`speed` 未启用。
 - **"机械音"**：CosyVoice2-0.5B 零样本上限 + 短参考 `base_063`（4.85s，语气平）+ 每句重新推理/拼接；不是单一 bug。可改善项：换更长/更自然的 kivo 参考、整段合成（减少重新起音）、压缩过长停顿、speed 1.25；模型上限与 GPT-SoVITS 微调对比见 8.4。
 
-### 8.2 已改（`E:\CosyVoice2\tts_server.py`，备份 `tts_server.py.bak_20261219`）
+### 8.2 已改（`<TTS服务目录>\tts_server.py`，备份 `tts_server.py.bak_20261219`）
 
 - 新增 `speed`（默认 **1.25**，请求/`COSY_SPEED` 可覆盖，0.70–1.60），透传 `inference_zero_shot(..., speed=spd)`。
 - 新增 `max_pause`（默认 **0.40s**）：合成后统一裁首尾静音（0.04s/0.10s），把长于 0.40s 的停顿压到 0.40s（`_trim_and_compress`），保留短停顿与语音原样；`max_pause` 可覆盖。
 - 不再按 120 字预切：整段交给 CosyVoice2 `frontend`（60–80 token）自动切；片段间隔 0.12s（原 0.18s）。
-- （历史）当轮曾把默认参考切到 `hifumi_027`（kivo `swimsuit_027.ogg` → `E:\CosyVoice2\ref\hifumi_027.wav`，6.04s），并新增 `hifumi_016`、`hifumi_039`、`gsv_ref`；**后因用户反馈"像通用短剧声线"已切回 `base_063` 默认**（仍可 `ref` 指定 `hifumi_027`）。
+- （历史）当轮曾把默认参考切到 `hifumi_027`（kivo `swimsuit_027.ogg` → `<TTS服务目录>\ref\hifumi_027.wav`，6.04s），并新增 `hifumi_016`、`hifumi_039`、`gsv_ref`；**后因用户反馈"像通用短剧声线"已切回 `base_063` 默认**（仍可 `ref` 指定 `hifumi_027`）。
 - 轻量符号规范化：`8℃`→`8摄氏度`、`65%`→`百分之65`、`&`→`和`、`→`→`到`；`/health` 增 `speed`/`max_pause`，响应头增 `X-Speed`/`X-Max-Pause`/`X-Ref`。
 - 请求参数：`text`（≤200，必需）、`ref`、`speed`、`max_pause`；GET `/tts?text=...&speed=...` 同样支持；旧调用（只传 `text`/`ref`）完全兼容。
 
-客户端（`E:\Arkstar-Host个人端项目\源码\aibot\`）：
+客户端（`<源码目录>\aibot\`）：
 
 - `agent.VOICE_MAX_CHARS` **120 → 200**；`send_voice` 工具描述改为 200 字。
 - `qq_bot._voice_split_text`：**相邻句子合并**成 ≤200 字一段（通常一条回复只发 1 条语音；>200 字才拆多条；超长单句硬切 ≤200）；省略号 `……` 不再作为句末；多行/列表用"，“衔接，不丢行；失败补发剩余原文的逻辑不变。
@@ -224,14 +224,14 @@ Invoke-WebRequest http://192.168.0.17:9890/health -UseBasicParsing | Select-Obje
 
 ### 8.4 GPT-SoVITS 微调 v4 对照（只读复用，未训练/未改环境）
 
-- 模型：`GPT_weights_v4/hifumi_kivo_v4-e15.ckpt` + `SoVITS_weights_v4/hifumi_kivo_v4_e12_s1488_l32.pth`；参考 `E:\GPT-SoVITS\output\slicer_opt_hifumi_zh\voice_zh_full.wav_0000937280_0001077440.wav`（4.38s，"耶，真的非常感谢嘿呀，请交给我吧。"），`cut5 / temperature 0.7 / seed 1234`。
+- 模型：`GPT_weights_v4/hifumi_kivo_v4-e15.ckpt` + `SoVITS_weights_v4/hifumi_kivo_v4_e12_s1488_l32.pth`；参考 `<语音模型目录>\output\slicer_opt_hifumi_zh\voice_zh_full.wav_0000937280_0001077440.wav`（4.38s，"耶，真的非常感谢嘿呀，请交给我吧。"），`cut5 / temperature 0.7 / seed 1234`。
 - 时长（未做 trim/停顿压缩、无 speed 参数）：r1 2.72s、r2 8.20s、r3 12.60s、r4 37.20s；ASR 覆盖率 1.000，识别替换更少（r3 全对）。
 - 结论：GPT-SoVITS 微调版**音色/自然度上限更高**（同角色 kivo 微调，r3 通过 ASR 更干净），但**默认更慢**（需同样的 trim/停顿压缩或变速后处理），且需常驻 API + 额外 2–3GB 显存；CosyVoice2 新版在"更快 + 参考可换"上更好，机械感仍受 0.5B 零样本限制。
 - **建议（已按用户反馈调整）**：默认参考回到 `base_063`（保角色声线）+ speed1.25 + pause≤0.40 + 客户端合并；`hifumi_027` 仅作"更自然但偏通用"的可选参考。GPT-SoVITS v4 的 kivo 声纹相似度最高（见第 9 节），是否切/双引擎待用户听后决定。
 
 ### 8.5 试听文件（纯文本路径）
 
-目录：`E:\CosyVoice2\_听感测试\reply_quality_20261219\listen\`（22 个 wav + `README.txt` 说明；完整实验在上一级 `baseline/`、`final/`、`ab2_refs/`、`ab2_speed/`、`ab2_cap/`、`gsv/`）。
+目录：`<TTS服务目录>\_听感测试\reply_quality_20261219\listen\`（22 个 wav + `README.txt` 说明；完整实验在上一级 `baseline/`、`final/`、`ab2_refs/`、`ab2_speed/`、`ab2_cap/`、`gsv/`）。
 
 - OLD vs NEW：`r2_OLD_cosy_base063.wav` vs `r2_NEW_cosy_hifumi027.wav`；`r3_…`、`r4_…` 同理。
 - 参考音色：`r3_REF_base063 / hifumi027 / hifumi016 / hifumi039 / gsvref.wav`（全部新策略，只换参考）。
@@ -240,7 +240,7 @@ Invoke-WebRequest http://192.168.0.17:9890/health -UseBasicParsing | Select-Obje
 
 ### 8.6 部署与回滚
 
-- 服务端：`E:\CosyVoice2\tts_server.py` 已修改并重启（`/health` 显示 `default_ref=hifumi_027`、`speed=1.25`、`max_pause=0.4`；`/tts` 正常）；备份 `E:\CosyVoice2\_听感测试\reply_quality_20261219\tts_server.py.bak_20261219`（回滚：拷回后重启服务）。新参考 wav 在 `E:\CosyVoice2\ref\`。
+- 服务端：`<TTS服务目录>\tts_server.py` 已修改并重启（`/health` 显示 `default_ref=hifumi_027`、`speed=1.25`、`max_pause=0.4`；`/tts` 正常）；备份 `<TTS服务目录>\_听感测试\reply_quality_20261219\tts_server.py.bak_20261219`（回滚：拷回后重启服务）。新参考 wav 在 `<TTS服务目录>\ref\`。
 - 手机客户端：`agent.py`/`qq_bot.py` 已部署（md5 `dda457fc…`/`adb18266…`），备份 `aibot/backup_tts_quality_20261219/`；`qq_bot` 已重启（pid 1983）；`voice_mode=true` 与 `tts_server_url=http://127.0.0.1:9890` 未改；adb reverse 9890 隧道已恢复。手机侧自测：4 条样例分别合并为 1 段（旧为 3/4/6/5 段）；经隧道调用新服务合成成功。
 - 注意：QQ 当前离线（`online=null`，未动 NapCat/QQ），本次未做真实 QQ 语音发送；链路在 2026-12-15 已真机验证。PC TTS 服务当前在运行（未设开机自启/守护），PC 重启后需重新启动；`adb reverse` 断开后需重连。
 
@@ -249,20 +249,20 @@ Invoke-WebRequest http://192.168.0.17:9890/health -UseBasicParsing | Select-Obje
 > 用户反馈：`hifumi_027` 参考自然但像"通用短剧声线"，`base_063` 有日富美感但不自然。本轮尝试用 kivo 日富美数据（133 句/约 9 分钟）微调 CosyVoice2：flow 全量 SFT + LLM LoRA。**未改引擎、未动 RVC/GPT-SoVITS 训练**。
 
 ### 9.1 方案与数据
-- 基座 `E:\CosyVoice2\models\CosyVoice2-0.5B`（未覆盖）；官方训练代码 `examples/libritts/cosyvoice2`（run.sh/conf），Python 用 `E:\GPT-SoVITS\runtime\python.exe`，依赖隔离在 `E:\CosyVoice2\train_deps`（只有 deepspeed 极简 stub，不改 `pydeps39`/推理环境）。
+- 基座 `<TTS服务目录>\models\CosyVoice2-0.5B`（未覆盖）；官方训练代码 `examples/libritts/cosyvoice2`（run.sh/conf），Python 用 `<语音模型目录>\runtime\python.exe`，依赖隔离在 `<TTS服务目录>\train_deps`（只有 deepspeed 极简 stub，不改 `pydeps39`/推理环境）。
 - 8GB 显存/Windows：官方 `torch_ddp` 走 torchrun 在此 torch 构建（无 libuv/nccl）不可用，改为**单卡 gloo + file store**（`train_hifumi.py` 里 monkeypatch `init_process_group`，`torch.distributed.run` 不需要）；`--num_workers 1`（torch 2.7 下 0 与 prefetch 冲突）；`--use_amp`。
 - 数据：kivo `hifumi_kivo.list` 133 句 → 24k wav；campplus 声纹（CPU）+ whisper log-mel + `speech_tokenizer_v2.onnx` 提 speech token；133 句中 29 句 token 数比 mel 帧少 1，末尾补 1 个 token 对齐；按固定 seed 42 划 **train 121 / dev 12**；`use_spk_embedding=True`（SFT 要求）。
 - 数据/脚本/日志：
-  - `E:\CosyVoice2\train_data\prepare_hifumi.py`（数据构造）、`E:\CosyVoice2\train_data\train_hifumi.py`（训练入口，含 LoRA/Windows 适配）
-  - `E:\CosyVoice2\train_data\conf\cosyvoice2_hifumi_{flow,llm}.yaml`
-  - `E:\CosyVoice2\train_data\exp\flow.log`、`llm_lora.log`、checkpoint 在 `exp\flow\`、`exp\llm_lora\`
+  - `<TTS服务目录>\train_data\prepare_hifumi.py`（数据构造）、`<TTS服务目录>\train_data\train_hifumi.py`（训练入口，含 LoRA/Windows 适配）
+  - `<TTS服务目录>\train_data\conf\cosyvoice2_hifumi_{flow,llm}.yaml`
+  - `<TTS服务目录>\train_data\exp\flow.log`、`llm_lora.log`、checkpoint 在 `exp\flow\`、`exp\llm_lora\`
 - 训练配置与耗时：
   - **flow 全量 SFT**（112.5M 参数）：lr 1e-5、accum 1、max_frames 1500、**8 epoch**、约 **3 分钟**（20 step/epoch；CV loss 0.656→best epoch6 **0.627**→epoch7 0.646，选 epoch6 作最佳）。
   - **LLM LoRA**（Qwen2 0.5B：r=8/alpha=16，target q/k/v/o/gate/up/down + 保留 llm_embedding/speech_embedding/llm_decoder 可训；可训 16.17M/510.2M）：lr 2e-5、accum 2、max_frames 1000、**4 epoch**、约 **3 分钟**；CV loss 3.93→**3.80**、acc 0.228→**0.240**；训练结束 `merge_and_unload` 保存 `llm_merged.pt`，清洗多余 alias key 后作为新 `llm.pt`。
 - 新模型目录（独立、不覆盖原模型）：
-  - `E:\CosyVoice2\models\CosyVoice2-0.5B-hifumi-flow\` = 基座 LLM + 新 flow（**听感候选**）
-  - `E:\CosyVoice2\models\CosyVoice2-0.5B-hifumi-sft\` = 新 flow + LLM LoRA（不推荐）
-  - `E:\CosyVoice2\models\CosyVoice2-0.5B-hifumi-llm\` = LLM LoRA + 基座 flow（不推荐）
+  - `<TTS服务目录>\models\CosyVoice2-0.5B-hifumi-flow\` = 基座 LLM + 新 flow（**听感候选**）
+  - `<TTS服务目录>\models\CosyVoice2-0.5B-hifumi-sft\` = 新 flow + LLM LoRA（不推荐）
+  - `<TTS服务目录>\models\CosyVoice2-0.5B-hifumi-llm\` = LLM LoRA + 基座 flow（不推荐）
   - 切换方式：`COSY_MODEL_DIR=<目录>` 启动 `tts_server.py`；**默认仍为基座**（`tts_server.py` 已支持该 env，`/health` 显示 `model_dir`）。
 
 ### 9.2 A/B 结果（r1-r4，固定 base_063 参考 / speed1.25 / max_pause0.40 / seed1234）
@@ -281,8 +281,8 @@ Invoke-WebRequest http://192.168.0.17:9890/health -UseBasicParsing | Select-Obje
 
 ### 9.3 结论与默认
 - **默认保持旧基座 + `base_063` 参考 + speed1.25 / max_pause0.40 / seed1234 + 客户端合并**（即此前用户认可的"有日富美感"声线，且当前最快、ASR 最干净）。`/health`：`model_dir=base`，`default_ref=base_063`，`speed=1.25`，`max_pause=0.4`。
-- **flow SFT 仅作为听感候选**：想试可 `COSY_MODEL_DIR=E:\CosyVoice2\models\CosyVoice2-0.5B-hifumi-flow` 启服务；用户听后若更喜欢再切默认。
+- **flow SFT 仅作为听感候选**：想试可 `COSY_MODEL_DIR=<TTS服务目录>\models\CosyVoice2-0.5B-hifumi-flow` 启服务；用户听后若更喜欢再切默认。
 - **LLM LoRA 不推荐**：9 分钟游戏台词数据 + 0.5B，LoRA 让清晰度/节奏变差；若要继续，方向应是更多同角色数据（或降低 lr/更少 epoch 重试）+ 更谨慎的 flow/LLM 配比，不建议直接上默认。
 - **若用户想更"日富美"**：GPT-SoVITS v4 现有模型在 SV 上最像 kivo 日富美，可考虑切引擎/双引擎（`tts_engine=cosy|gsv`），但需接受更慢 & 常驻 API；本轮未改引擎。
-- **试听目录**：`E:\CosyVoice2\_听感测试\reply_quality_20261219\tts_finetune\listen\`（19 wav + README：r1-r4 × 旧基座/flow SFT/LLM LoRA/flow+LLM/GPT-SoVITS）。
+- **试听目录**：`<TTS服务目录>\_听感测试\reply_quality_20261219\tts_finetune\listen\`（19 wav + README：r1-r4 × 旧基座/flow SFT/LLM LoRA/flow+LLM/GPT-SoVITS）。
 - 手机/QQ 未动；TTS 服务已用基座恢复运行并验证 `/health`（手机经 `adb reverse 9890` 可访问）。

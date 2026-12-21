@@ -51,7 +51,7 @@
   - V-2026-12-19-001/002：听感修复（speed/停顿/参考音色/客户端合并）+ 手机侧 4 组样本合成 A/B；
   - 说明：真实 QQ 语音端到端在 12-15 通过；12-19 合并分段后的版本当时 QQ 离线，只做了手机侧合成与直连 NapCat 探针，**未做真实 QQ 语音端到端复验**，听感请以真机为准；
 - **exp.4 / 路由与门控验证**（本次发布前复跑）：`test_image_gate` **65/65**、`test_agent_chat` **58/58**、`test_caps` **115/115**、`test_broker` **108/108**、`test_skill_dispatch` **23/23**、`test_skill_events` **66/66**、`test_mode_switch` PASS；此前 exp.4 的 NoneBot2 `test_capability_guard` **17/17**、Koishi/Yunzai 能力模式 node 冒烟 PASS；
-- **构建校验**：`versionName=2.2.280` / `versionCode=448`（full/single 均由 `aapt dump badging` 确认）；`apksigner verify` v1/v2/v3 通过，证书 CN=**Botagent**；`zipalign -c 4` 通过；APK 内 `assets/aibot/{agent.py,qq_bot.py,webui.py,capability.py,config.default.json,…}`、`assets/{console.html,setup.html,runner.sh}` 与源码逐字节 SHA-256 一致；full 内 `assets/prebuilt_{nonebot2,koishi,yunzai}.tar.gz` 含 `EXCLUDED_IN_CAPABILITY` / `capability_only` / `capabilityOnly` 标记（与 `D:\buildtest\assets\frameworks\` exp.4 模板 SHA-256 相同）；`preflight.py` 全部通过（仅 1 项预存警告：`console.html` > 160KB）。
+- **构建校验**：`versionName=2.2.280` / `versionCode=448`（full/single 均由 `aapt dump badging` 确认）；`apksigner verify` v1/v2/v3 通过，证书 CN=**Botagent**；`zipalign -c 4` 通过；APK 内 `assets/aibot/{agent.py,qq_bot.py,webui.py,capability.py,config.default.json,…}`、`assets/{console.html,setup.html,runner.sh}` 与源码逐字节 SHA-256 一致；full 内 `assets/prebuilt_{nonebot2,koishi,yunzai}.tar.gz` 含 `EXCLUDED_IN_CAPABILITY` / `capability_only` / `capabilityOnly` 标记（与 `<构建目录>\assets\frameworks\` exp.4 模板 SHA-256 相同）；`preflight.py` 全部通过（仅 1 项预存警告：`console.html` > 160KB）。
 
 ## 已知限制
 

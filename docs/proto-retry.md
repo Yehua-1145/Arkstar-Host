@@ -165,7 +165,7 @@ logcat 关键字：`PROTO 低速重试`、`PROTO 低速重试成功`、`PROTO �
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Java\latest\jdk-21"
 $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
-& D:\py\python.exe "E:\Arkstar-Host个人端项目\源码\tools\test_proto_retry.py"
+& D:\py\python.exe "<源码目录>\tools\test_proto_retry.py"
 ```
 
 输出 `ProtoRetryPolicyTest: passed=27 failed=0` + `[ OK ]` 即通过；不需要设备、不需要 Android SDK。
