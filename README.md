@@ -10,7 +10,7 @@
 [![Platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/Yehua-1145/Arkstar-Host)
 [![License](https://img.shields.io/badge/license-NonCommercial-orange?style=flat-square)](LICENSE)
 
-## 7×24h 在线情况报告（2026-12-21，已脱敏）
+## 7×24h 在线情况报告
 
 > 数据截止 2026-12-21 21:09:05 · 来源：设备端 `stability.log` · 日志最早记录 2026-12-13 18:37:09 · 采样间隔约 5 分钟（2,172 条）
 
